@@ -15,7 +15,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supermarket_pos/core/strings.dart';
+import 'package:supermarket_pos/features/settings/pos_settings_provider.dart';
 import 'package:supermarket_pos/features/shell/shortcuts_help_dialog.dart';
 import 'package:supermarket_pos/main.dart';
 import 'package:supermarket_pos/theme/app_theme.dart';
@@ -41,11 +43,21 @@ Future<void> _openMap(
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
+  // Quick sale is ON for a fresh install and swaps the Space row's meaning;
+  // this map is asserted against the standard payment wording, so seed the
+  // pre-upgrade opt-out.
+  SharedPreferences.setMockInitialValues(<String, Object>{
+    PosSettingsNotifier.quickSaleWithSpaceKey: false,
+  });
+  final prefs = await SharedPreferences.getInstance();
 
   await tester.pumpWidget(
     // The dialog reads the quick-sale setting (it swaps the Space row's
     // meaning when ON), so it is a ConsumerWidget and needs a scope.
     ProviderScope(
+      overrides: [
+        posSettingsProvider.overrideWith((ref) => PosSettingsNotifier(prefs)),
+      ],
       child: MaterialApp(
         theme: AppTheme.forMode(mode),
         locale: locale,
@@ -157,7 +169,7 @@ void main() {
   });
 
   group('keyboard shortcuts map — three columns, every row present', () {
-    testWidgets('renders key / action+meaning / scope for all 21 rows',
+    testWidgets('renders key / action+meaning / scope for all 22 rows',
         (tester) async {
       await _openMap(tester, size: const Size(1280, 720));
 
@@ -179,15 +191,16 @@ void main() {
         findsNothing,
       );
 
-      // Every row is built, not lazily materialised: 8 shell rows and 13
-      // POS rows, each carrying its own scope label.
+      // Every row is built, not lazily materialised: 8 shell rows and 14
+      // POS rows (the Cash Change calculator joined the map), each
+      // carrying its own scope label.
       expect(
         find.text(AppStrings.t('shortcuts_scope_global', 'en')),
         findsNWidgets(8),
       );
       expect(
         find.text(AppStrings.t('shortcuts_scope_pos', 'en')),
-        findsNWidgets(13),
+        findsNWidgets(14),
       );
 
       // Keys the tests and cashiers reach for specifically.
@@ -202,6 +215,13 @@ void main() {
       expect(find.text(AppStrings.t('add_client', 'en')), findsOneWidget);
       expect(
         find.text(AppStrings.t('loyalty_redeem', 'en')),
+        findsOneWidget,
+      );
+
+      // The cash-change row: the shortcut and the action it opens.
+      expect(find.text('Ctrl+Shift+C'), findsOneWidget);
+      expect(
+        find.text(AppStrings.t('cash_change', 'en')),
         findsOneWidget,
       );
 
@@ -319,9 +339,10 @@ void main() {
       expect(find.text('F12'), findsOneWidget);
       expect(find.text('Shift+F6'), findsOneWidget);
       expect(find.text('Shift+F7'), findsOneWidget);
+      expect(find.text('Ctrl+Shift+C'), findsOneWidget);
       expect(
         find.text(AppStrings.t('shortcuts_scope_pos', 'ar')),
-        findsNWidgets(13),
+        findsNWidgets(14),
       );
       expect(tester.takeException(), isNull);
     });

@@ -89,6 +89,7 @@ import '../settings/settings_provider.dart';
 import '../shell/shortcuts_help_dialog.dart';
 import '../stock/adjust_dialog.dart';
 import '../stock/inventory_models.dart';
+import 'cash_change_dialog.dart';
 import 'customer_picker_dialog.dart';
 import 'holds_dialog.dart';
 import 'invoice_discount_dialog.dart';
@@ -450,13 +451,17 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     // quantity field is focused; the space character never reaches that
     // quantity field, so its value cannot be touched by the pay key. The
     // empty-cart toast comes from the same `_openPayment()` the PAY button
-    // uses — one flow, one message. With Quick sale (Space) ON BOTH keys
-    // complete the sale directly through the existing checkout pipeline
-    // (see [_quickSale]); the focus predicates decline in EVERY editable
-    // context, so Space keeps its normal typing meaning in the search box,
-    // quantity fields and any dialog input.
+    // uses — one flow, one message. With Quick sale (Space) ON the keys
+    // complete a WALK-IN sale directly through the existing checkout
+    // pipeline (see [_quickSale]); as soon as a CUSTOMER is attached the
+    // normal payment dialog opens instead, so credit, split payments and
+    // loyalty redemption keep their dialog behaviour. The focus predicates
+    // decline in EVERY editable context, so Space keeps its normal typing
+    // meaning in the search box, quantity fields and any dialog input.
     if (key == LogicalKeyboardKey.space || key == LogicalKeyboardKey.f8) {
-      if (ref.read(posSettingsProvider).quickSaleWithSpace) {
+      final current = ref.read(posCartProvider);
+      final quickSale = ref.read(posSettingsProvider).quickSaleWithSpace;
+      if (quickSale && current.customer == null) {
         await _quickSale();
       } else {
         await _openPayment();
@@ -2097,6 +2102,15 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     _restoreSearchFocusAfterDialog();
   }
 
+  /// Cash Change Calculator (button + Ctrl+Shift+C) — see
+  /// `cash_change_dialog.dart`. Pure UI: it reads the LAST completed
+  /// `CheckoutResult` and writes nothing, so it can never move money.
+  Future<void> _openCashChangeCalculator() async {
+    await showCashChangeDialog(context);
+    if (!mounted) return;
+    _restoreScanHome();
+  }
+
   Future<void> _openPayment() async {
     final cart = ref.read(posCartProvider);
     // Return mode: SPACE / PAY confirm the return, never open the payment
@@ -2146,6 +2160,12 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     final cart = ref.read(posCartProvider);
     if (cart.returnMode) {
       await _confirmReturn();
+      return;
+    }
+    // A customer sale is NEVER bypassed: credit, partial payment and the
+    // customer's loyalty/accounting all live in the payment dialog.
+    if (cart.customer != null) {
+      await _openPayment();
       return;
     }
     if (cart.isEmpty) {
@@ -2778,6 +2798,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
         ref.read(holdsProvider.notifier).load();
       },
       onHistory: () => showSaleHistoryDialog(context),
+      onCashChange: _openCashChangeCalculator,
       onClear: _confirmClearCart,
       onRedemption: _openLoyaltyRedemption,
       heldCount: heldCount,
@@ -3262,6 +3283,14 @@ class _PosScreenState extends ConsumerState<PosScreen> {
         // it keeps the shell's meaning only when the workspace is unfocused.
         const SingleActivator(LogicalKeyboardKey.keyN, control: true): () =>
             _openProductPicker(),
+        // Ctrl+Shift+C — Cash Change Calculator. Unassigned everywhere in
+        // the app (no other binding uses C with modifiers), produces no
+        // text and is unreachable behind a dialog route's own focus scope.
+        const SingleActivator(
+          LogicalKeyboardKey.keyC,
+          control: true,
+          shift: true,
+        ): _openCashChangeCalculator,
         const PosQtyShortcutActivator(PosQtyShortcutKind.increment): () =>
             _incrementActiveLine(),
         const PosQtyShortcutActivator(PosQtyShortcutKind.decrement): () =>
@@ -4549,6 +4578,9 @@ class _CartPanel extends StatelessWidget {
   final VoidCallback onHold;
   final VoidCallback onHolds;
   final VoidCallback onHistory;
+
+  /// Cash Change Calculator — the header's money-return utility.
+  final VoidCallback onCashChange;
   final VoidCallback onClear;
 
   /// Redemption entry shared by the Use Points button and Shift+F7 — the
@@ -4596,6 +4628,7 @@ class _CartPanel extends StatelessWidget {
     required this.onHold,
     required this.onHolds,
     required this.onHistory,
+    required this.onCashChange,
     required this.onClear,
     required this.onRedemption,
     this.heldCount = 0,
@@ -4681,6 +4714,23 @@ class _CartPanel extends StatelessWidget {
                         ),
                       ],
                     ),
+                  ),
+                  // Cash Change Calculator: returns change for the LAST
+                  // completed receipt without registering anything. The
+                  // tooltip carries the keyboard shortcut (Ctrl+Shift+C).
+                  IconButton(
+                    key: const Key('pos-cash-change-button'),
+                    tooltip:
+                        '${AppStrings.t('cash_change', loc)} '
+                        '(${PosShortcutKeys.cashChange})',
+                    constraints: const BoxConstraints(
+                      minWidth: 44,
+                      minHeight: 44,
+                    ),
+                    padding: EdgeInsets.zero,
+                    iconSize: 24,
+                    onPressed: onCashChange,
+                    icon: const Icon(Icons.price_change_outlined),
                   ),
                   // POS "quick custom item" — a price-only cart line (no
                   // catalog product, no stock). It lives in the CART header
@@ -5429,10 +5479,13 @@ class _PosTotalsPanelState extends ConsumerState<_PosTotalsPanel> {
     // Loyalty session (server-owned numbers — see posLoyaltyProvider).
     final loyalty = ref.watch(posLoyaltyProvider);
     // SPACE pays (default) but is a DIRECT quick sale while that operator
-    // setting is ON — the PAY badge must follow the key's real meaning,
-    // exactly like the shortcuts map's Space row does.
+    // setting is ON and the sale is a walk-in (no customer) — the PAY
+    // badge must follow the key's real meaning, exactly like the shortcuts
+    // map's Space row does.
     final quickSale = ref.watch(posSettingsProvider).quickSaleWithSpace;
-    final payShortcut = quickSale ? null : PosShortcutKeys.payment;
+    final payShortcut = quickSale && cart.customer == null
+        ? null
+        : PosShortcutKeys.payment;
     final showLoyalty =
         !cart.returnMode && cart.customer != null && loyalty.hasCustomer;
     // Only a preview that matches the CURRENT total + selected percent

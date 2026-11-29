@@ -18,7 +18,8 @@ void main() {
     final settings = PosSettingsNotifier(prefs);
 
     expect(settings.state.showPosProductList, isFalse);
-    expect(settings.state.quickSaleWithSpace, isFalse);
+    expect(settings.state.quickSaleWithSpace, isTrue,
+        reason: 'quick sale is ON for a fresh installation');
     expect(prefs.getBool(PosSettingsNotifier.showPosProductListKey), isNull,
         reason: 'nothing is written until the operator chooses');
   });

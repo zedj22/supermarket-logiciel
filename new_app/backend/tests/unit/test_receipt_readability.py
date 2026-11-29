@@ -1,23 +1,23 @@
-"""80mm receipt readability passes — bigger type, identical layout.
+"""80mm receipt typography — the readability floors and the light trim.
 
 Three readability steps raised the thermal receipt's type scale
-(7.5 → 8.5 → 9.0 → 11.0 body).  The third was a real step (~22%), not
-another 5% nudge: the 9pt body was still hard to read on thermal paper, so
-the ledger columns were rebalanced from measurement to pay for it.  These
-tests pin both halves of that promise:
+(7.5 → 8.5 → 9.0 → 11.0 body).  The layout then read slightly too large
+and too heavy on paper, so a later pass trimmed every rung by ~7–9%
+(body 11 → 10, headings 10.5 → 9.5, meta 9 → 8.3).  These tests pin both
+halves of the promise:
 
-* every rung of the scale is bigger than the one the previous release
-  shipped (body 9 → 11, headings 9 → 10.5, meta 7.7 → 9) and the printed
-  sizes are the ones the operator asked for;
+* the trim is LIGHT: no rung loses more than 15% of the previous scale and
+  the body stays far above the 9pt the readability work replaced — the
+  printed sizes are the ones the operator asked for;
 * nothing else moved: the page is still exactly 80mm, the four columns
   still sum to the content width and still fit their text without
   clipping, there is still one separator after the last item, the
   payment summary is unchanged, and the closing message still comes from
   Settings when one is configured.
 
-The store name stays the largest line and the total is now a step above
-the body, bold, so the hierarchy the operator reads at a glance is
-preserved — and the figure the customer checks is the easiest to read.
+The store name stays the largest line and the total is a step above the
+body, bold, so the hierarchy the operator reads at a glance is preserved —
+and the figure the customer checks is still the easiest to read.
 """
 
 from __future__ import annotations
@@ -47,9 +47,9 @@ LOCALES = ("en", "fr", "ar")
 D = Decimal
 PACK_MARKER = "- Lait 1L"
 
-#: The sizes the PREVIOUS release shipped — the yardstick for "the type
-#: actually got bigger again", not a second copy of the constants.
-_PREVIOUS = {"BODY": 9.0, "HEADING": 9.0, "META": 7.7}
+#: The sizes the PREVIOUS release shipped (the readability peak) — the
+#: yardstick for "the trim is light", not a second copy of the constants.
+_PREVIOUS = {"BODY": 11.0, "HEADING": 10.5, "META": 9.0}
 
 #: The original 7.5pt body, kept so the cumulative gain stays guarded.
 _ORIGINAL_BODY = 7.5
@@ -118,27 +118,31 @@ def _row_cells(table: Table, row: int) -> list[Any]:
     return list(table._cellvalues[row])
 
 
-# ─── 1. the scale actually grew ─────────────────────────────────────────────
+# ─── 1. the trim is light, the readability floor holds ──────────────────────
 
 
 @pytest.mark.parametrize("name,previous", sorted(_PREVIOUS.items()))
-def test_every_rung_grew_since_the_previous_release(name: str, previous: float) -> None:
+def test_every_rung_is_only_lightly_trimmed(name: str, previous: float) -> None:
     current = getattr(receipt_80mm, name)
-    assert current / previous >= 1.15, (
-        f"{name} is {current}pt — only {current / previous:.1%} of the previous {previous}pt"
+    assert current < previous, f"{name} was not trimmed at all"
+    assert current / previous >= 0.85, (
+        f"{name} is {current}pt — only {current / previous:.1%} of the previous "
+        f"{previous}pt; the trim must stay subtle"
     )
-    assert current / previous <= 1.30, "a step up, not a redesign of the scale"
+    # …and every rung stays at or above the scale the readability pass
+    # replaced, so the trim cannot undo that work.
+    assert current >= {"BODY": 9.0, "HEADING": 9.0, "META": 7.7}[name]
 
 
 def test_the_printed_sizes_are_the_ones_the_operator_asked_for() -> None:
-    """11pt body / 10.5pt headings / 9pt meta — measured on the paper."""
-    assert receipt_80mm.BODY == pytest.approx(11.0, abs=0.01)
-    assert receipt_80mm.HEADING == pytest.approx(10.5, abs=0.01)
-    assert receipt_80mm.META == pytest.approx(9.0, abs=0.01)
+    """10pt body / 9.5pt headings / 8.3pt meta — measured on the paper."""
+    assert receipt_80mm.BODY == pytest.approx(10.0, abs=0.01)
+    assert receipt_80mm.HEADING == pytest.approx(9.5, abs=0.01)
+    assert receipt_80mm.META == pytest.approx(8.3, abs=0.01)
 
 
 def test_the_body_is_still_bigger_than_the_original_7_5pt() -> None:
-    assert receipt_80mm.BODY / _ORIGINAL_BODY == pytest.approx(1.47, abs=0.01)
+    assert receipt_80mm.BODY / _ORIGINAL_BODY == pytest.approx(1.33, abs=0.01)
 
 
 def test_store_identity_and_total_keep_their_hierarchy() -> None:
@@ -166,7 +170,7 @@ def test_payment_total_row_is_bold_and_a_step_above_the_body(locale: str) -> Non
 
 
 def test_the_total_is_wide_enough_for_a_large_amount_at_its_larger_size() -> None:
-    """The 13pt total never shrinks for a normal 4-digit amount."""
+    """The 11.5pt total never shrinks for a normal 4-digit amount."""
     data = _doc("fr", paid=D("12000.000"), total=D("12000.000"), change=D("0"))
     rows = _row_cells(_payment(data), 1)
     money = [cell for cell in rows if "12" in cell.text]
@@ -541,12 +545,15 @@ def test_no_barcode_and_no_invoice_reference(locale: str) -> None:
     assert reference not in _drawn(data)
 
 
-def test_body_text_is_measurably_wider_than_before_the_pass() -> None:
-    """Guard the intent: the same string now draws wider on the paper."""
+def test_body_text_is_measurably_lighter_than_before_the_pass() -> None:
+    """Guard the intent: the same string draws a little narrower now — and
+    is still measurably wider than the 7.5pt it started at."""
     text = "Coca Cola 1L"
-    old = stringWidth(shape_text(text), FONT_REGULAR, _PREVIOUS["BODY"])
+    previous = stringWidth(shape_text(text), FONT_REGULAR, _PREVIOUS["BODY"])
+    original = stringWidth(shape_text(text), FONT_REGULAR, _ORIGINAL_BODY)
     new = stringWidth(shape_text(text), FONT_REGULAR, receipt_80mm.BODY)
-    assert new > old
-    assert new / old == pytest.approx(
+    assert new < previous
+    assert new > original
+    assert new / previous == pytest.approx(
         receipt_80mm.BODY / _PREVIOUS["BODY"], rel=1e-6
     )

@@ -339,6 +339,14 @@ class AppStrings {
     'show_pos_product_list_desc':
         'عند التفعيل: تظهر قائمة المنتجات بجانب السلة كما كانت. عند الإيقاف (الافتراضي): تبقى القائمة مخفية ويتسع حقل الباركود والسلة لكامل مساحة العمل.',
     'pos_scan_field_hint': 'امسح الباركود ثم Enter',
+    // حاسبة الباقي (نقداً) في نقطة البيع
+    'cash_change': 'حساب الباقي',
+    'cash_change_amount_received': 'المبلغ المستلم',
+    'cash_change_receipt_total': 'إجمالي الفاتورة',
+    'cash_change_remaining_due': 'المبلغ المتبقي',
+    'cash_change_no_receipt': 'لا توجد فاتورة مكتملة بعد في هذه الجلسة',
+    'sc_d_cash_change':
+        'يفتح حاسبة الباقي لإرجاع المبلغ المتبقي من آخر فاتورة مكتملة (حساب فقط، دون تسجيل أي عملية)',
     // وضع تسعير وحدة البيع (الطريقة 1 / الطريقة 2)
     'settings_sell_unit_pricing_mode': 'وضع تسعير وحدة البيع',
     'settings_sell_unit_pricing_mode_desc':
@@ -2172,6 +2180,14 @@ class AppStrings {
     'show_pos_product_list_desc':
         'Activé : la liste des produits réapparaît à côté du panier, comme avant. Désactivé (par défaut) : elle reste masquée, et le champ code-barres comme le panier occupent tout l\'espace disponible.',
     'pos_scan_field_hint': 'Scannez le code-barres puis Entrée',
+    // Calculatrice de rendu de monnaie dans le POS
+    'cash_change': 'Rendu de monnaie',
+    'cash_change_amount_received': 'Montant reçu',
+    'cash_change_receipt_total': 'Total du reçu',
+    'cash_change_remaining_due': 'Reste à payer',
+    'cash_change_no_receipt': 'Aucun reçu terminé dans cette session',
+    'sc_d_cash_change':
+        'Ouvre la calculatrice de rendu de monnaie du dernier reçu terminé (calcul seul, sans enregistrer d’opération)',
     // Mode de tarification de l'unité de vente (méthode 1 / méthode 2)
     'settings_sell_unit_pricing_mode':
         "Mode de tarification de l'unité de vente",
@@ -4055,6 +4071,14 @@ class AppStrings {
     'show_pos_product_list_desc':
         'On: the product catalog returns beside the cart, exactly as before. Off (default): the catalog stays hidden and the barcode field and cart use the full workspace.',
     'pos_scan_field_hint': 'Scan barcode, then Enter',
+    // Cash change calculator in the POS
+    'cash_change': 'Cash change',
+    'cash_change_amount_received': 'Amount received',
+    'cash_change_receipt_total': 'Receipt total',
+    'cash_change_remaining_due': 'Remaining due',
+    'cash_change_no_receipt': 'No completed receipt in this session yet',
+    'sc_d_cash_change':
+        'Opens the change calculator for the last completed receipt (calculation only — registers nothing)',
     // Sell unit pricing mode (Method 1 / Method 2)
     'settings_sell_unit_pricing_mode': 'Sell unit pricing mode',
     'settings_sell_unit_pricing_mode_desc':

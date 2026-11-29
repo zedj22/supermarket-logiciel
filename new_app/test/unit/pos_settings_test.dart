@@ -1,8 +1,9 @@
 // Configurable POS operator preference: quick sale with Space.
 //
-// OFF by default (an installation that never saved a value keeps the
-// ordinary Space → payment-dialog behaviour bit-for-bit), persisted
-// through SharedPreferences with the same synchronous-read pattern as
+// ON by default for a FRESH installation (no saved value), and only then:
+// a saved `true` or `false` always wins, so an operator who turns it off
+// keeps it off across restarts and updates. Persisted through
+// SharedPreferences with the same synchronous-read pattern as
 // scan_settings / app_locale / app_theme_mode (PosSettingsNotifier reads
 // its key in the constructor so the POS keyboard hot path never races an
 // async first load).
@@ -18,18 +19,25 @@ void main() {
   });
 
   group('defaults', () {
-    test('quick sale with Space is OFF without stored prefs', () {
+    test('a fresh installation (no stored prefs) defaults quick sale ON', () {
       final notifier = PosSettingsNotifier();
 
-      expect(notifier.state.quickSaleWithSpace, isFalse);
+      expect(notifier.state.quickSaleWithSpace, isTrue);
     });
 
-    test('quick sale with Space is OFF with empty stored prefs', () async {
+    test('a fresh installation (empty stored prefs) defaults quick sale ON',
+        () async {
       final prefs = await SharedPreferences.getInstance();
 
       final notifier = PosSettingsNotifier(prefs);
 
-      expect(notifier.state.quickSaleWithSpace, isFalse);
+      expect(notifier.state.quickSaleWithSpace, isTrue);
+      // The default is a READ, never a write: nothing is persisted until
+      // the operator touches the setting.
+      expect(
+        prefs.getBool(PosSettingsNotifier.quickSaleWithSpaceKey),
+        isNull,
+      );
     });
   });
 
@@ -62,6 +70,30 @@ void main() {
       expect(restarted.state.quickSaleWithSpace, isTrue);
     });
 
+    test('a saved false survives a restart (never overwritten by the default)',
+        () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        PosSettingsNotifier.quickSaleWithSpaceKey: false,
+      });
+
+      final restarted =
+          PosSettingsNotifier(await SharedPreferences.getInstance());
+
+      expect(restarted.state.quickSaleWithSpace, isFalse,
+          reason: 'an operator opt-out outranks the fresh-install default');
+    });
+
+    test('a saved true stays true across a restart', () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        PosSettingsNotifier.quickSaleWithSpaceKey: true,
+      });
+
+      final restarted =
+          PosSettingsNotifier(await SharedPreferences.getInstance());
+
+      expect(restarted.state.quickSaleWithSpace, isTrue);
+    });
+
     test('turning the setting off persists the off state', () async {
       final prefs = await SharedPreferences.getInstance();
       final notifier = PosSettingsNotifier(prefs);
@@ -86,7 +118,7 @@ void main() {
 
       final settings = container.read(posSettingsProvider);
 
-      expect(settings.quickSaleWithSpace, isFalse);
+      expect(settings.quickSaleWithSpace, isTrue);
     });
   });
 

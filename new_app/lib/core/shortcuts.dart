@@ -78,6 +78,12 @@ abstract final class PosShortcutKeys {
   /// F12 — clear cart (confirm dialog).
   static const clearCart = 'F12';
 
+  /// Ctrl+Shift+C — Cash Change Calculator (the header's money-return
+  /// utility). Free at the POS layer AND in the shell: no other binding
+  /// uses C with modifiers, the combo produces no text, and an open
+  /// dialog's route scope keeps it away from this page.
+  static const cashChange = 'Ctrl+Shift+C';
+
   /// Ctrl+N — quick product picker (searchable, keyboard-first window).
   /// Free at the POS layer: the shell owns F1–F5 and F3 / Ctrl+N (the
   /// add-product form), and while a modal route is open its focus scope

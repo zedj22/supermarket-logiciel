@@ -8,10 +8,10 @@
 // - the label no longer embeds the key text (no "Customer (F6)" label
 //   next to an [F6] chip): the key lives ONLY in the chip, and the
 //   localized label stays a pure, translatable action name;
-// - the PAY chip follows the quick-sale setting: Space opens payment by
-//   default and is withdrawn from PAY while Quick sale (Space) is ON —
-//   the key then quick-sells, and the help map swaps its Space row the
-//   same way;
+// - the PAY chip follows the quick-sale setting: Space opens payment for
+//   a CUSTOMER sale and is withdrawn from PAY only while Quick sale (Space)
+//   is ON for a WALK-IN sale — the key then quick-sells, and the help map
+//   swaps its Space row the same way;
 // - the customer picker's quick-add carries Shift+F6 — the combo that
 //   opens this SAME form straight from the workspace;
 // - ar/RTL renders the chips (key symbols are locale-free literals) with
@@ -160,7 +160,13 @@ Future<void> _pumpPos(
   Map<String, Object>? initialPrefs,
 }) async {
   SharedPreferences.setMockInitialValues(
-    initialPrefs ?? <String, Object>{},
+    <String, Object>{
+      // Quick sale is ON by default for a fresh install; these badge
+      // contracts describe the walk-in default, so seed the opt-out unless
+      // the test overrides it (the quick-sale test sets its own value).
+      PosSettingsNotifier.quickSaleWithSpaceKey: false,
+      ...?initialPrefs,
+    },
   );
   final prefs = await SharedPreferences.getInstance();
   tester.view.physicalSize = const Size(1366, 768);

@@ -4,6 +4,10 @@
 // never diverge; the focus rules keep them out of text fields and dialogs,
 // and the existing single-attempt guard keeps a double press from producing
 // two checkout requests.
+//
+// Quick sale is ON by default on a fresh install, but a CUSTOMER sale
+// always opens the payment dialog — these tests seed the explicit opt-out
+// so they keep covering the standard (dialog) path.
 import 'dart:async';
 
 import 'package:dio/dio.dart';
@@ -12,7 +16,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import '../helpers/pos_catalog_mode.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supermarket_pos/features/auth/auth_models.dart';
@@ -140,7 +143,12 @@ Future<ProviderContainer> _pumpPos(
   MockDio dio, {
   int lines = 1,
 }) async {
-  SharedPreferences.setMockInitialValues(const <String, Object>{});
+  // This suite pins the SPACE/F8 → payment-dialog path, so it seeds the
+  // pre-upgrade quick-sale opt-out (fresh installs default to ON).
+  SharedPreferences.setMockInitialValues(const <String, Object>{
+    PosSettingsNotifier.quickSaleWithSpaceKey: false,
+  });
+  final prefs = await SharedPreferences.getInstance();
   tester.view.physicalSize = const Size(1366, 768);
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
@@ -165,7 +173,11 @@ Future<ProviderContainer> _pumpPos(
         localeProvider
             .overrideWith((ref) => LocaleNotifier()..setLocale(AppLocale.en)),
         posCartProvider.overrideWith((ref) => cart),
-        posCatalogMode(),
+        // Catalog layout ON (like `posCatalogMode()`) AND the seeded
+        // quick-sale opt-out, in ONE override (the last one wins).
+        posSettingsProvider.overrideWith(
+          (ref) => PosSettingsNotifier(prefs)..setShowPosProductList(true),
+        ),
       ],
       child: MaterialApp(
         locale: const Locale('en'),

@@ -80,30 +80,31 @@ COL_PRICE = 51.5
 COL_QTY = 29.2
 COL_AMOUNT = CONTENT_WIDTH - COL_DESIGNATION - COL_PRICE - COL_QTY
 
-#: Type scale — the readability passes raised every rung on the same 80mm
-#: geometry.  This pass is a REAL step (~17–22%), not another 5% nudge:
-#: the operator was still squinting at the 9pt body, so the item rows now
-#: print at 11pt on the same paper width, the ledger columns were rebalanced
-#: from measurement (above) and the tall rows use the empty tail of the roll
-#: instead of leaving it blank.
-BODY = 11.0  # — items, pack rows, totals, cashier
-HEADING = 10.5  # — column headings, bold as before
-META = 9.0  # — pack/base/discount detail lines
-#: Store identity: still the loudest line on the paper and now legible from
-#: arm's length on the counter.
-STORE_NAME = 17.0
-STORE_CONTACT = 9.5  # — phone / address / customer line
-STAMP = 10.0  # — sale timestamp
+#: Type scale — the earlier readability passes raised every rung on the
+#: same 80mm geometry (9 → 11pt body).  This pass is a LIGHT trim requested
+#: after living with that layout: the print read slightly too large and too
+#: heavy, so each rung comes down ~7–9% on the same paper while staying far
+#: above the 9pt the readability work replaced.  Nothing is re-laid out:
+#: the columns, the rules and the content are untouched — only the type,
+#: the leading and the row padding shrink, so the receipt is a little more
+#: compact and less bold without losing a single field.
+BODY = 10.0  # — items, pack rows, totals, cashier
+HEADING = 9.5  # — column headings (bold, but no longer the widest ink)
+META = 8.3  # — pack/base/discount detail lines
+#: Store identity: still the loudest line on the paper.
+STORE_NAME = 15.5
+STORE_CONTACT = 8.6  # — phone / address / customer line
+STAMP = 9.0  # — sale timestamp
 #: The one number the customer actually checks: the payment box total is
 #: printed a step above the body, bold, inside its own rule.
-TOTAL = 13.0
-FOOTER = 10.5  # — configured invoice footer / thanks block
-FOOTER_SECONDARY = 10.0  # — French line of the default block
-NOTICE = 9.5  # — retention notice
-#: Cell padding.  Tightened from 1.6pt so the four columns could each grow
-#: without bleeding into a neighbour; at 11pt the glyphs themselves now
-#: provide the separation the old extra 1.2pt of padding used to.
-PAD = 1.3
+TOTAL = 11.5
+FOOTER = 9.5  # — configured invoice footer / thanks block
+FOOTER_SECONDARY = 9.0  # — French line of the default block
+NOTICE = 8.5  # — retention notice
+#: Cell padding.  Kept tight: the smaller glyphs need their columns, not
+#: extra white space, and the money gutter below still separates the two
+#: adjacent numbers.
+PAD = 1.2
 #: Extra clearance the two MONEY cells keep for themselves (headings keep
 #: the plain PAD).  The columns are only 2.6pt apart, which is narrower than
 #: the space INSIDE `9 999.99` — a shrunk amount would read as if the quantity
@@ -138,10 +139,10 @@ def _p(
     style = paragraph_style(
         f"r80r-{size}-{bold}-{align}-{rtl}",
         size=size,
-        # 1.24 instead of 1.18: at 11pt the Arabic alef/yeh descenders and the
-        # shaped ligatures need the extra leading to stay clear of the line
-        # below, and the taller rows use the empty tail of the roll.
-        leading=size * 1.24,
+        # 1.20: the lighter scale keeps the Arabic alef/yeh descenders and the
+        # shaped ligatures clear of the line below while the rows get a
+        # little tighter than the 1.24 the 11pt body needed.
+        leading=size * 1.20,
         rtl=rtl,
         bold=bold,
         align=align,
@@ -260,8 +261,8 @@ def _items_table(data: DocumentData) -> Flowable | None:
     table = Table(body, colWidths=widths)
     style: list[tuple] = [
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
-        ("TOPPADDING", (0, 0), (-1, -1), 1.8),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 1.8),
+        ("TOPPADDING", (0, 0), (-1, -1), 1.4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 1.4),
         ("LEFTPADDING", (0, 0), (-1, -1), PAD),
         ("RIGHTPADDING", (0, 0), (-1, -1), PAD),
         # thin separator below the headings
@@ -298,14 +299,15 @@ def _summary_table(data: DocumentData) -> Flowable | None:
         body.append([_p(f"{summary.total_qty} {unit}", BODY, rtl=rtl, align=edge)])
         spans.append(len(body) - 1)
 
+    # The subtotal is context, not the figure the customer checks: it stays
+    # regular weight so the ruled total below keeps the only heavy line.
     body.append(
         [
-            _p(label("subtotal", locale), BODY, rtl=rtl, bold=True, align=edge),
+            _p(label("subtotal", locale), BODY, rtl=rtl, align=edge),
             _fitted(
                 totals.subtotal,
                 CONTENT_WIDTH * 0.42 - 2 * PAD,
                 rtl=rtl,
-                bold=True,
                 align=outer,
             ),
         ]
@@ -315,8 +317,8 @@ def _summary_table(data: DocumentData) -> Flowable | None:
     table = Table(body, colWidths=[CONTENT_WIDTH * 0.58, CONTENT_WIDTH * 0.42])
     style: list[tuple] = [
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ("TOPPADDING", (0, 0), (-1, -1), 1.6),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 1.6),
+        ("TOPPADDING", (0, 0), (-1, -1), 1.2),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 1.2),
         ("LEFTPADDING", (0, 0), (-1, -1), PAD),
         ("RIGHTPADDING", (0, 0), (-1, -1), PAD),
     ]
@@ -411,10 +413,10 @@ def _payment_box(data: DocumentData) -> Flowable | None:
                 ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
                 ("BOX", (0, 0), (-1, -1), 0.8, "black"),
                 ("ROUNDEDCORNERS", [2.5, 2.5, 2.5, 2.5]),
-                ("TOPPADDING", (0, 0), (-1, -1), 3.0),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 3.0),
-                ("LEFTPADDING", (0, 0), (-1, -1), 3.0),
-                ("RIGHTPADDING", (0, 0), (-1, -1), 3.0),
+                ("TOPPADDING", (0, 0), (-1, -1), 2.2),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 2.2),
+                ("LEFTPADDING", (0, 0), (-1, -1), 2.6),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 2.6),
             ]
         )
     )
@@ -477,12 +479,12 @@ def build_flowables(data: DocumentData) -> list[Flowable]:
         story.append(Spacer(1, 1.5 * mm))
         story.append(banner)
 
-    story.append(Spacer(1, 2 * mm))
+    story.append(Spacer(1, 1.7 * mm))
     items = _items_table(data)
     if items is not None:
         story.append(items)
 
-    story.append(Spacer(1, 2 * mm))
+    story.append(Spacer(1, 1.7 * mm))
     totals = _summary_table(data)
     if totals is not None:
         story.append(totals)
@@ -503,14 +505,14 @@ def build_flowables(data: DocumentData) -> list[Flowable]:
 
     box = _payment_box(data)
     if box is not None:
-        story.append(Spacer(1, 2.5 * mm))
+        story.append(Spacer(1, 2.0 * mm))
         story.append(box)
 
     if data.meta.note:
         story.append(Spacer(1, 1.5 * mm))
         story.append(_p(f"{label('note', locale)}: {data.meta.note}", META, rtl=rtl))
 
-    story.append(Spacer(1, 3 * mm))
+    story.append(Spacer(1, 2.5 * mm))
     if data.store.footer:
         # The closing message is the text configured in Settings
         # (`invoice_footer`) — the receipt never substitutes its own

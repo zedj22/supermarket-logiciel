@@ -269,7 +269,10 @@ void main() {
       // required-description error in ar/fr/en — 8 keys. The remaining +9
       // arrived in this working tree before that pass (uncommitted POS /
       // receipt work); the baseline had not been refreshed for them.
-      expect(_map('en').keys.length, 1681);
+      // The cash-change calculator added six keys in ar/fr/en (the button
+      // title, received amount, receipt total, remaining due, the empty
+      // state and the shortcuts-map description) — 1687.
+      expect(_map('en').keys.length, 1687);
       expect(_map('ar').keys.length, _map('en').keys.length);
       expect(_map('fr').keys.length, _map('en').keys.length);
     });

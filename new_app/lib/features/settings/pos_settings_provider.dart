@@ -4,9 +4,11 @@
 //   * [PosSettings.quickSaleWithSpace] — pressing SPACE in the POS
 //     workspace completes the current valid sale directly (full cash
 //     payment of the amount due through the EXISTING checkout pipeline)
-//     instead of opening the payment dialog. OFF by default: an
-//     installation that never saved a value keeps the ordinary
-//     Space → payment-dialog behaviour bit-for-bit.
+//     instead of opening the payment dialog, as long as NO customer is
+//     attached to the sale (a customer sale keeps the payment dialog and
+//     its credit/loyalty behaviour). ON for a fresh installation: the
+//     default applies ONLY while no saved value exists, so an operator
+//     who turns it off keeps it off across restarts and updates.
 //   * [PosSettings.sellUnitPricingMode] — how a product that has selling
 //     units (Box ×4 at 1 900 DA, …) is priced in the cart:
 //       - [SellUnitPricingMode.manual] (default, existing behaviour): the
@@ -63,6 +65,9 @@ enum SellUnitPricingMode {
 }
 
 class PosSettings {
+  /// Space completes a walk-in sale directly (no payment dialog).
+  /// Default `true` — a fresh installation starts with quick sale on;
+  /// a saved `false` is always honoured by [PosSettingsNotifier].
   final bool quickSaleWithSpace;
 
   /// Whether the POS product catalog is shown beside the cart
@@ -78,7 +83,7 @@ class PosSettings {
   final SellUnitPricingMode sellUnitPricingMode;
 
   const PosSettings({
-    this.quickSaleWithSpace = false,
+    this.quickSaleWithSpace = true,
     this.sellUnitPricingMode = SellUnitPricingMode.manual,
     this.showPosProductList = false,
   });
@@ -109,8 +114,11 @@ class PosSettingsNotifier extends StateNotifier<PosSettings> {
   PosSettingsNotifier([SharedPreferences? prefs])
       : _prefs = prefs,
         super(PosSettings(
+          // First installation (no saved value) → ON. A stored `true` or
+          // `false` always wins, so a deliberate opt-out survives restart
+          // and update; nothing is written until the operator chooses.
           quickSaleWithSpace:
-              prefs?.getBool(quickSaleWithSpaceKey) ?? false,
+              prefs?.getBool(quickSaleWithSpaceKey) ?? true,
           sellUnitPricingMode: SellUnitPricingMode.fromStorage(
             prefs?.getString(sellUnitPricingModeKey),
           ),

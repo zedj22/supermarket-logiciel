@@ -268,7 +268,11 @@ Future<ProviderContainer> _pumpPos(
   TextDirection direction = TextDirection.ltr,
   Size size = const Size(1366, 800),
 }) async {
-  SharedPreferences.setMockInitialValues(<String, Object>{});
+  SharedPreferences.setMockInitialValues(<String, Object>{
+    // This suite covers the SPACE → payment-dialog path and the scanner
+    // layout: seed the pre-upgrade quick-sale opt-out.
+    PosSettingsNotifier.quickSaleWithSpaceKey: false,
+  });
   final prefs = await SharedPreferences.getInstance();
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1.0;
@@ -288,7 +292,7 @@ Future<ProviderContainer> _pumpPos(
         scanSettingsProvider.overrideWith((ref) => ScanSettingsNotifier(prefs)),
         // Always explicit: the default (false) IS the scanner-first mode.
         posSettingsProvider.overrideWith(
-          (ref) => PosSettingsNotifier()
+          (ref) => PosSettingsNotifier(prefs)
             ..setShowPosProductList(showProductList),
         ),
       ],

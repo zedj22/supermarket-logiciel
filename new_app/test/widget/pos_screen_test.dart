@@ -715,9 +715,17 @@ Future<void> _pumpApp(
   Map<String, Object>? initialPrefs,
   PrintService? printService,
   ThemeData? theme,
+  /// Seed the PRE-UPGRADE opt-out (`quick_sale_with_space: false`) so the
+  /// legacy SPACE → payment-dialog suites keep exercising that path. Pass
+  /// `false` for a genuinely fresh installation (quick sale defaults ON).
+  bool seedQuickSaleOff = true,
 }) async {
   SharedPreferences.setMockInitialValues(
-    initialPrefs ?? <String, Object>{},
+    <String, Object>{
+      if (seedQuickSaleOff)
+        PosSettingsNotifier.quickSaleWithSpaceKey: false,
+      ...?initialPrefs,
+    },
   );
   final prefs = await SharedPreferences.getInstance();
   _fakePreview = _FakePdfPreview();
@@ -10242,8 +10250,35 @@ void main() {
         };
 
     testWidgets(
-        'default OFF (no saved value): SPACE still opens the payment '
-        'dialog — bit-for-bit the pre-quick-sale behaviour', (tester) async {
+        'fresh installation (no saved value): SPACE completes the walk-in '
+        'sale directly — quick sale is ON by default', (tester) async {
+      await _pumpApp(tester, dio: dio, seedQuickSaleOff: false);
+      addLine(tester, line24);
+      await tester.pump();
+      await focusWorkspace(tester);
+
+      expect(await pressSpace(tester), isTrue);
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('payment-dialog')), findsNothing,
+          reason: 'a fresh install quick-sells a walk-in sale');
+      final cart = containerOf(tester).read(posCartProvider);
+      expect(cart.isEmpty, isTrue);
+      expect(cart.lastResult, isNotNull);
+      final bodies = verify(
+        () => dio.post(
+          _salesPath,
+          data: captureAny(named: 'data'),
+          options: any(named: 'options'),
+        ),
+      ).captured;
+      expect(bodies, hasLength(1));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+        'saved OFF: SPACE still opens the payment dialog — bit-for-bit the '
+        'pre-quick-sale behaviour', (tester) async {
       await _pumpApp(tester, dio: dio);
       addLine(tester, line24);
       await tester.pump();
@@ -10253,6 +10288,40 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('payment-dialog')), findsOneWidget);
+      verifyNever(
+        () => dio.post(
+          _salesPath,
+          data: any(named: 'data'),
+          options: any(named: 'options'),
+        ),
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+        'ON + a SELECTED customer: SPACE opens the normal payment dialog, '
+        'never a direct sale', (tester) async {
+      await _pumpApp(tester, dio: dio, initialPrefs: quickSalePrefs());
+      addLine(tester, line24);
+      containerOf(tester).read(posCartProvider.notifier).setCustomer(
+            const PosCustomer(id: 'c1', name: 'Amina'),
+          );
+      await tester.pump();
+      await focusWorkspace(tester);
+
+      expect(await pressSpace(tester), isTrue);
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('payment-dialog')), findsOneWidget,
+          reason: 'a customer sale keeps the dialog (credit / loyalty)');
+      verifyNever(
+        () => dio.post(
+          _salesPath,
+          data: any(named: 'data'),
+          options: any(named: 'options'),
+        ),
+      );
+      expect(containerOf(tester).read(posCartProvider).isEmpty, isFalse);
       expect(tester.takeException(), isNull);
     });
 
@@ -10474,6 +10543,189 @@ void main() {
           reason: 'the server failure reached the cart state');
       expect(find.byType(SnackBar), findsOneWidget,
           reason: 'an error toast surfaced instead of silent success');
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('cash change calculator (Ctrl+Shift+C)', () {
+    ProviderContainer containerOf(WidgetTester tester) =>
+        ProviderScope.containerOf(
+          tester.element(find.byKey(const Key('pos-screen'))),
+          listen: false,
+        );
+
+    void addLine(WidgetTester tester, CartLine line) {
+      containerOf(tester).read(posCartProvider.notifier).addLine(line);
+    }
+
+    Future<void> focusWorkspace(WidgetTester tester) async {
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+    }
+
+    Future<void> pressCashChange(WidgetTester tester) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> openCalculator(WidgetTester tester) async {
+      await tester.tap(find.byKey(const Key('pos-cash-change-button')));
+      await tester.pumpAndSettle();
+    }
+
+    /// Text INSIDE the dialog — the POS totals panel behind it also prints
+    /// `0.00 DA`, so an unscoped finder would match the cart too.
+    Finder inDialog(String text) => find.descendant(
+          of: find.byKey(const Key('cash-change-dialog')),
+          matching: find.text(text),
+        );
+
+    const bread24 = CartLine(
+      productId: 'p1',
+      name: 'Bread',
+      quantity: '24',
+      unitPrice: '10',
+      availableStock: '50',
+    );
+
+    /// One real quick sale. The mock server confirms `total: '10.00'`, so
+    /// the dialog must read THAT figure — proof it uses the completed
+    /// receipt, not the cart (24 × 10 = 240.00) it was built from.
+    Future<void> completeQuickSale(WidgetTester tester) async {
+      await _pumpApp(tester, dio: dio, seedQuickSaleOff: false);
+      addLine(tester, bread24);
+      await tester.pump();
+      await focusWorkspace(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.space, character: ' ');
+      await tester.pumpAndSettle();
+      expect(containerOf(tester).read(posCartProvider).lastResult, isNotNull);
+    }
+
+    testWidgets('the button opens the calculator with a clear empty state',
+        (tester) async {
+      await _pumpApp(tester, dio: dio);
+
+      await openCalculator(tester);
+
+      expect(find.byKey(const Key('cash-change-dialog')), findsOneWidget);
+      expect(find.byKey(const Key('cash-change-empty')), findsOneWidget,
+          reason: 'no completed receipt yet → informative message');
+      expect(find.byKey(const Key('cash-change-input')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('cash-change-close')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('cash-change-dialog')), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Ctrl+Shift+C opens the same calculator', (tester) async {
+      await _pumpApp(tester, dio: dio);
+      await focusWorkspace(tester);
+
+      await pressCashChange(tester);
+
+      expect(find.byKey(const Key('cash-change-dialog')), findsOneWidget);
+      // The combo is a modifier shortcut: it never types into the barcode
+      // field the way a bare character would.
+      expect(
+        tester
+            .widget<TextField>(find.byKey(const Key('pos-search-field')))
+            .controller!
+            .text,
+        isEmpty,
+      );
+      await tester.tap(find.byKey(const Key('cash-change-close')));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+        'after a completed sale it uses the real receipt total and updates '
+        'the change as the amount is typed', (tester) async {
+      await completeQuickSale(tester);
+
+      await openCalculator(tester);
+
+      expect(inDialog('10.00 DA'), findsOneWidget,
+          reason: 'the server-confirmed receipt total, not a cart estimate');
+      expect(inDialog('240.00 DA'), findsNothing);
+      expect(find.byKey(const Key('cash-change-invoice')), findsOneWidget);
+      final field = tester.widget<TextField>(
+        find.byKey(const Key('cash-change-input')),
+      );
+      expect(field.autofocus, isTrue,
+          reason: 'the received-amount field takes focus on open');
+
+      // 500 − 10 = 490 change.
+      await tester.enterText(
+        find.byKey(const Key('cash-change-input')),
+        '500',
+      );
+      await tester.pump();
+      expect(inDialog('490.00 DA'), findsOneWidget);
+
+      // Paid exactly → zero change, never a negative figure.
+      await tester.enterText(
+        find.byKey(const Key('cash-change-input')),
+        '10',
+      );
+      await tester.pump();
+      expect(inDialog('0.00 DA'), findsOneWidget);
+
+      // Short tender → the amount still DUE, not "change".
+      await tester.enterText(
+        find.byKey(const Key('cash-change-input')),
+        '4',
+      );
+      await tester.pump();
+      expect(inDialog('6.00 DA'), findsOneWidget);
+      expect(
+        find.text(AppStrings.t('cash_change_remaining_due', 'en')),
+        findsOneWidget,
+      );
+
+      // The utility wrote nothing: the only POST is the sale itself.
+      final bodies = verify(
+        () => dio.post(
+          _salesPath,
+          data: captureAny(named: 'data'),
+          options: any(named: 'options'),
+        ),
+      ).captured;
+      expect(bodies, hasLength(1));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('empty and malformed input surface a clear message',
+        (tester) async {
+      await completeQuickSale(tester);
+      await openCalculator(tester);
+
+      // Empty → the hint, no invented number.
+      expect(inDialog('0.00 DA'), findsNothing);
+      expect(find.byKey(const Key('cash-change-hint')), findsOneWidget);
+
+      await tester.enterText(
+        find.byKey(const Key('cash-change-input')),
+        '1.2.3',
+      );
+      await tester.pump();
+      expect(
+        inDialog(AppStrings.t('invalid_amount', 'en')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('cash-change-value')), findsNothing);
+
+      await tester.enterText(
+        find.byKey(const Key('cash-change-input')),
+        '',
+      );
+      await tester.pump();
+      expect(find.byKey(const Key('cash-change-error')), findsNothing);
       expect(tester.takeException(), isNull);
     });
   });

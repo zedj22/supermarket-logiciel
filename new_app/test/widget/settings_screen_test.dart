@@ -812,7 +812,7 @@ void main() {
     });
 
     testWidgets(
-      'renders the quick-sale toggle localized and OFF by default for '
+      'renders the quick-sale toggle localized and ON by default for '
       'a plain cashier (never permission-gated)',
       (tester) async {
         await pumpPosActions(
@@ -822,7 +822,8 @@ void main() {
         );
 
         expect(toggle, findsOneWidget);
-        expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
+        expect(tester.widget<SwitchListTile>(toggle).value, isTrue,
+            reason: 'a fresh installation starts with quick sale enabled');
         expect(
           find.text(AppStrings.t('settings_pos_actions', 'en')),
           findsOneWidget,
@@ -857,22 +858,14 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('toggling writes its own SharedPreferences key and turns OFF '
-        'again', (tester) async {
+    testWidgets('toggling writes its own SharedPreferences key and turns it '
+        'back ON', (tester) async {
       SharedPreferences.setMockInitialValues(<String, Object>{});
       final prefs = await SharedPreferences.getInstance();
       final container = await pumpPosActions(tester, prefs: prefs);
 
-      await _tap(tester, toggle);
+      // Fresh installation → ON. The FIRST tap is the opt-out.
       expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
-      expect(prefs.getBool(PosSettingsNotifier.quickSaleWithSpaceKey), isTrue);
-      expect(container.read(posSettingsProvider).quickSaleWithSpace, isTrue);
-      // The scan-action keys stay untouched — the settings are independent.
-      expect(
-        prefs.getBool(ScanSettingsNotifier.openAddProductOnUnknownBarcodeKey),
-        isNull,
-      );
-
       await _tap(tester, toggle);
       expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
       expect(
@@ -881,6 +874,29 @@ void main() {
         reason: 'turning it off persists the off state',
       );
       expect(container.read(posSettingsProvider).quickSaleWithSpace, isFalse);
+      // The scan-action keys stay untouched — the settings are independent.
+      expect(
+        prefs.getBool(ScanSettingsNotifier.openAddProductOnUnknownBarcodeKey),
+        isNull,
+      );
+
+      await _tap(tester, toggle);
+      expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
+      expect(prefs.getBool(PosSettingsNotifier.quickSaleWithSpaceKey), isTrue);
+      expect(container.read(posSettingsProvider).quickSaleWithSpace, isTrue);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a stored false stays OFF after a restart-style remount',
+        (tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        PosSettingsNotifier.quickSaleWithSpaceKey: false,
+      });
+      final prefs = await SharedPreferences.getInstance();
+      await pumpPosActions(tester, prefs: prefs);
+
+      expect(tester.widget<SwitchListTile>(toggle).value, isFalse,
+          reason: 'a saved opt-out is never overwritten by the default');
       expect(tester.takeException(), isNull);
     });
 

@@ -21,6 +21,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/shortcuts.dart';
 import '../../core/strings.dart';
+import '../pos/pos_providers.dart';
 import '../settings/pos_settings_provider.dart';
 
 /// One line of the keyboard map: key combination → action, scope, meaning.
@@ -60,6 +61,12 @@ const _shortcutRows = <_ShortcutRow>[
   _ShortcutRow(PosShortcutKeys.addCustomer, 'add_client', _pos, 'sc_d_add_customer'),
   _ShortcutRow(PosShortcutKeys.invoiceDiscount, 'sc_a_invoice_discount', _pos, 'sc_d_invoice_discount'),
   _ShortcutRow(PosShortcutKeys.useLoyaltyPoints, 'loyalty_redeem', _pos, 'sc_d_use_points'),
+  _ShortcutRow(
+    PosShortcutKeys.cashChange,
+    'cash_change',
+    _pos,
+    'sc_d_cash_change',
+  ),
   _ShortcutRow(PosShortcutKeys.payment, 'sc_a_payment', _pos, 'sc_d_payment'),
   _ShortcutRow(PosShortcutKeys.hold, 'sc_a_hold', _pos, 'sc_d_hold'),
   _ShortcutRow(PosShortcutKeys.holds, 'sc_a_held_sales', _pos, 'sc_d_held_sales'),
@@ -91,11 +98,12 @@ class ShortcutsHelpDialog extends ConsumerWidget {
   const ShortcutsHelpDialog({super.key});
 
   /// The Space row describes what the key actually DOES: the ordinary
-  /// payment dialog, or — when the operator preference is on — the
-  /// direct quick sale (full cash payment of the amount due, no dialog).
+  /// payment dialog, or — for a WALK-IN sale while the operator
+  /// preference is on — the direct quick sale (full cash payment of the
+  /// amount due, no dialog). A customer sale always opens the dialog.
   /// The map is documentation only, so it simply mirrors the setting.
-  static _ShortcutRow _effectiveRow(_ShortcutRow row, bool quickSale) {
-    if (!quickSale || row.keys != PosShortcutKeys.payment) return row;
+  static _ShortcutRow _effectiveRow(_ShortcutRow row, bool directQuickSale) {
+    if (!directQuickSale || row.keys != PosShortcutKeys.payment) return row;
     return _ShortcutRow(row.keys, 'sc_a_quick_sale', row.scopeKey, 'sc_d_quick_sale');
   }
 
@@ -106,6 +114,10 @@ class ShortcutsHelpDialog extends ConsumerWidget {
     final cs = theme.colorScheme;
     final view = MediaQuery.sizeOf(context);
     final quickSale = ref.watch(posSettingsProvider).quickSaleWithSpace;
+    // Quick sale skips the dialog only for a walk-in (no customer).
+    final walkIn = ref.watch(
+      posCartProvider.select((cart) => cart.customer == null),
+    );
 
     // Responsive sizing: the map grows with the window but always stays
     // inside the dialog's 40px inset, and the body height is what is left
@@ -254,7 +266,9 @@ class ShortcutsHelpDialog extends ConsumerWidget {
                           height: 1,
                           color: cs.outline.withValues(alpha: 0.14),
                         ),
-                      bodyRow(_effectiveRow(_shortcutRows[i], quickSale)),
+                      bodyRow(
+                        _effectiveRow(_shortcutRows[i], quickSale && walkIn),
+                      ),
                     ],
                   ],
                 ),
