@@ -27,6 +27,11 @@ ALLOWED_IMAGE_EXTENSIONS: frozenset[str] = frozenset(
 # Barcode column length (products.barcode is VARCHAR(50)).
 BARCODE_MAX_LENGTH = 50
 
+# Upper bound on the additional barcode list a product may carry. One
+# generous cap keeps a malformed import from turning one product into
+# thousands of rows; a real product never needs more.
+PRODUCT_BARCODE_MAX_COUNT = 50
+
 # Phase 17 TVA: the ONLY rates the API accepts. Anything else (7, 19.5, a
 # free-typed percentage) is rejected with 422 — the UI offers 0/9/19 and the
 # column is an enum-like SmallInteger, never an arbitrary percentage.
@@ -40,6 +45,31 @@ def _non_blank(value: str, field_name: str) -> str:
     if not stripped:
         raise ValueError(f"{field_name} must not be blank")
     return stripped
+
+
+def _normalize_barcode_list(values: list[str]) -> list[str]:
+    """Strip, validate and de-duplicate an additional-barcode list.
+
+    Duplicates are rejected rather than silently collapsed: a client that
+    sends the same code twice is a bug, and quietly accepting it would hide
+    which code the user actually intended. Blank entries are refused for
+    the same reason (never persist an empty barcode).
+    """
+    normalized: list[str] = []
+    seen: set[str] = set()
+    for raw in values:
+        code = (raw or "").strip()
+        if not code:
+            raise ValueError("barcodes must not contain blank values")
+        if len(code) > BARCODE_MAX_LENGTH:
+            raise ValueError(
+                f"barcodes must be at most {BARCODE_MAX_LENGTH} characters"
+            )
+        if code in seen:
+            raise ValueError(f"duplicate barcode in barcodes: {code}")
+        seen.add(code)
+        normalized.append(code)
+    return normalized
 
 
 def _validate_image_path(value: str | None) -> str | None:
@@ -200,6 +230,11 @@ class ProductCreateRequest(StrictBaseModel):
     variants: list["ProductVariantCreateRequest"] = Field(default_factory=list)
     selling_units: list["SellingUnitCreateRequest"] = Field(default_factory=list)
     purchase_units: list["PurchaseUnitCreateRequest"] = Field(default_factory=list)
+    # Additional (secondary) barcodes. Created in the SAME transaction as
+    # the product; `barcode` above remains the main one.
+    barcodes: list[str] = Field(
+        default_factory=list, max_length=PRODUCT_BARCODE_MAX_COUNT
+    )
 
     @field_validator("name")
     @classmethod
@@ -215,6 +250,11 @@ class ProductCreateRequest(StrictBaseModel):
             return None
         stripped = value.strip()
         return stripped or None
+
+    @field_validator("barcodes")
+    @classmethod
+    def barcodes_valid(cls, value: list[str]) -> list[str]:
+        return _normalize_barcode_list(value)
 
     @field_validator("unit")
     @classmethod
@@ -264,6 +304,12 @@ class ProductUpdateRequest(StrictBaseModel):
     expiry_date: date | None = None
     image_path: str | None = None
     category_id: UUID | None = None
+    # Additional barcodes. Omitted (or null) = preserved; an explicit list
+    # REPLACES the product's secondary set ([] removes them all). The main
+    # `barcode` above is a separate field and is never touched by this.
+    barcodes: list[str] | None = Field(
+        None, max_length=PRODUCT_BARCODE_MAX_COUNT
+    )
 
     @field_validator("name")
     @classmethod
@@ -301,6 +347,13 @@ class ProductUpdateRequest(StrictBaseModel):
             return None
         return _validate_image_path(value)
 
+    @field_validator("barcodes")
+    @classmethod
+    def barcodes_valid(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        return _normalize_barcode_list(value)
+
 
 class ProductListResponse(StrictBaseModel):
     """Paginated product list."""
@@ -317,6 +370,41 @@ class ProductSearchResponse(StrictBaseModel):
 
     items: list[ProductResponse]
     total: int
+
+
+# ---------------------------------------------------------------------------
+# Additional product barcodes (one-to-many)
+# ---------------------------------------------------------------------------
+
+
+class ProductBarcodeResponse(StrictBaseModel):
+    """One additional barcode registered for a product (never the main one)."""
+
+    id: UUID
+    product_id: UUID
+    barcode: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class ProductBarcodeListResponse(StrictBaseModel):
+    """Additional barcodes for one product (main barcode is on the product)."""
+
+    items: list[ProductBarcodeResponse]
+    total: int
+
+
+class ProductBarcodesReplaceRequest(StrictBaseModel):
+    """Replace a product's additional barcode set (idempotent full sync)."""
+
+    barcodes: list[str] = Field(
+        default_factory=list, max_length=PRODUCT_BARCODE_MAX_COUNT
+    )
+
+    @field_validator("barcodes")
+    @classmethod
+    def barcodes_valid(cls, value: list[str]) -> list[str]:
+        return _normalize_barcode_list(value)
 
 
 # ---------------------------------------------------------------------------

@@ -266,8 +266,10 @@ void main() {
       // The manual supplier debt pass added the dialog labels, the
       // `manual_debt` ledger entry label, the description label/hint, the
       // date label, the success toast, the new-balance label and the
-      // required-description error in ar/fr/en — 8 keys (1664 -> 1672).
-      expect(_map('en').keys.length, 1672);
+      // required-description error in ar/fr/en — 8 keys. The remaining +9
+      // arrived in this working tree before that pass (uncommitted POS /
+      // receipt work); the baseline had not been refreshed for them.
+      expect(_map('en').keys.length, 1681);
       expect(_map('ar').keys.length, _map('en').keys.length);
       expect(_map('fr').keys.length, _map('en').keys.length);
     });

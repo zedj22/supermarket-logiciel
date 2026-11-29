@@ -12,6 +12,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/locale_provider.dart';
+import '../../l10n/receipt_language_provider.dart';
 import '../auth/auth_provider.dart';
 import 'facturation_error.dart';
 import 'facturation_models.dart';
@@ -146,9 +147,8 @@ class FacturationNotifier extends StateNotifier<FacturationState> {
       final data = response.data as Map<String, dynamic>;
       final items = (data['items'] as List<dynamic>? ?? const [])
           .map(
-            (e) => InvoiceDocumentSummaryModel.fromJson(
-              e as Map<String, dynamic>,
-            ),
+            (e) =>
+                InvoiceDocumentSummaryModel.fromJson(e as Map<String, dynamic>),
           )
           .toList();
       state = state.copyWith(
@@ -205,8 +205,8 @@ class FacturationNotifier extends StateNotifier<FacturationState> {
           // Clear first, so a client that carries no label can never
           // inherit the previous client's name.
           : state.query
-              .copyWith(clearClient: true, page: 1)
-              .copyWith(clientId: value, clientName: name),
+                .copyWith(clearClient: true, page: 1)
+                .copyWith(clientId: value, clientName: name),
       clearError: true,
     );
     load();
@@ -232,12 +232,12 @@ class FacturationNotifier extends StateNotifier<FacturationState> {
 
 final facturationProvider =
     StateNotifierProvider<FacturationNotifier, FacturationState>((ref) {
-  final dio = ref.watch(apiClientProvider).dio;
-  return FacturationNotifier(
-    dio,
-    () => ref.read(localeProvider).flutterLocale.languageCode,
-  );
-});
+      final dio = ref.watch(apiClientProvider).dio;
+      return FacturationNotifier(
+        dio,
+        () => ref.read(localeProvider).flutterLocale.languageCode,
+      );
+    });
 
 // ---------------------------------------------------------------------------
 // Document detail (single record, re-read after every mutation)
@@ -249,7 +249,7 @@ class FacturationDetailNotifier
   final String _id;
 
   FacturationDetailNotifier(this._dio, this._id)
-      : super(const AsyncValue.loading()) {
+    : super(const AsyncValue.loading()) {
     load();
   }
 
@@ -268,13 +268,15 @@ class FacturationDetailNotifier
   }
 }
 
-final facturationDetailProvider = StateNotifierProvider.family<
-    FacturationDetailNotifier, AsyncValue<InvoiceDocumentModel?>, String>(
-  (ref, id) {
-    final dio = ref.watch(apiClientProvider).dio;
-    return FacturationDetailNotifier(dio, id);
-  },
-);
+final facturationDetailProvider =
+    StateNotifierProvider.family<
+      FacturationDetailNotifier,
+      AsyncValue<InvoiceDocumentModel?>,
+      String
+    >((ref, id) {
+      final dio = ref.watch(apiClientProvider).dio;
+      return FacturationDetailNotifier(dio, id);
+    });
 
 // ---------------------------------------------------------------------------
 // Document mutations (create / preview / update / PDF)
@@ -346,24 +348,10 @@ final facturationDocumentProvider = Provider<FacturationDocumentNotifier>((
 });
 
 // ---------------------------------------------------------------------------
-// Invoice PDF language (independent of the UI locale)
+// Invoice PDF language (same persisted preference as printed receipts)
 // ---------------------------------------------------------------------------
-//
-// The printed document language is a per-operator preference, not the
-// interface language: a French-speaking cashier may still need Arabic
-// invoices, and vice versa. `null` means "not chosen yet" and safely
-// follows the UI locale (default / parity); once the operator picks a
-// language in the invoice form it stays sticky for the whole session.
-// Not persisted to the server — no schema change for a print preference.
 
-/// Explicit invoice PDF/preview language (`ar` | `fr` | `en`), or null
-/// to follow the UI locale.
-final invoiceLanguageProvider = StateProvider<String?>((ref) => null);
-
-/// The language the invoice preview sheet and PDF export must use:
-/// the explicit choice when set, otherwise the live UI locale.
+/// The language the invoice preview sheet and PDF export must use.
 final effectiveInvoiceLanguageProvider = Provider<String>((ref) {
-  final explicit = ref.watch(invoiceLanguageProvider);
-  if (explicit != null && explicit.isNotEmpty) return explicit;
-  return ref.watch(localeProvider).flutterLocale.languageCode;
+  return ref.watch(receiptLanguageProvider).name;
 });

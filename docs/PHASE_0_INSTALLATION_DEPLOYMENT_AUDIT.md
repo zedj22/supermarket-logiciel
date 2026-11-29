@@ -64,7 +64,7 @@ The current documented way to run the product is a developer command sequence (`
 
 | Tool | Verdict | Reason |
 |---|---|---|
-| **Inno Setup** | **RECOMMENDED** | Free, mature, produces a single `SupermarketPro-Setup.exe`, Pascal scripting supports prerequisite installation, Windows service registration, firewall rules, first-run wizard hooks, and careful uninstall logic. Flutter's own distribution guide lists Inno Setup as an appropriate wrapper for the Windows build output (official `docs.flutter.dev` distribution guidance — **UNVERIFIED** for exact current recommendations). |
+| **Inno Setup** | **RECOMMENDED** | Free, mature, produces a single `KlickPOS-Setup.exe`, Pascal scripting supports prerequisite installation, Windows service registration, firewall rules, first-run wizard hooks, and careful uninstall logic. Flutter's own distribution guide lists Inno Setup as an appropriate wrapper for the Windows build output (official `docs.flutter.dev` distribution guidance — **UNVERIFIED** for exact current recommendations). |
 | WiX Toolset | Rejected (for now) | MSI-based, enterprise-oriented, steeper learning curve; our install flow (nested PostgreSQL install, service setup, data-preserving uninstall) is simpler to express in Inno Setup. Revisit only if enterprise MSI deployment becomes a requirement. |
 | MSIX | Rejected | Package-identity sandboxing is a poor fit for a product that must install a database server, register Windows services, and write to arbitrary data directories; requires code signing and either Microsoft Store submission or `.appinstaller` update infrastructure (Microsoft packaging docs — **UNVERIFIED** for our specific constraints). |
 | NSIS / zip folder | Rejected | NSIS is capable but Inno Setup's scripting is more approachable; a bare zip has no service, prerequisite, or uninstall story. |
@@ -224,7 +224,7 @@ The backend is a manually launched uvicorn process. There is no service wrapper,
 
 | Layer | Proposed update mechanism | Backup / rollback |
 |---|---|---|
-| Desktop Flutter app | New `SupermarketPro-Setup.exe` with the same Inno Setup `AppId` runs as an upgrade: stop app → replace files → preserve `ProgramData` → finish. Desktop also displays its version (pubspec `1.0.0+1`, `new_app/pubspec.yaml:4`) | No user data lives in Program Files; settings are in the DB / `ProgramData` |
+| Desktop Flutter app | New `KlickPOS-Setup.exe` with the same Inno Setup `AppId` runs as an upgrade: stop app → replace files → preserve `ProgramData` → finish. Desktop also displays its version (pubspec `1.0.0+1`, `new_app/pubspec.yaml:4`) | No user data lives in Program Files; settings are in the DB / `ProgramData` |
 | FastAPI backend | Same installer replaces the frozen backend; service restarted | See migrations row |
 | PostgreSQL schema | Installer/service-start sequence: **(1)** automatic `pg_dump` to `backups/pre_migrate_<version>_<ts>.sql` using the existing dump path (`db_dump.py:167+`, `backup.py`), **(2)** `alembic upgrade head`, **(3)** verify `/api/v1/health/ready`. If step 2 fails: stop, keep the backup, roll back the *program* to the previous version, and offer restore through the existing restore endpoint (`api/v1/backups.py:156`) | **Rollback caveat:** many Alembic revisions are not safely reversible; the supported rollback is **restore-from-backup**, not `alembic downgrade` — **UNVERIFIED per-revision** |
 | Android app | Versioned APK; in-app update check against the gateway or a download endpoint (**new development**); Play Store optional later | n/a |
@@ -241,7 +241,7 @@ The backend is a manually launched uvicorn process. There is no service wrapper,
 
 | Operation | Complexity with the proposed design | Notes |
 |---|---|---|
-| Install a new store | **Low** — run `SupermarketPro-Setup.exe`, first-run wizard, create owner account | Requires one USB/transfer of one file; no internet required for install |
+| Install a new store | **Low** — run `KlickPOS-Setup.exe`, first-run wizard, create owner account | Requires one USB/transfer of one file; no internet required for install |
 | Pair owner phone | **Low** — install APK, scan QR, owner approves | APK delivery method §8.6 |
 | Pair employee phones | **Low–Medium** — same flow; employee must log in with their own user/PIN | Needs the device→user binding design (§5.2) |
 | Replace a damaged PC | **Medium** — install on the new PC, restore latest backup (`POST /api/v1/backups/{id}/restore`, `api/v1/backups.py:156`), re-pair devices | Requires the owner to have a backup file (USB/cloud) — **scheduled backups are new development** |
@@ -255,7 +255,7 @@ The backend is a manually launched uvicorn process. There is no service wrapper,
 
 | Item | Why it may cost money |
 |---|---|
-| Windows code-signing certificate | SmartScreen reputation for `SupermarketPro-Setup.exe`; OV/EV cert pricing per year |
+| Windows code-signing certificate | SmartScreen reputation for `KlickPOS-Setup.exe`; OV/EV cert pricing per year |
 | Gateway servers (if §3 dedicated gateway is built) | VPS/relay hosting, bandwidth, per-region latency |
 | Tailscale plan (if Tailscale is chosen instead) | Free Personal plan excludes commercial use; paid plans bill per user (official pricing page; **amounts change — verify**) |
 | Google Play developer account (if Play distribution chosen) | One-time registration fee (official Google terms — **UNVERIFIED for Algeria availability**) |
@@ -273,7 +273,7 @@ Open-source components with no license fee (subject to license-text review at pa
 
 | # | Deliverable | Recommendation |
 |---|---|---|
-| 1 | Windows installer technology | **Inno Setup** producing `SupermarketPro-Setup.exe`; single file; includes Flutter Release bundle, frozen backend, PostgreSQL installer payload, generated `.env`, service registration, firewall rules, first-run wizard |
+| 1 | Windows installer technology | **Inno Setup** producing `KlickPOS-Setup.exe`; single file; includes Flutter Release bundle, frozen backend, PostgreSQL installer payload, generated `.env`, service registration, firewall rules, first-run wizard |
 | 2 | PostgreSQL deployment approach | **Option B** — official PostgreSQL Windows installer run silently by our setup, dedicated data dir under `ProgramData`, localhost-only service, migrations + seed at install; uninstall/upgrade **never** deletes data or backups by default |
 | 3 | Windows service architecture | **WinSW (or NSSM)** wrapper: `SupermarketPro-Backend` (single uvicorn worker, depends on PostgreSQL, auto-restart, health-checked, stdout→file logs); optional future `SupermarketPro-Gateway`; scheduled backups as a backend-internal job initially |
 | 4 | Recommended remote connectivity solution | **Phase 1: LAN-only (exists today). Phase 2: dedicated vendor-operated outbound gateway (PROPOSED — new development).** Tailscale = conditional bootstrap only (see #5) |
@@ -291,7 +291,7 @@ Open-source components with no license fee (subject to license-text review at pa
 
 **What the customer does (5 manual steps):**
 
-1. Double-click **`SupermarketPro-Setup.exe`** → wizard (language, install folder, "Install PostgreSQL automatically" pre-checked) → **Finish**.
+1. Double-click **`KlickPOS-Setup.exe`** → wizard (language, install folder, "Install PostgreSQL automatically" pre-checked) → **Finish**.
 2. First run: a **first-run wizard** inside the desktop app creates the **store owner account** (PIN) — using the existing first-admin setup endpoint (`POST /api/v1/auth/setup`, already in the client: `new_app/lib/features/auth/auth_provider.dart:161`).
 3. Desktop shows a **QR pairing screen** (after owner login).
 4. Owner installs **`SupermarketPro-Mobile.apk`** on the phone (sideloaded), opens it, **scans the QR**, taps Approve on the desktop.
@@ -342,7 +342,7 @@ Open-source components with no license fee (subject to license-text review at pa
 | Local-first POS with no internet dependency | **Exists (by design)** |
 | Health endpoints, backup/restore API, Alembic migrations, RBAC seed | **Exists (manual invocation)** |
 | Flutter Windows release build | **Exists (folder output)** |
-| `SupermarketPro-Setup.exe` installer | **New development** |
+| `KlickPOS-Setup.exe` installer | **New development** |
 | PostgreSQL silent install + DB provisioning in installer | **New development** (mechanism documented, unimplemented) |
 | Windows services, autostart, crash recovery, file logging | **New development** |
 | Frozen/packaged Python backend runtime | **New development** |

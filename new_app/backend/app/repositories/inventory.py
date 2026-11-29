@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from app.models.catalog import Product, ProductVariant
 from app.models.inventory import InventoryMovement
 from app.repositories.base import BaseRepository
+from app.repositories.catalog import product_search_predicate
 
 # Ordering allowlists (never accept arbitrary column names from clients).
 MOVEMENT_SORT_FIELDS: frozenset[str] = frozenset(
@@ -134,10 +135,9 @@ class InventoryMovementRepository(BaseRepository[InventoryMovement]):
             filters.append(Product.archived_at.is_not(None))
 
         if search and search.strip():
-            pattern = f"%{search.strip()}%"
-            filters.append(
-                or_(Product.name.ilike(pattern), Product.barcode.ilike(pattern))
-            )
+            # Same predicate as the products screen: name, main barcode, or
+            # any secondary barcode (EXISTS — one stock row per product).
+            filters.append(product_search_predicate(search))
 
         if low_stock_only:
             filters.append(Product.quantity <= Product.low_stock_threshold)

@@ -115,10 +115,11 @@ void main() {
       await _pumpAbout(tester, dio: dio);
 
       expect(find.byKey(const Key('about-screen')), findsOneWidget);
-      expect(find.text('Klick POS'), findsNWidgets(2)); // hero + info card
+      // Hero title, hero credit and the two information rows.
+      expect(find.text('Klick POS'), findsNWidgets(4));
       expect(find.text(AppConstants.appVersion), findsOneWidget);
       // Localized app name: hero title + info-card Application row.
-      expect(find.text(AppStrings.t('app_name', 'en')), findsNWidgets(2));
+      expect(find.text(AppStrings.t('app_name', 'en')), findsNWidgets(4));
       expect(find.byKey(const Key('about-copyright')), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
@@ -149,7 +150,7 @@ void main() {
         findsOneWidget,
       );
       // The rest of the page still renders.
-      expect(find.text('Klick POS'), findsNWidgets(2));
+      expect(find.text('Klick POS'), findsNWidgets(4));
       expect(find.byKey(const Key('about-app-version')), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
@@ -191,8 +192,8 @@ void main() {
       _mockSystemInfo(dio);
       await _pumpAbout(tester, dio: dio, locale: AppLocale.ar);
 
-      expect(find.text('Klick POS'), findsNWidgets(2));
-      expect(find.text(AppStrings.t('app_name', 'ar')), findsNWidgets(2));
+      expect(find.text('Klick POS'), findsNWidgets(4));
+      expect(find.text(AppStrings.t('app_name', 'ar')), findsNWidgets(4));
       expect(find.text(AppStrings.t('about_feature_pos', 'ar')), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
@@ -202,7 +203,7 @@ void main() {
       _mockSystemInfo(dio);
       await _pumpAbout(tester, dio: dio, locale: AppLocale.fr);
 
-      expect(find.text(AppStrings.t('app_name', 'fr')), findsNWidgets(2));
+      expect(find.text(AppStrings.t('app_name', 'fr')), findsNWidgets(4));
       expect(
         find.text(AppStrings.t('about_feature_invoicing', 'fr')),
         findsOneWidget,

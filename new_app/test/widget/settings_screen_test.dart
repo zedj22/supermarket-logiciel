@@ -10,6 +10,7 @@ import 'package:supermarket_pos/features/settings/scan_settings_provider.dart';
 import 'package:supermarket_pos/features/settings/settings_provider.dart';
 import 'package:supermarket_pos/features/settings/settings_screen.dart';
 import 'package:supermarket_pos/l10n/locale_provider.dart';
+import 'package:supermarket_pos/l10n/receipt_language_provider.dart';
 import 'package:supermarket_pos/main.dart';
 import 'package:supermarket_pos/network/api_client.dart';
 import 'package:supermarket_pos/theme/app_theme.dart';
@@ -39,11 +40,14 @@ void main() {
           localeProvider.overrideWith(
             (ref) => LocaleNotifier(prefs)..setLocale(locale),
           ),
+          receiptLanguageProvider.overrideWith(
+            (ref) =>
+                ReceiptLanguageNotifier(prefs, ref.read(localeProvider).locale),
+          ),
           themeProvider.overrideWith(
             (ref) => ThemeNotifier(prefs)..setTheme(mode),
           ),
-          if (user != null)
-            currentUserProvider.overrideWithValue(user),
+          if (user != null) currentUserProvider.overrideWithValue(user),
           if (adapter != null)
             apiClientProvider.overrideWithValue(
               ApiClient(dio: fakeDio(adapter)),
@@ -53,14 +57,13 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    return ProviderScope.containerOf(
-      tester.element(find.byType(MaterialApp)),
-    );
+    return ProviderScope.containerOf(tester.element(find.byType(MaterialApp)));
   }
 
   group('Settings screen', () {
-    testWidgets('renders language and theme controls with localized labels',
-        (tester) async {
+    testWidgets('renders language and theme controls with localized labels', (
+      tester,
+    ) async {
       await pumpSettingsApp(tester, locale: AppLocale.ar);
 
       expect(find.text(AppStrings.t('settings', 'ar')), findsOneWidget);
@@ -76,8 +79,9 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('switches language ar → fr and updates labels + direction',
-        (tester) async {
+    testWidgets('switches language ar → fr and updates labels + direction', (
+      tester,
+    ) async {
       final container = await pumpSettingsApp(tester, locale: AppLocale.ar);
 
       expect(
@@ -134,8 +138,9 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('theme selection applies light / dark / grey ThemeData',
-        (tester) async {
+    testWidgets('theme selection applies light / dark / grey ThemeData', (
+      tester,
+    ) async {
       final container = await pumpSettingsApp(tester, mode: AppThemeMode.dark);
 
       expect(
@@ -264,13 +269,17 @@ void main() {
 
       expect(find.byKey(const Key('settings-store-name')), findsNothing);
       expect(find.byKey(const Key('settings-save-button')), findsNothing);
-      expect(adapter.requests, isEmpty,
-          reason: 'a non-manager must not trigger a settings GET');
+      expect(
+        adapter.requests,
+        isEmpty,
+        reason: 'a non-manager must not trigger a settings GET',
+      );
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('an admin sees the section with the loaded values',
-        (tester) async {
+    testWidgets('an admin sees the section with the loaded values', (
+      tester,
+    ) async {
       await pumpSettingsApp(
         tester,
         user: _admin,
@@ -280,19 +289,14 @@ void main() {
 
       expect(find.byKey(const Key('settings-store-name')), findsOneWidget);
       expect(find.text('Supermarket Pro'), findsOneWidget);
-      expect(
-        find.text(AppStrings.t('store_name', 'en')),
-        findsOneWidget,
-      );
-      expect(
-        find.text(AppStrings.t('allow_debt', 'en')),
-        findsOneWidget,
-      );
+      expect(find.text(AppStrings.t('store_name', 'en')), findsOneWidget);
+      expect(find.text(AppStrings.t('allow_debt', 'en')), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('save stays disabled until a field actually changes',
-        (tester) async {
+    testWidgets('save stays disabled until a field actually changes', (
+      tester,
+    ) async {
       await pumpSettingsApp(
         tester,
         user: _admin,
@@ -311,8 +315,9 @@ void main() {
       expect(tester.widget<FilledButton>(save).onPressed, isNotNull);
     });
 
-    testWidgets('a successful save PUTs the form and reports saved',
-        (tester) async {
+    testWidgets('a successful save PUTs the form and reports saved', (
+      tester,
+    ) async {
       final adapter = _echoAdapter();
       await pumpSettingsApp(
         tester,
@@ -328,8 +333,7 @@ void main() {
       );
       await _tap(tester, find.byKey(const Key('settings-save-button')));
 
-      final put = adapter.requests
-          .lastWhere((r) => r.method == 'PUT');
+      final put = adapter.requests.lastWhere((r) => r.method == 'PUT');
       expect(put.path, '/api/v1/settings');
       final body = Map<String, dynamic>.from(put.data as Map);
       expect(body['store_name'], 'Boutique Centrale');
@@ -340,8 +344,7 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets(
-        'a failed save shows the failure banner, keeps the typed value '
+    testWidgets('a failed save shows the failure banner, keeps the typed value '
         'and never claims success', (tester) async {
       final adapter = FakeJsonAdapter((options) async {
         if (options.method == 'PUT') {
@@ -379,8 +382,11 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.text('Boutique Centrale'), findsOneWidget,
-          reason: 'the operator\'s typing must survive a failed save');
+      expect(
+        find.text('Boutique Centrale'),
+        findsOneWidget,
+        reason: 'the operator\'s typing must survive a failed save',
+      );
       expect(find.text(AppStrings.t('settings_saved', 'en')), findsNothing);
       expect(tester.takeException(), isNull);
     });
@@ -425,8 +431,9 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('the toggles are editable and are sent on save',
-        (tester) async {
+    testWidgets('the toggles are editable and are sent on save', (
+      tester,
+    ) async {
       final adapter = _echoAdapter();
       await pumpSettingsApp(
         tester,
@@ -436,10 +443,7 @@ void main() {
       );
 
       final debt = find.byKey(const Key('settings-allow-debt'));
-      expect(
-        tester.widget<SwitchListTile>(debt).value,
-        isTrue,
-      );
+      expect(tester.widget<SwitchListTile>(debt).value, isTrue);
       await _tap(tester, debt);
       expect(tester.widget<SwitchListTile>(debt).value, isFalse);
 
@@ -450,8 +454,9 @@ void main() {
       expect(body['allow_debt'], isFalse);
     });
 
-    testWidgets('shows the Storage & Data Usage entry for settings_manage',
-        (tester) async {
+    testWidgets('shows the Storage & Data Usage entry for settings_manage', (
+      tester,
+    ) async {
       await pumpSettingsApp(
         tester,
         user: _userWith(const [settingsManageScope]),
@@ -465,12 +470,10 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('hides the storage entry from users without settings_manage',
-        (tester) async {
-      await pumpSettingsApp(
-        tester,
-        user: _userWith(const ['pos_sale']),
-      );
+    testWidgets('hides the storage entry from users without settings_manage', (
+      tester,
+    ) async {
+      await pumpSettingsApp(tester, user: _userWith(const ['pos_sale']));
 
       expect(find.byKey(const Key('settings-storage-title')), findsNothing);
       expect(find.byKey(const Key('settings-storage-open')), findsNothing);
@@ -510,8 +513,7 @@ void main() {
       );
     }
 
-    testWidgets(
-        'renders both scan-action toggles localized and OFF by default '
+    testWidgets('renders both scan-action toggles localized and OFF by default '
         'for any user', (tester) async {
       await pumpScanActions(tester, locale: AppLocale.en);
 
@@ -570,8 +572,7 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets(
-        'each toggle writes its own SharedPreferences key and the '
+    testWidgets('each toggle writes its own SharedPreferences key and the '
         'switches stay independent', (tester) async {
       SharedPreferences.setMockInitialValues(<String, Object>{});
       final prefs = await SharedPreferences.getInstance();
@@ -588,15 +589,11 @@ void main() {
       expect(tester.widget<SwitchListTile>(add).value, isTrue);
       expect(tester.widget<SwitchListTile>(adjust).value, isFalse);
       expect(
-        prefs.getBool(
-          ScanSettingsNotifier.openAddProductOnUnknownBarcodeKey,
-        ),
+        prefs.getBool(ScanSettingsNotifier.openAddProductOnUnknownBarcodeKey),
         isTrue,
       );
       expect(
-        prefs.getBool(
-          ScanSettingsNotifier.openAdjustStockOnOutOfStockScanKey,
-        ),
+        prefs.getBool(ScanSettingsNotifier.openAdjustStockOnOutOfStockScanKey),
         isNull,
         reason: 'toggling one setting must never write the other key',
       );
@@ -613,9 +610,7 @@ void main() {
       expect(tester.widget<SwitchListTile>(adjust).value, isTrue);
       expect(tester.widget<SwitchListTile>(add).value, isTrue);
       expect(
-        prefs.getBool(
-          ScanSettingsNotifier.openAdjustStockOnOutOfStockScanKey,
-        ),
+        prefs.getBool(ScanSettingsNotifier.openAdjustStockOnOutOfStockScanKey),
         isTrue,
       );
 
@@ -626,8 +621,9 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('a stored true restores ON after a restart-style remount',
-        (tester) async {
+    testWidgets('a stored true restores ON after a restart-style remount', (
+      tester,
+    ) async {
       SharedPreferences.setMockInitialValues(<String, Object>{
         ScanSettingsNotifier.openAddProductOnUnknownBarcodeKey: true,
       });
@@ -685,8 +681,7 @@ void main() {
             posSettingsProvider.overrideWith(
               (ref) => PosSettingsNotifier(prefs),
             ),
-            if (user != null)
-              currentUserProvider.overrideWithValue(user),
+            if (user != null) currentUserProvider.overrideWithValue(user),
           ],
           child: const _SettingsHarness(),
         ),
@@ -700,75 +695,78 @@ void main() {
     final toggle = find.byKey(const Key('settings-quick-sale-with-space'));
 
     testWidgets(
-        'sell unit pricing mode: Manual is the default, the choice renders '
-        'localized and persists to SharedPreferences', (tester) async {
-      SharedPreferences.setMockInitialValues(<String, Object>{});
-      final prefs = await SharedPreferences.getInstance();
-      final container = await pumpPosActions(
-        tester,
-        prefs: prefs,
-        user: _userWith(const ['pos_sale']),
-      );
+      'sell unit pricing mode: Manual is the default, the choice renders '
+      'localized and persists to SharedPreferences',
+      (tester) async {
+        SharedPreferences.setMockInitialValues(<String, Object>{});
+        final prefs = await SharedPreferences.getInstance();
+        final container = await pumpPosActions(
+          tester,
+          prefs: prefs,
+          user: _userWith(const ['pos_sale']),
+        );
 
-      expect(
-        find.byKey(const Key('settings-sell-unit-pricing-mode')),
-        findsOneWidget,
-      );
-      expect(
-        find.text(AppStrings.t('settings_sell_unit_pricing_mode', 'en')),
-        findsOneWidget,
-      );
-      expect(
-        find.text(AppStrings.t('sell_unit_pricing_manual', 'en')),
-        findsOneWidget,
-      );
-      expect(
-        find.text(AppStrings.t('sell_unit_pricing_automatic', 'en')),
-        findsOneWidget,
-      );
-      // Default preserves the existing manual picker behaviour.
-      expect(
-        container.read(posSettingsProvider).sellUnitPricingMode,
-        SellUnitPricingMode.manual,
-      );
-      expect(
-        prefs.getString(PosSettingsNotifier.sellUnitPricingModeKey),
-        isNull,
-        reason: 'nothing is written until the administrator chooses',
-      );
+        expect(
+          find.byKey(const Key('settings-sell-unit-pricing-mode')),
+          findsOneWidget,
+        );
+        expect(
+          find.text(AppStrings.t('settings_sell_unit_pricing_mode', 'en')),
+          findsOneWidget,
+        );
+        expect(
+          find.text(AppStrings.t('sell_unit_pricing_manual', 'en')),
+          findsOneWidget,
+        );
+        expect(
+          find.text(AppStrings.t('sell_unit_pricing_automatic', 'en')),
+          findsOneWidget,
+        );
+        // Default preserves the existing manual picker behaviour.
+        expect(
+          container.read(posSettingsProvider).sellUnitPricingMode,
+          SellUnitPricingMode.manual,
+        );
+        expect(
+          prefs.getString(PosSettingsNotifier.sellUnitPricingModeKey),
+          isNull,
+          reason: 'nothing is written until the administrator chooses',
+        );
 
-      final automatic = find.byKey(
-        const Key('settings-sell-unit-pricing-automatic'),
-      );
-      await tester.ensureVisible(automatic);
-      await tester.pumpAndSettle();
-      await tester.tap(automatic);
-      await tester.pumpAndSettle();
-      expect(
-        container.read(posSettingsProvider).sellUnitPricingMode,
-        SellUnitPricingMode.automatic,
-      );
-      expect(
-        prefs.getString(PosSettingsNotifier.sellUnitPricingModeKey),
-        'automatic',
-      );
+        final automatic = find.byKey(
+          const Key('settings-sell-unit-pricing-automatic'),
+        );
+        await tester.ensureVisible(automatic);
+        await tester.pumpAndSettle();
+        await tester.tap(automatic);
+        await tester.pumpAndSettle();
+        expect(
+          container.read(posSettingsProvider).sellUnitPricingMode,
+          SellUnitPricingMode.automatic,
+        );
+        expect(
+          prefs.getString(PosSettingsNotifier.sellUnitPricingModeKey),
+          'automatic',
+        );
 
-      final manual = find.byKey(
-        const Key('settings-sell-unit-pricing-manual'),
-      );
-      await tester.ensureVisible(manual);
-      await tester.pumpAndSettle();
-      await tester.tap(manual);
-      await tester.pumpAndSettle();
-      expect(
-        prefs.getString(PosSettingsNotifier.sellUnitPricingModeKey),
-        'manual',
-      );
-      expect(tester.takeException(), isNull);
-    });
+        final manual = find.byKey(
+          const Key('settings-sell-unit-pricing-manual'),
+        );
+        await tester.ensureVisible(manual);
+        await tester.pumpAndSettle();
+        await tester.tap(manual);
+        await tester.pumpAndSettle();
+        expect(
+          prefs.getString(PosSettingsNotifier.sellUnitPricingModeKey),
+          'manual',
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
 
-    testWidgets('sell unit pricing mode: a stored automatic mode is restored',
-        (tester) async {
+    testWidgets('sell unit pricing mode: a stored automatic mode is restored', (
+      tester,
+    ) async {
       SharedPreferences.setMockInitialValues(<String, Object>{
         PosSettingsNotifier.sellUnitPricingModeKey: 'automatic',
       });
@@ -786,8 +784,9 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('sell unit pricing mode: Arabic labels render RTL',
-        (tester) async {
+    testWidgets('sell unit pricing mode: Arabic labels render RTL', (
+      tester,
+    ) async {
       SharedPreferences.setMockInitialValues(<String, Object>{});
       final prefs = await SharedPreferences.getInstance();
       await pumpPosActions(
@@ -812,32 +811,33 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-
     testWidgets(
-        'renders the quick-sale toggle localized and OFF by default for '
-        'a plain cashier (never permission-gated)', (tester) async {
-      await pumpPosActions(
-        tester,
-        locale: AppLocale.en,
-        user: _userWith(const ['pos_sale']),
-      );
+      'renders the quick-sale toggle localized and OFF by default for '
+      'a plain cashier (never permission-gated)',
+      (tester) async {
+        await pumpPosActions(
+          tester,
+          locale: AppLocale.en,
+          user: _userWith(const ['pos_sale']),
+        );
 
-      expect(toggle, findsOneWidget);
-      expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
-      expect(
-        find.text(AppStrings.t('settings_pos_actions', 'en')),
-        findsOneWidget,
-      );
-      expect(
-        find.text(AppStrings.t('quick_sale_with_space', 'en')),
-        findsOneWidget,
-      );
-      expect(
-        find.text(AppStrings.t('quick_sale_with_space_desc', 'en')),
-        findsOneWidget,
-      );
-      expect(tester.takeException(), isNull);
-    });
+        expect(toggle, findsOneWidget);
+        expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
+        expect(
+          find.text(AppStrings.t('settings_pos_actions', 'en')),
+          findsOneWidget,
+        );
+        expect(
+          find.text(AppStrings.t('quick_sale_with_space', 'en')),
+          findsOneWidget,
+        );
+        expect(
+          find.text(AppStrings.t('quick_sale_with_space_desc', 'en')),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
 
     testWidgets('renders the localized Arabic labels too', (tester) async {
       await pumpPosActions(tester, locale: AppLocale.ar);
@@ -857,8 +857,7 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets(
-        'toggling writes its own SharedPreferences key and turns OFF '
+    testWidgets('toggling writes its own SharedPreferences key and turns OFF '
         'again', (tester) async {
       SharedPreferences.setMockInitialValues(<String, Object>{});
       final prefs = await SharedPreferences.getInstance();
@@ -866,16 +865,11 @@ void main() {
 
       await _tap(tester, toggle);
       expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
-      expect(
-        prefs.getBool(PosSettingsNotifier.quickSaleWithSpaceKey),
-        isTrue,
-      );
+      expect(prefs.getBool(PosSettingsNotifier.quickSaleWithSpaceKey), isTrue);
       expect(container.read(posSettingsProvider).quickSaleWithSpace, isTrue);
       // The scan-action keys stay untouched — the settings are independent.
       expect(
-        prefs.getBool(
-          ScanSettingsNotifier.openAddProductOnUnknownBarcodeKey,
-        ),
+        prefs.getBool(ScanSettingsNotifier.openAddProductOnUnknownBarcodeKey),
         isNull,
       );
 
@@ -890,8 +884,9 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('a stored true restores ON after a restart-style remount',
-        (tester) async {
+    testWidgets('a stored true restores ON after a restart-style remount', (
+      tester,
+    ) async {
       SharedPreferences.setMockInitialValues(<String, Object>{
         PosSettingsNotifier.quickSaleWithSpaceKey: true,
       });
@@ -899,6 +894,70 @@ void main() {
       await pumpPosActions(tester, prefs: prefs);
 
       expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('Receipt language settings', () {
+    testWidgets('renders the localized control', (tester) async {
+      await pumpSettingsApp(tester, locale: AppLocale.ar);
+
+      expect(find.text(AppStrings.t('receipt_language', 'ar')), findsOneWidget);
+      expect(
+        find.byKey(const Key('settings-receipt-language-dropdown')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('selection is persisted independently of the UI locale', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final prefs = await SharedPreferences.getInstance();
+      final container = await pumpSettingsApp(
+        tester,
+        locale: AppLocale.ar,
+        prefs: prefs,
+      );
+
+      await _tap(
+        tester,
+        find.byKey(const Key('settings-receipt-language-dropdown')),
+      );
+      await tester.tap(find.text('English').last);
+      await tester.pumpAndSettle();
+
+      expect(container.read(receiptLanguageProvider), AppLocale.en);
+      expect(container.read(localeProvider).locale, AppLocale.ar);
+      expect(
+        prefs.getString(ReceiptLanguageNotifier.prefsKey),
+        AppLocale.en.name,
+      );
+
+      container.read(localeProvider.notifier).setLocale(AppLocale.fr);
+      await tester.pumpAndSettle();
+
+      expect(container.read(receiptLanguageProvider), AppLocale.en);
+      expect(container.read(localeProvider).locale, AppLocale.fr);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('restores a stored receipt language on remount', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        ReceiptLanguageNotifier.prefsKey: AppLocale.en.name,
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final container = await pumpSettingsApp(
+        tester,
+        locale: AppLocale.ar,
+        prefs: prefs,
+      );
+
+      expect(container.read(receiptLanguageProvider), AppLocale.en);
+      expect(find.text('English'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });
@@ -911,8 +970,7 @@ void main() {
   // -----------------------------------------------------------------------
 
   group('Scanner diagnostics hidden from Settings', () {
-    testWidgets(
-        'the settings screen renders no diagnostics controls or copy', (
+    testWidgets('the settings screen renders no diagnostics controls or copy', (
       tester,
     ) async {
       await pumpSettingsApp(tester, locale: AppLocale.en);
@@ -933,8 +991,7 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets(
-        'the neighbouring sections around it still render (only the '
+    testWidgets('the neighbouring sections around it still render (only the '
         'diagnostics block was removed)', (tester) async {
       await pumpSettingsApp(tester, locale: AppLocale.en);
 
@@ -954,12 +1011,12 @@ void main() {
 }
 
 AuthUser _userWith(List<String> permissions) => AuthUser(
-      id: 'u-1',
-      fullName: 'Test User',
-      isActive: true,
-      roles: const ['cashier'],
-      permissions: permissions,
-    );
+  id: 'u-1',
+  fullName: 'Test User',
+  isActive: true,
+  roles: const ['cashier'],
+  permissions: permissions,
+);
 
 const AuthUser _admin = AuthUser(
   id: 'u-1',
@@ -970,20 +1027,20 @@ const AuthUser _admin = AuthUser(
 );
 
 Map<String, Object> _errorBody(String message) => <String, Object>{
-      'error': <String, Object>{'code': 'INTERNAL', 'message': message},
-    };
+  'error': <String, Object>{'code': 'INTERNAL', 'message': message},
+};
 
 /// GET returns the fixture; PUT echoes its body back (that is what the
 /// backend does — it answers with the stored settings).
 FakeJsonAdapter _echoAdapter() => FakeJsonAdapter((options) async {
-      if (options.method == 'PUT') {
-        return (
-          statusCode: 200,
-          body: Map<String, dynamic>.from(options.data as Map),
-        );
-      }
-      return (statusCode: 200, body: kDefaultSettingsJson);
-    });
+  if (options.method == 'PUT') {
+    return (
+      statusCode: 200,
+      body: Map<String, dynamic>.from(options.data as Map),
+    );
+  }
+  return (statusCode: 200, body: kDefaultSettingsJson);
+});
 
 /// Scrolls a field into view, focuses it and types — settings now lives in
 /// a scroll view, so an off-screen tap would silently miss.

@@ -24,6 +24,7 @@ import '../../core/number_format.dart';
 import '../../core/numeric_text.dart';
 import '../../core/strings.dart';
 import '../../l10n/locale_provider.dart';
+import '../../l10n/receipt_language_provider.dart';
 import '../auth/auth_provider.dart';
 import '../auth/permission_helpers.dart';
 import '../loyalty/loyalty_models.dart';
@@ -46,17 +47,16 @@ Future<void> showSaleDetailDialog(
 }) {
   return showDialog<void>(
     context: context,
-    builder: (_) => SaleDetailDialog(
-      saleId: saleId,
-      invoiceNumber: invoiceNumber,
-    ),
+    builder: (_) =>
+        SaleDetailDialog(saleId: saleId, invoiceNumber: invoiceNumber),
   );
 }
 
 /// Formats a base-unit quantity for display (48 → "48", 4.5 → "4.5").
 /// Integer digits are space-grouped (presentation only).
 String _fmtQty(double value) {
-  if (value == value.roundToDouble()) return formatGrouped(value.toInt().toString());
+  if (value == value.roundToDouble())
+    return formatGrouped(value.toInt().toString());
   final fixed = value.toStringAsFixed(3);
   return formatGrouped(
     fixed.replaceFirst(RegExp(r'0+$'), '').replaceFirst(RegExp(r'\.$'), ''),
@@ -77,9 +77,7 @@ String buildReceiptText(SaleDetail sale, String locale) {
       '${AppStrings.t('sale_history', locale)}: '
       '${sale.saleDate.toLocal().toString().substring(0, 16)}',
     )
-    ..writeln(
-      '${AppStrings.t('status', locale)}: ${sale.status}',
-    )
+    ..writeln('${AppStrings.t('status', locale)}: ${sale.status}')
     ..writeln('-' * 32);
   for (final line in sale.lines) {
     final variant = line.variantName;
@@ -106,16 +104,24 @@ String buildReceiptText(SaleDetail sale, String locale) {
   }
   buffer.writeln('-' * 32);
   buffer.writeln(
-      '${AppStrings.t('subtotal', locale)}: ${formatGrouped(sale.subtotal)}');
+    '${AppStrings.t('subtotal', locale)}: ${formatGrouped(sale.subtotal)}',
+  );
   buffer.writeln(
-      '${AppStrings.t('discount', locale)}: ${formatGrouped(sale.discount)}');
-  buffer.writeln('${AppStrings.t('total', locale)}: ${formatGrouped(sale.total)}');
+    '${AppStrings.t('discount', locale)}: ${formatGrouped(sale.discount)}',
+  );
   buffer.writeln(
-      '${AppStrings.t('amount_paid', locale)}: ${formatGrouped(sale.paid)}');
+    '${AppStrings.t('total', locale)}: ${formatGrouped(sale.total)}',
+  );
   buffer.writeln(
-      '${AppStrings.t('change', locale)}: ${formatGrouped(sale.change)}');
+    '${AppStrings.t('amount_paid', locale)}: ${formatGrouped(sale.paid)}',
+  );
+  buffer.writeln(
+    '${AppStrings.t('change', locale)}: ${formatGrouped(sale.change)}',
+  );
   if ((double.tryParse(sale.debt) ?? 0) > 0) {
-    buffer.writeln('${AppStrings.t('debt', locale)}: ${formatGrouped(sale.debt)}');
+    buffer.writeln(
+      '${AppStrings.t('debt', locale)}: ${formatGrouped(sale.debt)}',
+    );
   }
   buffer.writeln(
     '${AppStrings.t('payment_method', locale)}: ${sale.paymentMethod}',
@@ -163,11 +169,7 @@ class SaleDetailDialog extends ConsumerStatefulWidget {
   final String saleId;
   final String? invoiceNumber;
 
-  const SaleDetailDialog({
-    super.key,
-    required this.saleId,
-    this.invoiceNumber,
-  });
+  const SaleDetailDialog({super.key, required this.saleId, this.invoiceNumber});
 
   @override
   ConsumerState<SaleDetailDialog> createState() => _SaleDetailDialogState();
@@ -247,11 +249,9 @@ class _SaleDetailDialogState extends ConsumerState<SaleDetailDialog> {
     if (reason == null || !mounted) return;
 
     final deviceId = await ref.read(posDeviceIdProvider.future);
-    final (result, error) = await ref.read(returnsApiProvider).voidSale(
-          saleId: sale.id,
-          reason: reason,
-          deviceId: deviceId,
-        );
+    final (result, error) = await ref
+        .read(returnsApiProvider)
+        .voidSale(saleId: sale.id, reason: reason, deviceId: deviceId);
     if (!mounted) return;
     if (error != null) {
       showPosToast(
@@ -268,7 +268,7 @@ class _SaleDetailDialogState extends ConsumerState<SaleDetailDialog> {
         // Bidi: Arabic label natural; the amount is one LTR isolate (the
         // toast detail is rendered in a forced-LTR paragraph — W7).
         : '${AppStrings.t('return_cash_pending', loc)}: '
-            '${bidiIsolateLtr(result.cashPending)}';
+              '${bidiIsolateLtr(result.cashPending)}';
     showPosToast(
       context,
       message: AppStrings.t('void_success', loc),
@@ -301,7 +301,8 @@ class _SaleDetailDialogState extends ConsumerState<SaleDetailDialog> {
       message: result.idempotentReplay
           ? AppStrings.t('return_replay', loc)
           : AppStrings.t('return_success', loc),
-      detail: '${AppStrings.t('return_refund_total', loc)}: '
+      detail:
+          '${AppStrings.t('return_refund_total', loc)}: '
           '${bidiIsolateLtr(result.refundTotal)}',
       kind: PosToastKind.success,
       key: const Key('sale-return-success-toast'),
@@ -332,6 +333,7 @@ class _SaleDetailDialogState extends ConsumerState<SaleDetailDialog> {
       documentId: sale.id,
       initialPaper: store?.defaultPaper ?? '80mm',
       deviceId: deviceId,
+      documentLocale: ref.read(receiptLanguageProvider).name,
     );
     if (result == null || !mounted) return; // cancelled — neutral
     await _print(result);
@@ -344,7 +346,9 @@ class _SaleDetailDialogState extends ConsumerState<SaleDetailDialog> {
     });
     final loc = ref.read(localeProvider).flutterLocale.languageCode;
     try {
-      await ref.read(printServiceProvider).printPdf(
+      await ref
+          .read(printServiceProvider)
+          .printPdf(
             result.bytes,
             paper: result.paper,
             filename: result.filename,
@@ -397,70 +401,69 @@ class _SaleDetailDialogState extends ConsumerState<SaleDetailDialog> {
         child: _loading
             ? const Center(child: CircularProgressIndicator())
             : _error != null
-                ? Center(
-                    child: Text(
-                      _error!,
-                      key: const Key('sale-detail-error'),
-                      style: TextStyle(color: theme.colorScheme.error),
+            ? Center(
+                child: Text(
+                  _error!,
+                  key: const Key('sale-detail-error'),
+                  style: TextStyle(color: theme.colorScheme.error),
+                ),
+              )
+            : sale == null
+            ? Center(child: Text(AppStrings.t('api_error_retry', loc)))
+            : SingleChildScrollView(
+                key: const Key('sale-detail-body'),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _metaRow(loc, theme, sale),
+                    const SizedBox(height: 8),
+                    Text(
+                      AppStrings.t('sales', loc),
+                      key: const Key('sale-detail-lines-title'),
+                      style: theme.textTheme.titleSmall,
                     ),
-                  )
-                : sale == null
-                    ? Center(child: Text(AppStrings.t('api_error_retry', loc)))
-                    : SingleChildScrollView(
-                        key: const Key('sale-detail-body'),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            _metaRow(loc, theme, sale),
-                            const SizedBox(height: 8),
-                            Text(
-                              AppStrings.t('sales', loc),
-                              key: const Key('sale-detail-lines-title'),
-                              style: theme.textTheme.titleSmall,
-                            ),
-                            const SizedBox(height: 4),
-                            for (var i = 0; i < sale.lines.length; i++)
-                              _lineTile(loc, theme, sale.lines[i], i),
-                            const Divider(height: 16),
-                            _totals(theme, sale, loc),
-                            const SizedBox(height: 8),
-                            Text(
-                              '${AppStrings.t('payment_method', loc)}: '
-                              '${sale.paymentMethod}',
-                              key: const Key('sale-detail-payment'),
-                              style: theme.textTheme.bodyMedium,
-                            ),
-                            if (sale.customerId != null) ...[
-                              const SizedBox(height: 4),
-                              Text(
-                                AppStrings.t('customer', loc),
-                                key: const Key('sale-detail-customer'),
-                                style: theme.textTheme.bodySmall,
-                              ),
-                            ],
-                            if (_printError != null) ...[
-                              const SizedBox(height: 10),
-                              Text(
-                                _printError!,
-                                key: const Key('print-error'),
-                                style:
-                                    TextStyle(color: theme.colorScheme.error),
-                              ),
-                            ],
-                            // Secondary technical section (IDs only).
-                            const SizedBox(height: 12),
-                            Text(
-                              'id: ${sale.id}'
-                              '${sale.deviceId != null ? ' · device: ${sale.deviceId}' : ''}',
-                              key: const Key('sale-detail-technical'),
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: theme.colorScheme.outline,
-                              ),
-                            ),
-                          ],
-                        ),
+                    const SizedBox(height: 4),
+                    for (var i = 0; i < sale.lines.length; i++)
+                      _lineTile(loc, theme, sale.lines[i], i),
+                    const Divider(height: 16),
+                    _totals(theme, sale, loc),
+                    const SizedBox(height: 8),
+                    Text(
+                      '${AppStrings.t('payment_method', loc)}: '
+                      '${sale.paymentMethod}',
+                      key: const Key('sale-detail-payment'),
+                      style: theme.textTheme.bodyMedium,
+                    ),
+                    if (sale.customerId != null) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        AppStrings.t('customer', loc),
+                        key: const Key('sale-detail-customer'),
+                        style: theme.textTheme.bodySmall,
                       ),
+                    ],
+                    if (_printError != null) ...[
+                      const SizedBox(height: 10),
+                      Text(
+                        _printError!,
+                        key: const Key('print-error'),
+                        style: TextStyle(color: theme.colorScheme.error),
+                      ),
+                    ],
+                    // Secondary technical section (IDs only).
+                    const SizedBox(height: 12),
+                    Text(
+                      'id: ${sale.id}'
+                      '${sale.deviceId != null ? ' · device: ${sale.deviceId}' : ''}',
+                      key: const Key('sale-detail-technical'),
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: theme.colorScheme.outline,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
       ),
       actions: [
         TextButton(
@@ -583,10 +586,8 @@ class _SaleDetailDialogState extends ConsumerState<SaleDetailDialog> {
                 // would still reverse the digits — W7).
                 Text(
                   '${line.quantity} $unitLabel × '
-                  '${bidiIsolateLtr(
-                    '${_fmtMoney(line.unitPrice)} '
-                    '${AppStrings.t('currency', loc)}',
-                  )}',
+                  '${bidiIsolateLtr('${_fmtMoney(line.unitPrice)} '
+                  '${AppStrings.t('currency', loc)}')}',
                   key: Key('sale-detail-line-qty-$index'),
                   style: theme.textTheme.bodyMedium?.copyWith(
                     fontWeight: FontWeight.w500,
@@ -619,27 +620,27 @@ class _SaleDetailDialogState extends ConsumerState<SaleDetailDialog> {
 
   Widget _totals(ThemeData theme, SaleDetail sale, String loc) {
     Widget row(String label, String value, {Key? key}) => Padding(
-          padding: const EdgeInsets.symmetric(vertical: 4),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                label,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-              numericText(
-                value,
-                key: key,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-            ],
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(
+            label,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              fontWeight: FontWeight.w500,
+            ),
           ),
-        );
+          numericText(
+            value,
+            key: key,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              fontWeight: FontWeight.w700,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    );
 
     return Column(
       children: [

@@ -44,6 +44,7 @@ from app.models.catalog import (  # noqa: F401
     Pack,
     PackItem,
     Product,
+    ProductBarcode,
     ProductPurchaseUnit,
     ProductSellingUnit,
     ProductStockPackage,

@@ -26,6 +26,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/numeric_text.dart';
 import '../../core/strings.dart';
 import '../../l10n/locale_provider.dart';
+import '../../l10n/receipt_language_provider.dart';
 import '../pos/pos_toast.dart';
 import '../settings/settings_models.dart';
 import '../settings/settings_provider.dart';
@@ -424,10 +425,7 @@ class _InvoiceFormDialogState extends ConsumerState<InvoiceFormDialog> {
                     onPressed: _saving ? null : _pickClient,
                     icon: const Icon(Icons.search, size: 18),
                     label: Text(
-                      AppStrings.t(
-                        _clientId == null ? 'select' : 'edit',
-                        loc,
-                      ),
+                      AppStrings.t(_clientId == null ? 'select' : 'edit', loc),
                     ),
                   ),
                 ],
@@ -450,7 +448,10 @@ class _InvoiceFormDialogState extends ConsumerState<InvoiceFormDialog> {
                           DropdownMenuItem<String>(
                             value: type,
                             child: Text(
-                              AppStrings.t('doc_type_${type.toLowerCase()}', loc),
+                              AppStrings.t(
+                                'doc_type_${type.toLowerCase()}',
+                                loc,
+                              ),
                             ),
                           ),
                       ],
@@ -476,9 +477,10 @@ class _InvoiceFormDialogState extends ConsumerState<InvoiceFormDialog> {
                         _documentDate == null
                             ? AppStrings.t('document_date', loc)
                             : formatDisplayDate(
-                                _documentDate!
-                                    .toIso8601String()
-                                    .substring(0, 10),
+                                _documentDate!.toIso8601String().substring(
+                                  0,
+                                  10,
+                                ),
                                 loc,
                               ),
                       ),
@@ -498,9 +500,7 @@ class _InvoiceFormDialogState extends ConsumerState<InvoiceFormDialog> {
                         for (final method in PaymentMethodValue.all)
                           DropdownMenuItem<String>(
                             value: method,
-                            child: Text(
-                              AppStrings.t('payment_$method', loc),
-                            ),
+                            child: Text(AppStrings.t('payment_$method', loc)),
                           ),
                       ],
                       onChanged: _saving
@@ -532,9 +532,7 @@ class _InvoiceFormDialogState extends ConsumerState<InvoiceFormDialog> {
                   for (final code in const ['ar', 'fr', 'en'])
                     DropdownMenuItem<String>(
                       value: code,
-                      child: Text(
-                        AppStrings.t('language_$code', loc),
-                      ),
+                      child: Text(AppStrings.t('language_$code', loc)),
                     ),
                 ],
                 onChanged: _saving
@@ -542,8 +540,8 @@ class _InvoiceFormDialogState extends ConsumerState<InvoiceFormDialog> {
                     : (value) {
                         if (value == null) return;
                         ref
-                            .read(invoiceLanguageProvider.notifier)
-                            .state = value;
+                            .read(receiptLanguageProvider.notifier)
+                            .setLanguage(AppLocale.values.byName(value));
                         setState(() {
                           _error = null;
                           _preview = null;
@@ -646,7 +644,8 @@ class _InvoiceFormDialogState extends ConsumerState<InvoiceFormDialog> {
                       key: const Key('invoice-form-register-as-sale'),
                       label: Text(AppStrings.t('register_as_sale', loc)),
                       selected: _registerAsSale,
-                      onSelected: (_saving || (widget.document?.isPosted ?? false))
+                      onSelected:
+                          (_saving || (widget.document?.isPosted ?? false))
                           ? null
                           : (v) {
                               setState(() {
@@ -735,14 +734,12 @@ class _InvoiceFormDialogState extends ConsumerState<InvoiceFormDialog> {
                           IconButton(
                             key: Key('invoice-form-line-edit-$i'),
                             icon: const Icon(Icons.edit_outlined, size: 18),
-                            onPressed:
-                                _saving ? null : () => _editLine(i),
+                            onPressed: _saving ? null : () => _editLine(i),
                           ),
                           IconButton(
                             key: Key('invoice-form-line-remove-$i'),
                             icon: const Icon(Icons.delete_outline, size: 18),
-                            onPressed:
-                                _saving ? null : () => _removeLine(i),
+                            onPressed: _saving ? null : () => _removeLine(i),
                           ),
                         ],
                       ),

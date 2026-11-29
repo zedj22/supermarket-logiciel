@@ -255,3 +255,10 @@ def test_the_emulator_is_refused_in_production(monkeypatch):
 
     with pytest.raises(SigningKeyError):
         FirebaseTokenVerifier(PROJECT, env="production")
+
+
+def test_a_missing_sdk_is_a_signing_key_error_never_an_import_error(monkeypatch):
+    monkeypatch.setitem(sys.modules, "firebase_admin", None)
+
+    with pytest.raises(SigningKeyError, match="not installed"):
+        _verifier().verify_id_token("token")

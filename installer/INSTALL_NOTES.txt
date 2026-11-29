@@ -1,15 +1,15 @@
-Supermarket Pro - before you install
-====================================
+Klick POS - before you install
+==============================
 
 This installer sets up everything the till needs on ONE Windows PC:
 
-  - the Supermarket Pro desktop application (the window you sell from);
-  - the local Supermarket Pro service (stores and serves your sales);
+  - the Klick POS desktop application (the window you sell from);
+  - the local Klick POS service (stores and serves your sales);
   - the private database engine it uses (PostgreSQL);
   - the Microsoft Visual C++ runtime, if this PC does not have it yet.
 
 You do NOT need Python, Flutter, Visual Studio, a terminal or a browser to
-use the program. After installation a "Supermarket Pro" shortcut appears on
+use the program. After installation a "Klick POS" shortcut appears on
 the desktop: double-click it and create the first administrator account.
 
 
@@ -29,19 +29,27 @@ b) A receipt printer is optional for a first look, but a real till needs
      - set the printer as the default printer, and set paper width to
        80 mm (or 58 mm) in the driver preferences.
 
-c) Close any other copy of Supermarket Pro before you start.
+c) Close any other copy of Klick POS before you start.
 
 d) Allow about 1.2 GB of free space on the system drive.
 
 
 2. PORTS USED (only relevant if this PC runs other servers)
 -----------------------------------------------------------
-     8000/TCP   Supermarket Pro service (the desktop app talks to it)
+     8000/TCP   Klick POS service (the desktop app talks to it)
      5432/TCP   PostgreSQL database
 
 If port 5432 is already used by an existing PostgreSQL server on this PC,
 the installer detects it and REUSES that server instead of installing a
-second copy. Your existing databases are not touched.
+second copy. Your existing databases are not touched. That reused server
+keeps its OWN "postgres" superuser password, so the installer asks for it
+once; the password is tested before it is accepted and is stored (only
+after it works) in C:\ProgramData\SupermarketPro\config for upgrades and
+backups.
+
+If Klick POS installed the PostgreSQL server itself, its password was
+generated on this PC and is kept in C:\ProgramData\SupermarketPro\config:
+an upgrade or a reinstall reads it and never asks.
 
 If port 8000 is already used by an unrelated programme, the installer stops
 before changing anything and tells you which programme it is. Close it and
@@ -52,16 +60,26 @@ run the installer again.
 ------------------------
    C:\ProgramData\SupermarketPro            sales data, uploads, licence,
                                             logs, backups
+   C:\ProgramData\SupermarketPro\config     database and service
+                                            credentials (never deleted by
+                                            uninstall or upgrade)
    C:\ProgramData\SupermarketPro\logs       backend.log (for support)
    C:\Program Files\Supermarket Pro         programme files only
 
 Your data is NOT stored in the programme folder, so uninstalling the
-programme keeps your sales, users, products and backups.
+programme keeps your sales, users, products and backups. Reinstalling over
+that kept data reuses the same database and the same stored credentials: it
+does not create a second, empty database.
+
+Keep a copy of C:\ProgramData\SupermarketPro\config together with your
+backups. If that folder is lost while the database itself survives, the
+installer stops with an explanation instead of starting from an empty
+database.
 
 
 4. AFTER THE INSTALLATION
 -------------------------
-The Supermarket Pro service starts automatically with Windows, and the
+The Klick POS service starts automatically with Windows, and the
 desktop app connects to it on its own - you never type an address on a
 single PC.
 
@@ -75,7 +93,7 @@ on the second PC. The installer adds the Windows Firewall rules for
 -------------------------------------
    - C:\ProgramData\SupermarketPro\logs\backend.log
    - C:\ProgramData\SupermarketPro\logs\install_steps.log
-   - Services (services.msc) > "Supermarket Pro Backend" > Status
+   - Services (services.msc) > "Klick POS Backend" > Status
    - http://localhost:8000/api/v1/health in a browser
 
 

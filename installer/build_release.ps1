@@ -1,12 +1,12 @@
 #Requires -Version 5.1
 <#
-  Release pipeline for SupermarketPro-Setup.exe (one command, in order):
+  Release pipeline for KlickPOS-Setup.exe (one command, in order):
 
     1. Flutter   build_flutter.ps1        -> release bundle (P2)
     2. stage     stage_payload.ps1        -> <IsolationRoot>\stage\PRODUCTION
     3. gate      verify_payload.ps1       -> FAILS the release on forbidden
                                              files / missing artefacts (P1)
-    4. compile   build_installer.ps1      -> build\SupermarketPro-Setup.exe
+    4. compile   build_installer.ps1      -> build\KlickPOS-Setup.exe
                                              (+ optional Authenticode)
 
   Every stage is fatal: a forbidden file, a missing exe or a failed compile
@@ -82,9 +82,9 @@ Invoke-Node 'build_installer.ps1' $buildArgs
 $sw.Stop()
 
 $exe = if ($Mode -eq 'Rehearsal') {
-    Join-Path $IsolationRoot 'build\SupermarketPro-Setup-REHEARSAL.exe'
+    Join-Path $IsolationRoot 'build\KlickPOS-Setup-REHEARSAL.exe'
 } else {
-    Join-Path $IsolationRoot 'build\SupermarketPro-Setup.exe'
+    Join-Path $IsolationRoot 'build\KlickPOS-Setup.exe'
 }
 if (-not (Test-Path -LiteralPath $exe)) {
     Write-Host "FAILED: expected artefact missing: $exe" -ForegroundColor Red

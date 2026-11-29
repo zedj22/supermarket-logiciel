@@ -43,6 +43,7 @@ from app.models.catalog import (
     Category,
     PackItem,
     Product,
+    ProductBarcode,
     ProductPurchaseUnit,
     ProductSellingUnit,
     ProductStockPackage,
@@ -57,6 +58,7 @@ from app.models.sale import SaleLine
 from app.repositories.catalog import (
     DEFAULT_SEARCH_LIMIT,
     CategoryRepository,
+    ProductBarcodeRepository,
     ProductRepository,
     ProductVariantRepository,
     PurchaseUnitRepository,
@@ -68,6 +70,7 @@ from app.schemas.catalog import (
     CategoryCreateRequest,
     CategoryUpdateRequest,
     PackagingStateResponse,
+    ProductBarcodesReplaceRequest,
     ProductCreateRequest,
     ProductUpdateRequest,
     ProductVariantCreateRequest,
@@ -299,6 +302,7 @@ class ProductService(BaseService):
         super().__init__(db)
         self.repo = ProductRepository(db)
         self.categories = CategoryRepository(db)
+        self.barcodes = ProductBarcodeRepository(db)
 
     def list(
         self,
@@ -354,6 +358,11 @@ class ProductService(BaseService):
     def _ensure_barcode_available(
         self, barcode: str | None, exclude_id: uuid.UUID | None = None
     ) -> None:
+        """The MAIN barcode must be unique across every product barcode.
+
+        A main barcode that equals another product's SECONDARY code would
+        make one scan ambiguous, so both namespaces are checked here.
+        """
         if not barcode:
             return
         if self.repo.barcode_exists(barcode, exclude_id=exclude_id):
@@ -361,6 +370,45 @@ class ProductService(BaseService):
                 message="A product with this barcode already exists",
                 details={"barcode": barcode},
             )
+        if self.barcodes.exists(barcode, exclude_product_id=exclude_id):
+            raise ConflictError(
+                message="This barcode is already assigned to a product",
+                details={"barcode": barcode},
+            )
+
+    def _ensure_additional_barcodes_available(
+        self,
+        barcodes: list[str],
+        *,
+        primary: str | None,
+        product_id: uuid.UUID | None = None,
+    ) -> None:
+        """Every additional code must resolve to exactly one product.
+
+        Rejected: the product's own main barcode (one code, one role), and
+        any code already carried by a different product — as main or as
+        secondary. `product_id` is the product being edited, so its own
+        existing secondary rows never block re-saving the same set.
+        """
+        for code in barcodes:
+            if primary and code == primary:
+                raise ConflictError(
+                    message=(
+                        "A barcode cannot be both the main and an "
+                        "additional barcode of the same product"
+                    ),
+                    details={"barcode": code},
+                )
+            if self.repo.barcode_exists(code, exclude_id=product_id):
+                raise ConflictError(
+                    message="A product with this barcode already exists",
+                    details={"barcode": code},
+                )
+            if self.barcodes.exists(code, exclude_product_id=product_id):
+                raise ConflictError(
+                    message="This barcode is already assigned to a product",
+                    details={"barcode": code},
+                )
 
     def _barcode_taken_by_any_article(self, barcode: str) -> bool:
         """True when ANY scannable record already carries [barcode].
@@ -378,7 +426,9 @@ class ProductService(BaseService):
             or PurchaseUnitRepository(self.db).barcode_exists(barcode)
         )
 
-    def _generate_unique_barcode(self) -> str:
+    def _generate_unique_barcode(
+        self, avoid: frozenset[str] = frozenset()
+    ) -> str:
         """A checksum-valid internal EAN-13 not used by any existing article.
 
         This is a *pre-check* only — two concurrent creates can still pick
@@ -387,7 +437,9 @@ class ProductService(BaseService):
         """
         for _ in range(MAX_BARCODE_ATTEMPTS):
             candidate = generate_internal_ean13()
-            if not self._barcode_taken_by_any_article(candidate):
+            if candidate not in avoid and not self._barcode_taken_by_any_article(
+                candidate
+            ):
                 return candidate
         raise BusinessRuleError(
             message=(
@@ -431,9 +483,19 @@ class ProductService(BaseService):
         self._ensure_category_usable(request.category_id)
         requested_barcode = normalise_barcode(request.barcode)
         self._ensure_barcode_available(requested_barcode)
+        additional_barcodes = list(request.barcodes or [])
+        self._ensure_additional_barcodes_available(
+            additional_barcodes, primary=requested_barcode
+        )
 
         product_fields = request.model_dump(
-            exclude={"variants", "selling_units", "purchase_units", "barcode"}
+            exclude={
+                "variants",
+                "selling_units",
+                "purchase_units",
+                "barcode",
+                "barcodes",
+            }
         )
         variants = list(request.variants or [])
         selling_units = list(request.selling_units or [])
@@ -443,7 +505,8 @@ class ProductService(BaseService):
         # 4xx errors surface without touching the DB.
         self._validate_staged_children(variants, selling_units, purchase_units)
 
-        barcode = requested_barcode or self._generate_unique_barcode()
+        avoid = frozenset(additional_barcodes)
+        barcode = requested_barcode or self._generate_unique_barcode(avoid)
         # A typed barcode is never retried (the conflict is the operator's to
         # resolve); a generated one is redrawn when the unique index rejects
         # it, which is exactly the concurrent-create race.
@@ -457,6 +520,7 @@ class ProductService(BaseService):
                     variants,
                     selling_units,
                     purchase_units,
+                    additional_barcodes,
                 )
             except ConflictError as exc:
                 if requested_barcode or not _is_barcode_conflict(exc):
@@ -466,7 +530,9 @@ class ProductService(BaseService):
                     barcode=barcode,
                     attempt=attempt + 1,
                 )
-                barcode = self._generate_unique_barcode()
+                barcode = self._generate_unique_barcode(
+                    frozenset(additional_barcodes)
+                )
                 continue
             break
         else:
@@ -488,6 +554,7 @@ class ProductService(BaseService):
             variants=len(variants),
             selling_units=len(selling_units),
             purchase_units=len(purchase_units),
+            barcodes=len(additional_barcodes),
         )
 
         # Phase 7: seed an ADJUSTMENT movement for create-with-quantity so
@@ -507,6 +574,7 @@ class ProductService(BaseService):
         variants: list[Any],
         selling_units: list[Any],
         purchase_units: list[Any],
+        additional_barcodes: list[str],
     ) -> Product:
         """One insert attempt: product + its staged children, one transaction."""
         with self.transaction():
@@ -515,6 +583,13 @@ class ProductService(BaseService):
             product.avg_cost = float(request.cost or 0)
             self.repo.create(product)
             self.db.flush()  # assign product.id for child FKs
+
+            # Secondary barcodes commit with the product: a rejected code
+            # rolls back the product too (never a half-created entry).
+            for code in additional_barcodes:
+                self.db.add(
+                    ProductBarcode(product_id=product.id, barcode=code)
+                )
 
             for v in variants:
                 self.db.add(
@@ -655,6 +730,10 @@ class ProductService(BaseService):
         product = self.get(product_id)
         updates: dict[str, Any] = request.model_dump(exclude_unset=True)
 
+        # Additional barcodes. `None`/absent = preserve (partial update);
+        # an explicit list replaces the secondary set exactly.
+        replace_barcodes = updates.pop("barcodes", None)
+
         if "barcode" in updates:
             # An edit never invents a barcode, and a blank/None field is not a
             # request to destroy one: an existing code (auto-generated or
@@ -667,8 +746,35 @@ class ProductService(BaseService):
                 self._ensure_barcode_available(
                     new_barcode, exclude_id=product_id
                 )
+                # The code already identifies this product as a secondary;
+                # promoting it must not leave it in both roles at once —
+                # unless this same request removes it from the set.
+                if (
+                    new_barcode
+                    and new_barcode in self.barcodes.codes_for_product(product_id)
+                    and (
+                        replace_barcodes is None
+                        or new_barcode in replace_barcodes
+                    )
+                ):
+                    raise ConflictError(
+                        message=(
+                            "This barcode is already an additional barcode "
+                            "of the product; remove it there first"
+                        ),
+                        details={"barcode": new_barcode},
+                    )
         if "category_id" in updates and updates["category_id"] != product.category_id:
             self._ensure_category_usable(updates["category_id"])
+
+        if replace_barcodes is not None:
+            self._ensure_additional_barcodes_available(
+                replace_barcodes,
+                primary=updates["barcode"]
+                if "barcode" in updates
+                else product.barcode,
+                product_id=product_id,
+            )
 
         # Phase 7 PMP: while the average still MIRRORS the nominal cost no
         # receipt has ever priced this stock, so editing `cost` reseeds it —
@@ -683,6 +789,8 @@ class ProductService(BaseService):
                 setattr(product, key, value)
             if "cost" in updates and pmp_still_nominal:
                 product.avg_cost = float(to_decimal(product.cost))
+            if replace_barcodes is not None:
+                self.barcodes.replace_for_product(product_id, replace_barcodes)
         # Phase 17: every product mutation (price, cost, wholesale, TVA, …)
         # travels through this one update path, so naming the changed fields
         # here keeps the existing audit trail complete without introducing a
@@ -690,17 +798,45 @@ class ProductService(BaseService):
         logger.info(
             "product_updated",
             product_id=str(product.id),
-            changed_fields=sorted(updates.keys()),
+            changed_fields=sorted(updates.keys())
+            + (["barcodes"] if replace_barcodes is not None else []),
         )
         return product
 
     def archive(self, product_id: uuid.UUID) -> Product:
-        """Soft-archive a product (DELETE endpoint — never a hard delete)."""
+        """Soft-archive a product (DELETE endpoint — never a hard delete).
+
+        Archiving IS this application's product deletion, so the same
+        transaction releases the product's barcodes: every secondary row is
+        deleted and ``products.barcode`` is cleared. Both barcode namespaces
+        carry a GLOBAL unique index and the POS lookup already hides
+        archived products, so codes kept on a deleted row would block those
+        values for every future article (the reported "Product with this
+        barcode already exists" when re-creating a deleted product).
+
+        History is untouched: the archived product row, its stock and every
+        sale/invoice/purchase line snapshot survive (those lines store the
+        barcode text they were created with). Only the product's live code
+        assignments are released.
+        """
         product = self.get(product_id)
-        if product.archived_at is None:
-            with self.transaction():
+        if product.archived_at is not None and product.barcode is None:
+            if not self.barcodes.codes_for_product(product.id):
+                return product
+        released = 0
+        with self.transaction():
+            if product.archived_at is None:
                 product.archived_at = datetime.now(timezone.utc)
-            logger.info("product_archived", product_id=str(product.id))
+            released = self.barcodes.delete_for_product(product.id)
+            if product.barcode is not None:
+                released += 1
+                product.barcode = None
+            self.db.flush()
+        logger.info(
+            "product_archived",
+            product_id=str(product.id),
+            released_barcodes=released,
+        )
         return product
 
 
@@ -1208,6 +1344,7 @@ class BarcodeLookupService(BaseService):
     def __init__(self, db: Session):
         super().__init__(db)
         self.products = ProductRepository(db)
+        self.barcodes = ProductBarcodeRepository(db)
         self.variants = ProductVariantRepository(db)
         self.selling_units = SellingUnitRepository(db)
 
@@ -1291,8 +1428,29 @@ class BarcodeLookupService(BaseService):
         products, _ = self.products.search(
             barcode=code, include_archived=include_archived, limit=1
         )
-        if products:
-            product = products[0]
+        product = products[0] if products else None
+        if product is None:
+            # Additional barcode: a unique, indexed equality lookup. It is
+            # consulted only after the main barcode missed, and the archived
+            # filter matches the main-barcode rule above.
+            row = self.barcodes.get_by_barcode(code)
+            if row is not None:
+                product = self.products.get_by_id(row.product_id)
+                if product is not None and (
+                    include_archived or product.archived_at is None
+                ):
+                    return BarcodeLookupResponse(
+                        found=True,
+                        kind="product",
+                        product_id=product.id,
+                        product_name=product.name,
+                        product_price=product.price,
+                        product_quantity=product.quantity,
+                        product_unit=product.unit,
+                        is_archived=product.archived_at is not None,
+                    )
+                product = None
+        if product is not None:
             return BarcodeLookupResponse(
                 found=True,
                 kind="product",
@@ -1304,6 +1462,56 @@ class BarcodeLookupService(BaseService):
                 is_archived=product.archived_at is not None,
             )
         return None
+
+
+class ProductBarcodeService(BaseService):
+    """Additional (secondary) product barcodes — the one-to-many side.
+
+    The MAIN barcode stays a product field (``products.barcode``) and is
+    not managed here: promoting/demoting a code between main and secondary
+    is a product update, which validates both namespaces together.
+    """
+
+    def __init__(self, db: Session):
+        super().__init__(db)
+        self.repo = ProductBarcodeRepository(db)
+        self.products = ProductRepository(db)
+        self._products_service = ProductService(db)
+
+    def _get_product(self, product_id: uuid.UUID) -> Product:
+        product = self.products.get_by_id(product_id)
+        if product is None:
+            raise NotFoundError(
+                message="Product not found",
+                details={"product_id": str(product_id)},
+            )
+        return product
+
+    def list_for_product(self, product_id: uuid.UUID) -> list[ProductBarcode]:
+        self._get_product(product_id)
+        return list(self.repo.list_for_product(product_id))
+
+    def replace(
+        self, product_id: uuid.UUID, request: ProductBarcodesReplaceRequest
+    ) -> list[ProductBarcode]:
+        """Make the request's list the product's exact secondary set.
+
+        One transaction: validation happens before any write, and a
+        rejected code leaves the existing set untouched.
+        """
+        product = self._get_product(product_id)
+        codes = list(request.barcodes or [])
+        self._products_service._ensure_additional_barcodes_available(
+            codes, primary=product.barcode, product_id=product_id
+        )
+        with self.transaction():
+            self.repo.replace_for_product(product_id, codes)
+        logger.info(
+            "product_barcodes_updated",
+            product_id=str(product_id),
+            count=len(codes),
+        )
+        return list(self.repo.list_for_product(product_id))
 
 
 class PurchaseUnitService(BaseService):

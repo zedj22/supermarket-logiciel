@@ -1,8 +1,8 @@
-; Supermarket Pro — Windows Desktop installer (R5)
+; Klick POS — Windows Desktop installer (R5)
 ;
 ; Build modes — EXACTLY ONE of these is passed by build_installer.ps1:
-;   ISCC /DREHEARSAL  /DSTAGE_DIR=... setup.iss   -> SupermarketPro-Setup-REHEARSAL.exe
-;   ISCC /DPRODUCTION /DSTAGE_DIR=... setup.iss   -> SupermarketPro-Setup.exe
+;   ISCC /DREHEARSAL  /DSTAGE_DIR=... setup.iss   -> KlickPOS-Setup-REHEARSAL.exe
+;   ISCC /DPRODUCTION /DSTAGE_DIR=... setup.iss   -> KlickPOS-Setup.exe
 ;
 ; The rehearsal behaviour is compiled OUT of a production build (design §6):
 ; a production installer cannot reach the isolated paths, ports or the
@@ -18,13 +18,13 @@
   #error STAGE_DIR must point at the staged payload directory
 #endif
 
-#define MyAppName "Supermarket Pro"
+#define MyAppName "Klick POS"
 #define MyAppVersion "1.0.0"
-#define MyAppPublisher "Supermarket Pro"
+#define MyAppPublisher "Klick POS"
 
 #if Defined(REHEARSAL)
   #define ModeTag "REHEARSAL"
-  #define OutName "SupermarketPro-Setup-REHEARSAL"
+  #define OutName "KlickPOS-Setup-REHEARSAL"
   #define AppIdGuid "{{6F2B9D4E-1C7A-4E5B-9A03-77D2C4E8B110}"
   #define InstallDir "D:\R5Isolation\app"
   #define DataDir "D:\R5Isolation\data"
@@ -34,13 +34,18 @@
   #define AdminPwFile "D:\R5Isolation\pg\superuser_password.txt"
 #else
   #define ModeTag "PRODUCTION"
-  #define OutName "SupermarketPro-Setup"
+  #define OutName "KlickPOS-Setup"
   #define AppIdGuid "{{9E41A7C2-5B3F-4D18-B6E9-0C5A2F7D3301}"
   #define InstallDir "{autopf}\Supermarket Pro"
   #define DataDir "{commonappdata}\SupermarketPro"
   #define HttpPort "8000"
   #define PgPort "5432"
   #define PgInstallDir "{autopf}\SupermarketPro\PostgreSQL\18"
+  ; The Windows service name of the PostgreSQL instance THIS product
+  ; installs (EDB derives it from the installation directory).  "Our own
+  ; server" detection uses this name AND PgInstallDir above, by existence
+  ; only — never localized service names or state words.
+  #define PgServiceName "postgresql-supermarketpro-18"
   #define PgDataDir "{commonappdata}\SupermarketPro\postgres\data"
   #define PgInstallerName "postgresql-18.6-5-windows-x64.exe"
   #define PgInstallerSha "227e2bc08091b4c2b8338c7d61b11d057f895711480b006f90bfcfcd2410a58a"
@@ -133,6 +138,19 @@ var
     wizard must never then say the installation succeeded. }
   SelfCheckFailed: Boolean;
   SelfCheckReason: string;
+  { M5 identity: True when a previous installation left its configuration
+    in <DATA_DIR>\config (.env names the database, and the data root
+    survives the uninstall).  The reinstall then keeps THAT database
+    instead of creating a new, empty one next to the surviving data. }
+  IdentityReused: Boolean;
+  { Cached decision for the maintenance-password page: computed ONCE from
+    the server itself (a real psql login), never from a stored guess. }
+  PgPageNeededDone: Boolean;
+  PgPageNeeded: Boolean;
+  { True only when the server rejected the password stored in
+    config\pg_admin.env: the single case in which this product's own
+    PostgreSQL is ever asked about. }
+  PgStoredRejected: Boolean;
 
 function DataRoot: string;
 begin
@@ -199,6 +217,46 @@ begin
       end;
 end;
 
+{ A line break assembled at run time.  A source line must never START
+  with #13#10: ISPP reads a line beginning with "#" as a preprocessor
+  directive, which is why every multi-line message goes through here. }
+function LineBreak: string;
+begin
+  Result := #13#10;
+end;
+
+{ Database name recorded by a previous installation in
+  <DATA_DIR>\config\.env (DATABASE_URL=.../<dbname>).  Empty when there is
+  none.  This is what makes an uninstall+reinstall keep the SAME database
+  instead of creating a second, EMPTY one next to the data that survived
+  (M5: the data root is never deleted by uninstall). }
+function DatabaseNameFromEnv: string;
+var
+  Url, Tail: string;
+  P: Integer;
+begin
+  Result := '';
+  Url := ReadKeyValue(DataRoot + '\config\.env', 'DATABASE_URL');
+  if Url = '' then
+    exit;
+  Tail := Url;
+  P := Length(Tail);
+  while (P > 0) and (Tail[P] <> '/') do
+    P := P - 1;
+  if P = 0 then
+    exit;
+  Tail := Copy(Tail, P + 1, Length(Tail) - P);
+  P := Pos('?', Tail);
+  if P > 0 then
+    Tail := Copy(Tail, 1, P - 1);
+  Tail := Trim(Tail);
+  { Only a plain identifier: the backend validates it again, and a name
+    with a space or a quote is never trusted from a file. }
+  if (Tail = '') or (Pos(' ', Tail) > 0) then
+    exit;
+  Result := Tail;
+end;
+
 procedure CreateDataDirs;
 begin
   ForceDirectories(DataRoot + '\config');
@@ -209,9 +267,10 @@ begin
   ForceDirectories(DataRoot + '\installers');
 end;
 
-{ M1/M3/M4 identity (C1): an upgrade keeps its database; a reinstall after
-  uninstall picks a NEW empty name, because install.txt leaves with the
-  install tree while install_seq.txt survives in the data root. }
+{ M1/M3/M4 identity (C1): an upgrade keeps its database, and a reinstall
+  after an uninstall keeps the database named by the surviving
+  <DATA_DIR>\config\.env.  Only a PC with no surviving configuration picks
+  a new name (install_seq.txt also survives in the data root). }
 procedure ResolveIdentity;
 var
   InstallFile, SeqFile, OldDb, RequestedDb: string;
@@ -243,10 +302,24 @@ begin
         RaiseException('/DBNAME must not contain spaces: ' + RequestedDb);
       PendingDbName := RequestedDb;
     end;
+    { M5: uninstall keeps <DATA_DIR>\config, so the database this
+      installation created is still there while install.txt (inside the
+      install tree) is gone.  Reuse that database rather than minting a
+      new, EMPTY one next to the surviving data, and never renumber the
+      installation sequence.  An explicit /DBNAME still wins. }
+    if RequestedDb = '' then begin
+      OldDb := DatabaseNameFromEnv();
+      if OldDb <> '' then begin
+        PendingDbName := OldDb;
+        PendingSeq := StrToIntDef(ReadAllText(SeqFile), 1);
+        IdentityReused := True;
+        LogStep('identity: reinstall over surviving data, database=' +
+          PendingDbName);
+      end;
+    end;
     if PgDbNameOverride <> '' then
       PendingDbName := PgDbNameOverride;
-    PendingSeq := Seq;
-    LogStep(Format('identity: fresh/reinstall seq=%d database=%s', [Seq, PendingDbName]));
+    LogStep(Format('identity: fresh/reinstall seq=%d database=%s', [PendingSeq, PendingDbName]));
   end;
 end;
 
@@ -292,7 +365,7 @@ begin
     'PG_PORT={#PgPort}' + #13#10 +
     'SERVER_ID=' + #13#10 +
     'SERVER_ID_FILE=data/server_id' + #13#10 +
-    'STORE_NAME=Supermarket Pro' + #13#10 +
+    'STORE_NAME=Klick POS' + #13#10 +
     'HOST=127.0.0.1' + #13#10 +
     'PORT={#HttpPort}' + #13#10 +
     'LOG_LEVEL=INFO' + #13#10;
@@ -303,8 +376,11 @@ var
   EnvFile: string;
 begin
   EnvFile := DataRoot + '\config\.env';
-  if UpgradeMode and FileExists(EnvFile) then begin
-    LogStep('.env preserved (upgrade): ' + EnvFile);
+  { .env is configuration (database name, ports, LAN mode), not an
+    installer artefact: a surviving file is never replaced by defaults on
+    an upgrade or on a reinstall over kept data. }
+  if FileExists(EnvFile) then begin
+    LogStep('.env preserved: ' + EnvFile);
     exit;
   end;
   if SaveStringToFile(EnvFile, BuildEnvContent(DbName), False) then
@@ -325,7 +401,9 @@ begin
     ' --data-dir "' + DataRoot + '"' +
     ' --db-name ' + DbName +
     ' --db-port {#PgPort}';
-  if UpgradeMode then
+  { A reinstall over surviving data migrates that database too, so it
+    needs the same pre-migration dump as an upgrade (M3). }
+  if UpgradeMode or IdentityReused then
     Result := Result + ' --backup-dir "' + DataRoot + '\backups"';
   // Inno constants are only expanded in [Files]/[Icons] and by
   // ExpandConstant(). A bare define expands at COMPILE time to its literal
@@ -350,7 +428,7 @@ begin
     ' --rehearse-pg-bin "{#PgBinDir}"' +
     ' --admin-password-file "{#AdminPwFile}"';
 #else
-  if not UpgradeMode then
+  if (not UpgradeMode) and (not IdentityReused) then
     Result := Result + ' --fresh-install';
   Result := Result +
     ' --installer-path "' + AppRoot + '\vendor\{#PgInstallerName}"' +
@@ -463,6 +541,33 @@ begin
 end;
 #endif
 
+#if Defined(PRODUCTION)
+{ Locale-proof service existence: the exit code of `sc query`, never its
+  text.  0 = the service exists (running OR stopped), 1060 = no such
+  service.  French Windows localizes the state words, not the code. }
+function ServiceExists(const Name: string): Boolean;
+var
+  Rc: Integer;
+begin
+  Result := False;
+  if Exec(ExpandConstant('{cmd}'),
+      '/C sc query "' + Name + '" >NUL 2>NUL', '', SW_HIDE,
+      ewWaitUntilTerminated, Rc) then
+    Result := (Rc = 0);
+end;
+
+{ True when the PostgreSQL server on this PC was installed BY THIS
+  PRODUCT: our own Windows service name AND our own installation
+  directory both exist.  A foreign server (the developer PC, a
+  customer-owned PostgreSQL) matches neither, so it can never be taken
+  for ours.  No localized text is involved. }
+function OurPostgresServerPresent: Boolean;
+begin
+  Result := ServiceExists('{#PgServiceName}') and
+    DirExists(ExpandConstant('{#PgInstallDir}'));
+end;
+#endif
+
 { ── P5: port pre-flight ──────────────────────────────────────────────
   Runs BEFORE anything is written.  Two very different situations:
 
@@ -561,6 +666,31 @@ begin
   Result := '';
   NeedsRestart := False;
 #if Defined(PRODUCTION)
+  { M5 recovery path: our own PostgreSQL exists but its maintenance
+    password is not on disk.  Nothing is guessed and nothing is created —
+    a new, empty database next to the surviving data would be worse than
+    stopping here.  Nothing has been written at this point. }
+  if OurPostgresServerPresent and
+     (ReadKeyValue(DataRoot + '\config\pg_admin.env',
+        'PG_ADMIN_PASSWORD') = '') then begin
+    Result :=
+      'This PC already runs the PostgreSQL server that Klick POS ' +
+      'installed (Windows service {#PgServiceName}), but the ' +
+      'maintenance password file is missing or empty:' + LineBreak +
+      DataRoot + '\config\pg_admin.env' + LineBreak + LineBreak +
+      'Without that password the installer cannot open the existing ' +
+      'database, and it will NOT create a new, empty database next to ' +
+      'your data.' + LineBreak + LineBreak +
+      'Recovery: restore that file from a backup of ' + DataRoot +
+      '\config (uninstall and upgrade never delete it), then run this ' +
+      'installer again. If no copy exists, reset the "postgres" ' +
+      'superuser password of that server (pg_ctl / psql) and write a ' +
+      'single line into that file:' + LineBreak +
+      '  PG_ADMIN_PASSWORD=<the password you just set>' +
+      LineBreak + LineBreak +
+      'Nothing has been changed on this PC.';
+    exit;
+  end;
   Owner := PortOwner('{#HttpPort}');
   if Owner <> '' then begin
     if (Pos('SupermarketProBackend.exe', Owner) = 1) or
@@ -568,7 +698,7 @@ begin
       Log('P5: port {#HttpPort} held by this installation (' + Owner +
         ') — upgrade path, the service is stopped before files are copied')
     else begin
-      Result := 'Port {#HttpPort} (used by the Supermarket Pro service) is ' +
+      Result := 'Port {#HttpPort} (used by the Klick POS service) is ' +
         'already in use by: ' + Owner + '.' + #13#10#13#10 +
         'Close that programme (or stop its service), then run this ' +
         'installer again. If you are not sure which programme it is, open ' +
@@ -587,7 +717,7 @@ begin
       Result := 'Port {#PgPort} (the database port) is already in use by: ' +
         Owner + ', which is not PostgreSQL.' + #13#10#13#10 +
         'Free that port (or stop that programme) and run this installer ' +
-        'again. Supermarket Pro cannot share the database port with an ' +
+        'again. Klick POS cannot share the database port with an ' +
         'unrelated programme.';
       exit;
     end;
@@ -625,6 +755,16 @@ var
   I: Integer;
 begin
   Result := '';
+#if Defined(PRODUCTION)
+  { The server this product installed lives in a directory we know, so its
+    psql is used even if the registry key is missing (a repaired or moved
+    installation) — the password test must reach the server we are about
+    to talk to. }
+  if FileExists(ExpandConstant('{#PgInstallDir}') + '\bin\psql.exe') then begin
+    Result := ExpandConstant('{#PgInstallDir}') + '\bin';
+    exit;
+  end;
+#endif
   if not RegGetSubkeyNames(HKLM, 'SOFTWARE\PostgreSQL\Installations', Names) then
     exit;
   for I := 0 to GetArrayLength(Names) - 1 do begin
@@ -770,6 +910,70 @@ begin
   Log('password test: REJECTED - ' + ErrorText);
 end;
 
+#if Defined(PRODUCTION)
+{ Does the wizard have to ask for the maintenance password at all?
+
+  The rule: ask ONLY when the server itself rejects the credential stored
+  in <DATA_DIR>\config\pg_admin.env, or when there is no stored
+  credential for a PostgreSQL server that this product did not install.
+  A server installed BY this product is never asked about (its password
+  was generated here and lives in pg_admin.env); its missing file is
+  refused earlier, in PrepareToInstall, with a recovery path.
+
+  The stored value is TESTED with a real psql login before it is trusted,
+  and the password is never logged.  Cached: ShouldSkipPage is called
+  several times per wizard page change. }
+function PasswordPageNeeded: Boolean;
+var
+  Stored, ErrorText: string;
+  Checked: Boolean;
+begin
+  if PgPageNeededDone then begin
+    Result := PgPageNeeded;
+    exit;
+  end;
+  PgPageNeededDone := True;
+  PgPageNeeded := False;
+  if not ExistingPostgresDetected then begin
+    LogStep('no PostgreSQL accepts connections: dedicated install, no password page');
+    exit;
+  end;
+
+  Stored := ReadKeyValue(DataRoot + '\config\pg_admin.env',
+    'PG_ADMIN_PASSWORD');
+  if Stored <> '' then begin
+    if VerifyPgAdminPassword(Stored, ErrorText, Checked) then begin
+      { Verified against the server: hand it to provisioning exactly like a
+        typed password (temporary file, never a command line, never a log)
+        and plan from THIS endpoint. }
+      PgAdminPassword := Stored;
+      PgAdminVerified := True;
+      LogStep('stored maintenance password accepted; the wizard will not ask');
+      exit;
+    end;
+    if Checked then begin
+      PgStoredRejected := True;
+      PgPageNeeded := True;
+      LogStep('stored maintenance password REJECTED by the server: asking once');
+      exit;
+    end;
+  end;
+
+  if OurPostgresServerPresent then begin
+    { Ours: the page is never shown, whatever the stored state is.  A
+      missing file was already refused with a recovery path; a password
+      that could not be tested (no psql) is re-verified by provisioning,
+      which fails with the exit code that explains it. }
+    LogStep('server installed by this product: the password page is never shown');
+    exit;
+  end;
+
+  { A PostgreSQL server that is not ours and has no usable stored
+    credential: its own superuser password has to be asked for. }
+  PgPageNeeded := True;
+end;
+#endif
+
 { Existing database names on the server that owns {#PgPort}, one per line.
   Empty when the list cannot be read (then no name is auto-chosen). }
 function PgQueryDatabases(const Password: string): string;
@@ -845,6 +1049,11 @@ begin
     Log('database name check skipped: upgrade keeps its database');
     exit;
   end;
+  if DatabaseNameFromEnv() <> '' then begin
+    Log('database name check skipped: the surviving configuration already '
+      + 'names this installation''s database');
+    exit;
+  end;
   PgDbList := PgQueryDatabases(Password);
   if PgDbList = '' then begin
     Log('database name check skipped: could not list databases');
@@ -858,7 +1067,7 @@ begin
       LogStep('requested database already exists on the server: ' + Requested +
         ' (nothing created; the operator must choose another name)');
       MsgBox('The database "' + Requested + '" already exists on this ' +
-        'PostgreSQL server. Supermarket Pro never reuses or modifies a ' +
+        'PostgreSQL server. Klick POS never reuses or modifies a ' +
         'database it did not create.' + NL + NL +
         'Choose another name, e.g. /DBNAME=' + Requested + '_install, ' +
         'or leave /DBNAME out and the installer will pick one for you.',
@@ -877,24 +1086,10 @@ begin
   MsgBox('This PostgreSQL server already has a database named ' +
     '"supermarket_pro". It does not belong to this installation and will ' +
     'NOT be touched.' + NL + NL +
-    'Supermarket Pro will create and use its own database "' + Candidate +
+    'Klick POS will create and use its own database "' + Candidate +
     '" instead (plus its own login role).' + NL + NL +
     'To use a different name, re-run the installer with /DBNAME=<name>.',
     mbInformation, MB_OK);
-end;
-
-procedure DiscardStoredAdminPassword;
-var
-  Src, Dst: string;
-begin
-  Src := DataRoot + '\config\pg_admin.env';
-  if not FileExists(Src) then
-    exit;
-  Dst := Src + '.rejected-' + GetDateTimeString('yyyymmdd-hhnnss', '', '');
-  if RenameFile(Src, Dst) then
-    LogStep('stored maintenance password rejected; moved aside to ' + Dst)
-  else
-    LogStep('stored maintenance password rejected; could not move ' + Src);
 end;
 
 procedure InitializeWizard;
@@ -904,18 +1099,20 @@ begin
   PgAdminPage := CreateInputQueryPage(wpInfoBefore,
     'Existing PostgreSQL server',
     'This PC already has PostgreSQL',
-    'Supermarket Pro will REUSE the PostgreSQL server that is already ' +
-    'installed and running on this PC instead of installing a second copy. ' +
-    'It creates only its own role and its own database and never reads, ' +
+    'Klick POS will REUSE the PostgreSQL server that is already installed ' +
+    'and running on this PC instead of installing a second copy. It ' +
+    'creates only its own role and its own database and never reads, ' +
     'alters or drops any other database.' + NL + NL +
     'Enter the password of that server''s superuser account (usually ' +
     '"postgres"). Next TESTS the connection: a wrong password is refused ' +
     'here, not in the middle of the installation.' + NL + NL +
-    'On an upgrade, leave the field empty to reuse the password stored by ' +
-    'the previous installation - if it no longer works you will be asked ' +
-    'to type the current one.' + NL + NL +
+    'This page is SKIPPED when Klick POS installed the PostgreSQL server ' +
+    'itself (its password is kept in ' + DataRoot + '\config) and when the ' +
+    'password stored by a previous installation is still accepted by the ' +
+    'server. It appears only when that stored password is rejected, or ' +
+    'when the PostgreSQL on this PC belongs to another product.' + NL + NL +
     'The password is stored (and then only after it has been verified) in ' +
-    'C:\ProgramData\SupermarketPro\config for upgrades and backups.' + NL +
+    DataRoot + '\config for upgrades and backups.' + NL +
     'New PC with no PostgreSQL? This page is skipped.');
   PgAdminPage.Add('Superuser (postgres) password:', True);
 #endif
@@ -926,7 +1123,7 @@ begin
   Result := False;
 #if Defined(PRODUCTION)
   if (PgAdminPage <> nil) and (PageID = PgAdminPage.ID) then
-    Result := not ExistingPostgresDetected;
+    Result := not PasswordPageNeeded;
 #endif
 end;
 
@@ -949,8 +1146,8 @@ begin
         'PG_ADMIN_PASSWORD');
       if Stored = '' then begin
         Result := False;
-        MsgBox('Enter the password of the existing PostgreSQL server (user ' +
-          '"postgres"). It is needed once, to create this application''s own ' +
+        MsgBox('Enter the password of the PostgreSQL server on this PC (user ' +
+          '"postgres"). It is needed once, to create Klick POS''s own ' +
           'role and database.', mbError, MB_OK);
         exit;
       end;
@@ -961,13 +1158,15 @@ begin
           Result := False;
         exit;
       end;
-      { The stored credential no longer works: move it out of the way so it
-        can never be reused, and ask for the current password. }
-      DiscardStoredAdminPassword;
+      { The stored credential was rejected by the server: ASK ONCE for the
+        current one.  The stored file is neither moved aside nor overwritten
+        here — the new value replaces it only after provisioning has
+        verified it (--save-admin-password). }
       Result := False;
       MsgBox('The PostgreSQL password stored by the previous installation ' +
         'was rejected by the server:' + NL + NL + ErrorText + NL + NL +
-        'It has been moved aside. Type the current superuser password.',
+        'Type the CURRENT superuser password of that server. It replaces ' +
+        'the stored value only after it has been verified.',
         mbError, MB_OK);
       exit;
     end;

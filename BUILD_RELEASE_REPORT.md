@@ -620,3 +620,297 @@ runs it themselves with this build. Unit tests do not prove an end-to-end
 install.
 
 **Rebuilt:** 505,115,641 bytes, SHA-256 `1FAA9DC0…1A01`.
+
+---
+
+## R6 — "Klick POS" display name + installer credential policy (2026-11-24)
+
+### 1. Deliverable (new build)
+
+| Item | Value |
+|---|---|
+| File | `D:\R5Isolation\build\KlickPOS-Setup.exe` |
+| Size | 528,273,618 bytes (503.8 MiB) |
+| SHA-256 | `f66dd1775a79ea8a56aef71cee59298cdd612896f43bbb211b8a4b5a29e9860c` |
+| Mode | PRODUCTION |
+| Signature | **UNSIGNED** — no certificate configured on the build PC |
+| Staged payload | `D:\R5Isolation\stage\PRODUCTION` — 2,841 files / 650.7 MB, `PAYLOAD_OK` |
+| Build log / evidence | `D:\R5Isolation\build\build_PRODUCTION.log`, `build_evidence.log` (`2026-11-24 10:40:01 mode=PRODUCTION exit=0 duration_ms=45806 … signed=false`) |
+| Flutter bundle | `supermarket_pos.exe` 140,288 B, SHA-256 `b11dadb765280cf48758e4acc9219ddc89e49803dc67028c4ca69a8805099773`, 22 files / 135.1 MB |
+| Version | **unchanged 1.0.0** (pubspec `1.0.0+1`, `AppConstants.appVersion`, `setup.iss` `MyAppVersion`, backend `VERSION`) |
+
+The previous accepted build (`SupermarketPro-Setup.exe`, 505,097,936 B, SHA-256
+`1FAA9DC0…1A01`) is **still** in `D:\R5Isolation\build`; the new artefact has a
+different file name, so take `KlickPOS-Setup.exe`.
+
+**Size:** +23.2 MB vs the accepted build, and it is the *client* bundle:
+`app\` is 135.1 MB / 22 files now (40.2 MB / 20 files before) after the new
+Flutter features/dependencies. The backend payload shape is unchanged.
+
+### 2. TASK 0 — the owner's changes since the accepted build
+
+| Change | Assessment / risk |
+|---|---|
+| `new_app/backend/app/main.py` (+44) | Lifespan now calls `_warn_if_license_keys_unusable()`: a package whose `verification_keys.json` is missing/empty/malformed says so once at startup and never blocks startup. Low risk; no new dependency. |
+| `app/licensing/verification_keys.json` + `release_metadata.json` | They now ship the **public** key `test-2026` (they were `{}`). **Licensing risk (needs the owner's decision):** any code signed with that test key's private half activates this build; a production build that ships only a throwaway test key hands licence issuance to whoever holds it. Fingerprints in the two files match (test-verified). No private material in either file. |
+| `new_app/lib/core/strings.dart` | `license_error_invalid_key` reworded (ar/fr/en) to "this server was built without the signing key". Consistent with the backend warning; no behaviour change. |
+| `tests/unit/test_license_keys_startup_warning.py` (new) | 5 tests, all pass. |
+| `new_app/license_manager/` (new, untracked) | A separate FastAPI service + Next.js dashboard (with `node_modules`, Docker, Firebase). It is **not** part of the Windows product: `stage_payload.ps1` copies only `new_app/backend/{app,migrations,winsw}` plus the compiled Flutter Release folder, so nothing from it is staged (`verify_payload.ps1` passed on the staged tree). It must not be committed to the release branch or zipped into `new_app_upload*`. |
+| `command.txt`, `label_print_changes.txt`, `tatus` | Editor/scratch files; not staged (`tatus` is even in the payload gate's forbidden names). Nothing to do. |
+
+No new Python dependency (`requirements.lock.txt` / wheelhouse unchanged), no
+`pubspec.yaml`/`pubspec.lock` change, **no new Alembic migration**, no new
+environment variable or port, no change to data paths, ACL/SID scripts or the
+licensing state files' format.
+
+### 3. What changed in this pass
+
+**REQUEST 1 — the installer reads its own stored credentials**
+
+| File | Change |
+|---|---|
+| `installer/setup.iss` | New `ServiceExists()` (`sc query` **exit code** only) and `OurPostgresServerPresent()` (service `postgresql-supermarketpro-18` **and** `C:\Program Files\SupermarketPro\PostgreSQL\18`) — no localized text anywhere. New `PasswordPageNeeded()`: no server → page skipped; stored `config\pg_admin.env` tested with a real psql login → accepted means **no page** and the value is handed to provisioning through the existing temporary file + `--verified-server`; rejected → page shown once with the server's own reason. Our own server: page never shown. `PrepareToInstall` refuses (before copying anything) when our own server exists but `pg_admin.env` is missing/empty, with the recovery path, instead of creating a second empty database. The stale stored value is no longer renamed/moved aside at page time (`DiscardStoredAdminPassword` removed); it is overwritten only after a successful, verified provisioning pass (`--save-admin-password`). `PostgresBinDir()` prefers our own `…\PostgreSQL\18\bin\psql.exe`. |
+| `installer/setup.iss` (identity) | New `DatabaseNameFromEnv()` reads the surviving `config\.env` `DATABASE_URL`; an uninstall+reinstall reuses that database (`IdentityReused`) instead of minting `supermarket_pro_2`, is backed up before migrating (M3 `--backup-dir`) and is not flagged `--fresh-install`. `EnsureEnvFile` preserves an existing `.env` (it is configuration, not an artefact). `CheckFreshDatabaseName` no longer renames the database when a surviving configuration names it. |
+| password generation | Unchanged and still the only source: `secrets.token_urlsafe(18)` for the dedicated `postgres`, `ensure_database_password()` for `app_user`. No default password exists in any file (asserted by test). |
+
+**REQUEST 2 — display name "Klick POS"**
+
+| File | Change |
+|---|---|
+| `installer/setup.iss` | `MyAppName`/`MyAppPublisher` → `Klick POS` (title, start-menu group, desktop shortcut, Apps & Features / `UninstallDisplayName`, `DefaultGroupName`), output `KlickPOS-Setup.exe` / `KlickPOS-Setup-REHEARSAL.exe`, `STORE_NAME=Klick POS` in the generated `.env`, and the user-facing messages ("used by the Klick POS service", "Klick POS never reuses or modifies…"). |
+| `installer/build_installer.ps1`, `build_release.ps1`, `rehearsal_harness.ps1`, `stage_payload.ps1` | New artefact names everywhere (`build_installer.ps1` also builds it, so the name had to change there). |
+| `installer/INSTALL_NOTES.txt` | Rewritten for Klick POS; new paragraphs on the reused server's own password, on our own server never asking, and on keeping `config\` with the backups. |
+| `new_app/backend/winsw/SupermarketProBackend.xml` | `<name>Klick POS Backend</name>`, description prefix. **`<id>SupermarketProBackend</id>` unchanged.** |
+| `new_app/windows/runner/main.cpp`, `Runner.rc` | Window title `L"Klick POS"`; `FileDescription`/`ProductName` `"Klick POS"`. `InternalName`/`OriginalFilename`/`CompanyName` and the `supermarket_pos.exe` binary name are unchanged (the installer, the WinSW XML and every shortcut reference it). |
+| `new_app/lib/core/constants.dart`, `strings.dart` | `appName` and `app_name` (ar/fr/en) → `Klick POS` (About page product name + shell wordmark); the "service not running" and "not a … server" messages name Klick POS and the "Klick POS Backend" service. |
+| `new_app/backend/app/core/config.py`, `app/models/settings.py` | Default store name (receipt header fallback for a new install) → `Klick POS`. A store the operator already configured is untouched. |
+| `docs/PHASE_0_INSTALLATION_DEPLOYMENT_AUDIT.md`, `PROJECT_REPORT_PART_2.md`, `docs/R5_INSTALLER_DESIGN.md` | Output file name updated. The evidence table in `R5_INSTALLER_DESIGN.md` (§ builds of 2026-11-13) deliberately keeps the names those files actually had. |
+
+**Frozen on purpose (upgrade compatibility):** Inno `AppId`
+`{9E41A7C2-5B3F-4D18-B6E9-0C5A2F7D3301}`, `C:\Program Files\Supermarket Pro`,
+`C:\ProgramData\SupermarketPro`, `supermarket_pro` (and the `/DBNAME`
+escape hatch), `postgresql-supermarketpro-18`, WinSW id
+`SupermarketProBackend`, the firewall rule names (renaming them would leave
+the previous install's rules behind), the registry keys and the ACL/SID
+scripts. Each of these is asserted by the new test module.
+
+**Tests added** (both files are source-contract tests over the shipped
+installer — they do not claim an installer was run):
+
+* `tests/unit/test_installer_credentials.py` (24 tests): our-own-server
+  detection by service name + directory only, `sc query` exit code and never
+  a state word, "our server never reaches the ask branch", missing
+  `pg_admin.env` + surviving data refused with the recovery path, stored
+  password read from `config\pg_admin.env`, accepted → no page and verified,
+  rejected → ask once with the explanation, foreign server still asked, page
+  gating (`ShouldSkipPage`), uninstall deletes only `license\`, reinstall
+  reuses the database named by the surviving `.env` and is not a fresh
+  install, the Pascal never logs the password, the hand-off file is the only
+  write, no default password anywhere, both credentials are randomly
+  generated, and the file-level rule that a stored value is replaced only
+  with `overwrite=True`.
+* `tests/unit/test_installer_product_name.py` (12 tests): the new display
+  name in setup.iss/runner/strings/constants/default store name, the new
+  output file name in every script, and the frozen identifiers listed above.
+
+**Tests updated** (they pinned the old wordmark): `test/unit/app_branding_test.dart`
+(the brand is one untranslated proper noun in all three locales; the
+"no supermarket wording" guards are kept), `test/widget/auth_shell_test.dart`,
+`test/widget/about_screen_test.dart`.
+
+### 4. Tests run
+
+| Suite | Result |
+|---|---|
+| Requested backend files: `test_password_special_characters`, `test_postgres_provisioning`, `test_release_provisioning`, `test_production_launcher`, `test_database_env_handoff`, `test_installer_acl`, `test_service_winsw`, `test_license_keys_startup_warning` + the two new modules | **244 collected → 243 passed, 1 skipped** |
+| Files touched by the default-store-name change: `test_settings`, `test_config`, `test_receipt_identity`, `test_print_export`, `test_phase6_facturation_settings`, `test_export_render`, `test_system`, `test_system_license_info`, `test_print_labels`, `test_licensing_verification_keys`, `test_settings_receipt_print_mode`, `test_health` | **339 passed, 13 failed — all 13 pre-existing**: `test_config::test_settings_loads_defaults` (`settings.PORT == 0` in this environment) and 12 in `test_settings_receipt_print_mode` (`UnauthorizedError: Missing authentication token`). Both reproduce with the old default forced (`STORE_NAME="Supermarket Pro"`), so they are not caused by these edits. |
+| `flutter analyze --no-pub` | **No issues found** (94 s) |
+| `flutter test test/unit/app_branding_test.dart test/unit/localization_parity_test.dart test/widget/about_screen_test.dart test/widget/auth_shell_test.dart` | **43 passed** |
+| `installer/build_release.ps1 -IsolationRoot D:\R5Isolation -Mode Production` | **RELEASE_OK** — Flutter build, stage, `PAYLOAD_OK` (2,841 files), ISCC compile (which is also the compile check of the new Pascal). No ISCC warning or error. |
+
+### 5. Migrations
+
+No migration was added by the owner's edits or by this pass; the chain is
+unchanged from the accepted build. Static check on the revision graph:
+**39 revisions, a single head — `c4a9e2f7b183`
+(`2026_11_21_1000_c4a9e2f7b183_0039_receipt_print_ask_mode.py`).**
+
+`alembic upgrade head` on an empty database was **not** executed:
+creating one requires the operator's PostgreSQL server (no credentials here,
+and the brief forbids touching the dev databases), and this chain is
+PostgreSQL-only — a throwaway SQLite file fails at an early revision with
+`ALTER TABLE sales ALTER COLUMN sale_date SET DEFAULT now()`. The normal
+installer path applies the chain to the new, empty database it creates, as
+before.
+
+### 6. Not verified (acceptance is the operator's Windows Sandbox run)
+
+* The installer was **not run** on this PC, by instruction — so the wizard
+  flows (our-server skip, stored-credential reuse, rejection re-prompt,
+  uninstall+reinstall reuse, missing-`pg_admin.env` refusal) are pinned by
+  source-contract tests only; the Inno/Pascal code compiles, but no page was
+  clicked.
+* No live PostgreSQL was used: provisioning against a real server, the psql
+  password test in the wizard and the upgrade backup were not exercised.
+* Migrations were not applied to any database (see §5).
+* The build is unsigned (no certificate configured): SmartScreen will warn.
+* The renamed window title and runner resources were compiled into the
+  payload but the app was not launched.
+* The old `SupermarketPro-Setup.exe` remains next to the new artefact in
+  `D:\R5Isolation\build`.
+---
+
+## R7 — Licence-key trust profile + License Manager fixes, rebuilt installer (2026-11-26)
+
+### 1. Deliverable
+
+| | |
+|---|---|
+| File | `D:\R5Isolation\build\KlickPOS-Setup.exe` |
+| Size | **528,275,894 bytes** (503.8 MB) |
+| SHA-256 | **`a601bab4da2dd9e1ed42a09a12163ced5a57f64dfbeea359d465897755c14c10`** |
+| Signed | **No** — no certificate configured (`SUPERMARKET_SIGN_PFX` unset); SmartScreen will warn |
+| Version | **1.0.0** — unchanged (the owner did not ask for a bump; §5 of the brief says keep it) |
+| Evidence | `D:\R5Isolation\build\build_evidence.log`, line `2026-11-26 09:48:27 mode=PRODUCTION exit=0 duration_ms=35381 bytes=528275894 sha256=a601bab4…c10 signed=false exe=…\KlickPOS-Setup.exe` |
+
+Supersedes the Sandbox-accepted `f66dd177…9860c` (528,273,618 bytes). The
+Flutter bundle is **byte-identical** to that build (`data\app.so`
+`8e49b915…37e31`, runner exe `b11dadb7…09773`): nothing under `new_app/lib`,
+`assets`, `pubspec.yaml` or `windows\runner` has changed since it was compiled
+(24 Nov 10:17 → build 10:34). This build still re-ran the full Flutter release
+build (no `-SkipFlutter`); the delta is in the Python backend and the staged
+payload, not the client.
+
+### 2. Changes reviewed (owner's, since the accepted build)
+
+`git status` / `git diff --stat` at review time: 25 modified files, 3 untracked
+entries, no staged hunks.
+
+**Commit `7e324dc` — "fix(licensing): publish production verification key and
+block staging trust in production"** (this is *not* uncommitted work; it is
+already in `HEAD` and is the reason for this rebuild):
+
+* `app/licensing/verification_keys.json` — now ships **`prod-2026-11`** plus
+  the pre-existing **`test-2026`**; `release_metadata.json` carries both
+  SHA-256 fingerprints.
+* `app/licensing/verification_keys.staging.json` — **new**, staging-only public
+  registry for key id `stg-2026-11`.
+* `app/core/config.py` — new `STAGING_VERIFICATION_KEYS_FILE_NAME`,
+  new `LICENSE_TRUST_PROFILE` (`production` | `staging`, default
+  `production`), and `_reject_staging_trust_in_production()`: with
+  `APP_ENV=production`, a non-`production` profile or an explicit
+  `LICENSE_VERIFICATION_KEYS_FILE` pointing at the staging registry makes
+  `Settings` construction fail. `run_production.py` repeats the check (exit 4).
+* `customer_package.json` — staging registry added to `exclude_paths`,
+  `must_exclude` and `forbidden_filenames`.
+* New tests: `test_customer_package_boundary` (extended),
+  `test_license_staging_profile` (412 lines), `test_license_keys_startup_warning`,
+  plus the two installer modules from R6.
+
+**Uncommitted work reviewed in this pass:**
+
+* `app/main.py` (+40) — `_warn_if_license_keys_unusable()` called from
+  `lifespan`: logs `license_verification_keys_unusable` (missing/malformed) or
+  `license_verification_keys_empty` (no keys ⇒ every code fails
+  `license_invalid_key`). It never blocks startup and never reads private
+  material.
+* `new_app/license_manager/service/auth.py` — `authenticate_admin` now lets
+  `ApiError` (of which `SigningKeyError` is one) through instead of collapsing
+  it into `UnauthorizedError`; App Check verification re-raises
+  `SigningKeyError` explicitly. Effect: a host without the Firebase SDK
+  answers **503 `signing_unavailable`** instead of a misleading 401.
+  Two new tests in `tests/test_auth.py`, one in `test_firebase_verifier.py`.
+* `lib/core/strings.dart` — `license_error_invalid_key` reworded in ar/fr/en
+  ("this server was built without the signing key…"), alongside the R6 brand
+  strings.
+* Docs/installer edits are the R6 ones already described above.
+
+#### Risks checked
+
+| Item | Finding |
+|---|---|
+| New dependencies | **None.** `pubspec.yaml`, `pubspec.lock`, `pyproject.toml`, `requirements.lock.txt` are unmodified; the License Manager edits use only stdlib + `pytest`. Nothing new is needed in the offline wheelhouse. |
+| New Alembic migration | **None** (§3). |
+| New file that must not ship | `app/licensing/verification_keys.staging.json` — excluded by `stage_payload.ps1` from `exclude_paths` *before* the copy (fail-closed re-check), and the build log records `[stage] excluded from customer payload: app/licensing/verification_keys.staging.json`. Confirmed absent from `D:\R5Isolation\stage\PRODUCTION\backend\app\licensing\`. |
+| Other untracked trees | `new_app/staging/` (scripts + one test), `new_app/dist/KlickPOS-Staging/`, `label_print_changes.txt`, `tatus` — none is copied by `stage_payload.ps1` (it copies `backend/app`, `migrations`, `winsw`, Flutter `Release`), and the payload file count is unchanged at 2,841. `command.txt` is a whitespace-only change. |
+| Hard-coded paths / ports | No new path or port in the shipped code. `127.0.0.1:8010`, `%LOCALAPPDATA%\KlickPOS\Staging` and `supermarket_pro_staging` exist only in `new_app/staging/*.ps1`, which do not ship. |
+| New env vars | `LICENSE_TRUST_PROFILE` (default `production`) and `LICENSE_VERIFICATION_KEYS_FILE` (already existed). Neither is required in `production.env`; the defaults keep the production trust set. |
+| Licensing / data paths / auth | Trust registry only; `DATA_DIR`, backup-signing key, fingerprinting and the activation parser are untouched. `license_manager/` is a separate Render service and is not part of the installer payload. |
+
+### 3. Migrations
+
+**None added.** The chain is identical to the Sandbox-accepted build:
+**39 revisions, single head `c4a9e2f7b183`
+(`2026_11_21_1000_c4a9e2f7b183_0039_receipt_print_ask_mode.py`)** — verified
+by `alembic heads` returning one line and `git status -- backend/migrations`
+being clean. Because no revision is new, there is no new data-safety question
+for an existing database; nothing to apply on a populated DB.
+
+As in R6, `alembic upgrade head` was **not** executed anywhere: it needs a
+PostgreSQL server (no credentials here, and the brief forbids the dev
+databases), and a scratch SQLite file cannot run this PostgreSQL-only chain.
+
+### 4. Licence key shipped
+
+Verified directly in the **staged** tree
+(`stage\PRODUCTION\backend\app\licensing\verification_keys.json`, byte-identical
+to the source):
+
+```json
+{
+  "prod-2026-11": "E0vJEGv1pN6Nf5mHZYTyMTRkTIbPeTGiyW2+1UG2dIM=",
+  "test-2026":    "61mSoCP8q3mRcDlCdzFn/jBF/vOz5BgSsak4M5vqfqA="
+}
+```
+
+* `release_metadata.json` lists the matching fingerprints
+  (`prod-2026-11` → `sha256:574cbf39…e3fd1`, `test-2026` → `sha256:f3769d40…039e`).
+* `stg-2026-11` is **not** in the payload; a grep for `stg-2026-11` in the
+  staged tree matches only `verification_keys.README.md` prose (no key
+  material). `verification_keys.staging.json` is absent.
+* No private material ships: no `signing_keystore.json`, `issuance_log.jsonl`,
+  `*.key/.pem/.p12/.pfx`, and no `private_seed` marker anywhere in the staged
+  tree. `new_app/license_manager/` (its `node_modules`, `.venv`, deploy
+  templates) is not part of the payload at all.
+
+> **Warning — `test-2026` ships in the production build.** Its public half is
+> listed next to `prod-2026-11`, so the official install accepts any activation
+> code signed with the `test-2026` private half. That private half is **not** in
+> this workspace (no keystore file exists in the repo), but the documentation
+> describes `test-2026` as test material, so anyone who holds it can mint a
+> Lifetime licence for any device. The build is fail-closed for *unknown* key
+> ids, but not for this one. `test_license_staging_profile.py` currently
+> asserts the production set is exactly `{"prod-2026-11", "test-2026"}`, so
+> removing it is a code change plus a test change — left for the owner to
+> decide. Nothing about it was modified in this pass.
+
+### 5. Tests run
+
+| Suite | Result |
+|---|---|
+| Backend: `test_password_special_characters`, `test_postgres_provisioning`, `test_release_provisioning`, `test_production_launcher`, `test_database_env_handoff`, `test_installer_acl`, `test_service_winsw`, `test_installer_credentials`, `test_installer_product_name`, `test_customer_package_boundary`, `test_license_keys_startup_warning`, `test_license_staging_profile` | **283 passed, 1 skipped** (67.5 s) |
+| `flutter analyze --no-pub` | **No issues found** (82.5 s) |
+| Flutter: `unit/app_branding`, `unit/license_activation`, `unit/license_error_mapping`, `widget/about_screen`, `widget/auth_shell`, `widget/license_activation`, `widget/license_status_widgets`, `widget/licensing_route` | **142 passed** |
+| `installer/stage_payload.ps1` (via `build_release.ps1`) | `STAGING_OK` — 2,841 files, 650.7 MB, boundary OK (256 first-party files), offline install smoke OK |
+| `installer/verify_payload.ps1 -StageDir D:\R5Isolation\stage\PRODUCTION -Mode PRODUCTION` | **`PAYLOAD_OK`** (exit 0) |
+| `installer/build_release.ps1 -IsolationRoot D:\R5Isolation -Mode Production` | **`RELEASE_OK`**, ISCC no warning/error |
+
+No new failures. The R6 pre-existing failures (`test_config::test_settings_loads_defaults`
+and the 12 `test_settings_receipt_print_mode` auth errors) were not re-run here
+because no file they cover changed in this pass.
+
+### 6. Not verified (acceptance is the operator's Windows Sandbox run)
+
+* The installer was **not executed** on this PC, by instruction. The new
+  startup guards (`_warn_if_license_keys_unusable`,
+  `_reject_staging_trust_in_production`) are covered by unit tests and compiled
+  into the payload, but no installed service was started.
+* No licence was issued, activated or bound on a real device; in particular the
+  `prod-2026-11` activation path end-to-end was not exercised (that needs the
+  License Manager and the matching private half).
+* Nothing was applied to any database; no migration ran (§3).
+* `license_manager` was **not** run against Firebase/Render; its new 503 paths
+  are unit-tested with fake verifiers only.
+* The build is unsigned; SmartScreen will still warn.
+* The obsolete `SupermarketPro-Setup.exe` and the accepted `f66dd177…` build
+  remain side by side in `D:\R5Isolation\build`.

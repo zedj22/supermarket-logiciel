@@ -14,6 +14,7 @@ import 'network/api_client.dart';
 import 'theme/app_theme.dart';
 import 'theme/theme_provider.dart';
 import 'l10n/locale_provider.dart';
+import 'l10n/receipt_language_provider.dart';
 import 'router/app_router.dart';
 
 const List<Locale> appSupportedLocales = <Locale>[
@@ -44,8 +45,9 @@ Future<void> main() async {
   // P8: discovery follows the port the backend actually published, so a
   // non-default port does not silently break LAN pairing.
   final parsedBaseUrl = Uri.tryParse(baseUrl);
-  final discoveryPort =
-      (parsedBaseUrl != null && parsedBaseUrl.hasPort) ? parsedBaseUrl.port : 8000;
+  final discoveryPort = (parsedBaseUrl != null && parsedBaseUrl.hasPort)
+      ? parsedBaseUrl.port
+      : 8000;
 
   // First-run UX (single PC): the backend launcher publishes
   // `supermarket_endpoint.json` when it starts, so a desktop whose exe sits
@@ -69,6 +71,9 @@ Future<void> main() async {
     ProviderScope(
       overrides: [
         localeProvider.overrideWith((ref) => LocaleNotifier(prefs)),
+        receiptLanguageProvider.overrideWith(
+          (ref) => ReceiptLanguageNotifier(prefs),
+        ),
         themeProvider.overrideWith((ref) => ThemeNotifier(prefs)),
         scanSettingsProvider.overrideWith((ref) => ScanSettingsNotifier(prefs)),
         posSettingsProvider.overrideWith((ref) => PosSettingsNotifier(prefs)),

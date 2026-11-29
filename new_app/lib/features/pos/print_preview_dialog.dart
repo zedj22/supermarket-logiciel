@@ -80,6 +80,7 @@ Future<PrintPreviewResult?> showPrintPreviewDialog(
   String initialPaper = '80mm',
   List<String>? papers,
   String? deviceId,
+  String? documentLocale,
 }) {
   assert(
     fetcher != null || (documentType != null && documentId != null),
@@ -94,6 +95,7 @@ Future<PrintPreviewResult?> showPrintPreviewDialog(
       initialPaper: initialPaper,
       papers: papers,
       deviceId: deviceId,
+      documentLocale: documentLocale,
     ),
   );
 }
@@ -107,6 +109,7 @@ class PrintPreviewDialog extends ConsumerStatefulWidget {
     this.initialPaper = '80mm',
     this.papers,
     this.deviceId,
+    this.documentLocale,
   }) : assert(
          fetcher != null || (documentType != null && documentId != null),
          'Either fetcher or documentType+documentId must be provided',
@@ -123,6 +126,7 @@ class PrintPreviewDialog extends ConsumerStatefulWidget {
   /// a single-entry list hides the toggle entirely.
   final List<String>? papers;
   final String? deviceId;
+  final String? documentLocale;
 
   @override
   ConsumerState<PrintPreviewDialog> createState() => _PrintPreviewDialogState();
@@ -167,15 +171,16 @@ class _PrintPreviewDialogState extends ConsumerState<PrintPreviewDialog> {
       _error = null;
     });
     final dio = ref.read(apiClientProvider).dio;
+    final documentLocale = widget.documentLocale ?? _loc;
     try {
       final doc = widget.fetcher != null
-          ? await widget.fetcher!(paper, _loc)
+          ? await widget.fetcher!(paper, documentLocale)
           : await fetchPrintDocument(
               dio,
               documentType: widget.documentType!,
               documentId: widget.documentId!,
               paper: paper,
-              locale: _loc,
+              locale: documentLocale,
               deviceId: widget.deviceId,
             );
       if (!mounted || requestId != _requestId) return;

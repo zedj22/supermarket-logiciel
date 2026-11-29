@@ -109,8 +109,7 @@ class ProductsNotifier extends StateNotifier<ProductsState> {
   int _requestId = 0;
   bool _loadStarted = false;
 
-  ProductsNotifier(this._dio, this._localeCode)
-      : super(const ProductsState()) {
+  ProductsNotifier(this._dio, this._localeCode) : super(const ProductsState()) {
     _restorePageSize();
   }
 
@@ -266,7 +265,11 @@ class ProductsNotifier extends StateNotifier<ProductsState> {
   void setSort(String sortBy, String sortOrder) {
     _debounce?.cancel();
     state = state.copyWith(
-      query: state.query.copyWith(sortBy: sortBy, sortOrder: sortOrder, page: 1),
+      query: state.query.copyWith(
+        sortBy: sortBy,
+        sortOrder: sortOrder,
+        page: 1,
+      ),
       clearError: true,
     );
     load();
@@ -300,9 +303,7 @@ class ProductsNotifier extends StateNotifier<ProductsState> {
   void resetForActivation() {
     _debounce?.cancel();
     _requestId++;
-    state = ProductsState(
-      query: ProductQuery(pageSize: state.query.pageSize),
-    );
+    state = ProductsState(query: ProductQuery(pageSize: state.query.pageSize));
   }
 
   void refresh() {
@@ -390,14 +391,15 @@ class ProductsNotifier extends StateNotifier<ProductsState> {
   }
 }
 
-final productsProvider =
-    StateNotifierProvider<ProductsNotifier, ProductsState>((ref) {
-  final dio = ref.watch(apiClientProvider).dio;
-  return ProductsNotifier(
-    dio,
-    () => ref.read(localeProvider).flutterLocale.languageCode,
-  );
-});
+final productsProvider = StateNotifierProvider<ProductsNotifier, ProductsState>(
+  (ref) {
+    final dio = ref.watch(apiClientProvider).dio;
+    return ProductsNotifier(
+      dio,
+      () => ref.read(localeProvider).flutterLocale.languageCode,
+    );
+  },
+);
 
 // ---------------------------------------------------------------------------
 // Categories
@@ -442,7 +444,7 @@ class CategoriesNotifier extends StateNotifier<CategoriesState> {
   int _requestId = 0;
 
   CategoriesNotifier(this._dio, this._localeCode)
-      : super(const CategoriesState());
+    : super(const CategoriesState());
 
   String _message(DioException e) {
     final loc = _localeCode();
@@ -519,12 +521,12 @@ class CategoriesNotifier extends StateNotifier<CategoriesState> {
 
 final categoriesProvider =
     StateNotifierProvider<CategoriesNotifier, CategoriesState>((ref) {
-  final dio = ref.watch(apiClientProvider).dio;
-  return CategoriesNotifier(
-    dio,
-    () => ref.read(localeProvider).flutterLocale.languageCode,
-  );
-});
+      final dio = ref.watch(apiClientProvider).dio;
+      return CategoriesNotifier(
+        dio,
+        () => ref.read(localeProvider).flutterLocale.languageCode,
+      );
+    });
 
 // ---------------------------------------------------------------------------
 // Variants (Phase 6) — loaded on demand per product (no N+1 on list)
@@ -565,8 +567,7 @@ class VariantsNotifier extends StateNotifier<VariantsState> {
   final String Function() _localeCode;
   int _requestId = 0;
 
-  VariantsNotifier(this._dio, this._localeCode)
-      : super(const VariantsState());
+  VariantsNotifier(this._dio, this._localeCode) : super(const VariantsState());
 
   String _message(DioException e) {
     final loc = _localeCode();
@@ -619,10 +620,7 @@ class VariantsNotifier extends StateNotifier<VariantsState> {
     }
   }
 
-  Future<String?> create(
-    String productId,
-    Map<String, dynamic> payload,
-  ) async {
+  Future<String?> create(String productId, Map<String, dynamic> payload) async {
     try {
       await _dio.post('/api/v1/products/$productId/variants', data: payload);
       await load(productId, includeArchived: true);
@@ -675,14 +673,94 @@ class VariantsNotifier extends StateNotifier<VariantsState> {
   }
 }
 
-final variantsProvider =
-    StateNotifierProvider<VariantsNotifier, VariantsState>((ref) {
-  final dio = ref.watch(apiClientProvider).dio;
-  return VariantsNotifier(
-    dio,
-    () => ref.read(localeProvider).flutterLocale.languageCode,
-  );
-});
+final variantsProvider = StateNotifierProvider<VariantsNotifier, VariantsState>(
+  (ref) {
+    final dio = ref.watch(apiClientProvider).dio;
+    return VariantsNotifier(
+      dio,
+      () => ref.read(localeProvider).flutterLocale.languageCode,
+    );
+  },
+);
+
+// ---------------------------------------------------------------------------
+// Additional (secondary) barcodes — loaded on demand per product
+//
+// The MAIN barcode is a plain product field (`ProductModel.barcode`); this
+// state only carries the extra codes, so a product list response never has
+// to embed a collection and the POS scan path pays nothing for it.
+// ---------------------------------------------------------------------------
+
+class ProductBarcodesState {
+  final String? productId;
+  final List<String> items;
+  final bool loading;
+  final String? error;
+
+  const ProductBarcodesState({
+    this.productId,
+    this.items = const [],
+    this.loading = false,
+    this.error,
+  });
+}
+
+class ProductBarcodesNotifier extends StateNotifier<ProductBarcodesState> {
+  final Dio _dio;
+  final String Function() _localeCode;
+  int _requestId = 0;
+
+  ProductBarcodesNotifier(this._dio, this._localeCode)
+    : super(const ProductBarcodesState());
+
+  String _message(DioException e) {
+    final loc = _localeCode();
+    if (isConnectionError(e)) {
+      return AppStrings.t('network_error_retry', loc);
+    }
+    final backend = backendErrorMessage(e);
+    if (backend != null) return backend;
+    return AppStrings.t('api_error_retry', loc);
+  }
+
+  /// `GET /products/{id}/barcodes` — the secondary set of one product.
+  /// A failure is reported through [state] and never thrown: the form
+  /// must stay usable, and it must not treat an unloaded set as empty.
+  Future<void> load(String productId) async {
+    final requestId = ++_requestId;
+    state = ProductBarcodesState(productId: productId, loading: true);
+    try {
+      final response = await _dio.get('/api/v1/products/$productId/barcodes');
+      if (requestId != _requestId) return;
+      final data = response.data as Map<String, dynamic>? ?? const {};
+      final items = <String>[];
+      for (final entry in data['items'] as List<dynamic>? ?? const []) {
+        final code = entry is Map<String, dynamic>
+            ? '${entry['barcode'] ?? ''}'.trim()
+            : '';
+        if (code.isNotEmpty) items.add(code);
+      }
+      state = ProductBarcodesState(productId: productId, items: items);
+    } on DioException catch (e) {
+      if (requestId != _requestId) return;
+      state = ProductBarcodesState(productId: productId, error: _message(e));
+    } catch (_) {
+      if (requestId != _requestId) return;
+      state = ProductBarcodesState(productId: productId);
+    }
+  }
+
+  void clear() => state = const ProductBarcodesState();
+}
+
+final productBarcodesProvider =
+    StateNotifierProvider<ProductBarcodesNotifier, ProductBarcodesState>((ref) {
+      final dio = ref.watch(apiClientProvider).dio;
+      return ProductBarcodesNotifier(
+        dio,
+        () => ref.read(localeProvider).flutterLocale.languageCode,
+      );
+    });
 
 // ---------------------------------------------------------------------------
 // Selling units (Phase 6)
@@ -730,7 +808,7 @@ class SellingUnitsNotifier extends StateNotifier<SellingUnitsState> {
   int _requestId = 0;
 
   SellingUnitsNotifier(this._dio, this._localeCode)
-      : super(const SellingUnitsState());
+    : super(const SellingUnitsState());
 
   String _message(DioException e) {
     final loc = _localeCode();
@@ -783,10 +861,7 @@ class SellingUnitsNotifier extends StateNotifier<SellingUnitsState> {
     }
   }
 
-  Future<String?> create(
-    String productId,
-    Map<String, dynamic> payload,
-  ) async {
+  Future<String?> create(String productId, Map<String, dynamic> payload) async {
     try {
       await _dio.post(
         '/api/v1/products/$productId/selling-units',
@@ -844,12 +919,12 @@ class SellingUnitsNotifier extends StateNotifier<SellingUnitsState> {
 
 final sellingUnitsProvider =
     StateNotifierProvider<SellingUnitsNotifier, SellingUnitsState>((ref) {
-  final dio = ref.watch(apiClientProvider).dio;
-  return SellingUnitsNotifier(
-    dio,
-    () => ref.read(localeProvider).flutterLocale.languageCode,
-  );
-});
+      final dio = ref.watch(apiClientProvider).dio;
+      return SellingUnitsNotifier(
+        dio,
+        () => ref.read(localeProvider).flutterLocale.languageCode,
+      );
+    });
 
 // ---------------------------------------------------------------------------
 // Purchase units + packaging state (Phase 6 architectural correction)
@@ -897,7 +972,7 @@ class PurchaseUnitsNotifier extends StateNotifier<PurchaseUnitsState> {
   int _requestId = 0;
 
   PurchaseUnitsNotifier(this._dio, this._localeCode)
-      : super(const PurchaseUnitsState());
+    : super(const PurchaseUnitsState());
 
   String _message(DioException e) {
     final loc = _localeCode();
@@ -950,10 +1025,7 @@ class PurchaseUnitsNotifier extends StateNotifier<PurchaseUnitsState> {
     }
   }
 
-  Future<String?> create(
-    String productId,
-    Map<String, dynamic> payload,
-  ) async {
+  Future<String?> create(String productId, Map<String, dynamic> payload) async {
     try {
       await _dio.post(
         '/api/v1/products/$productId/purchase-units',
@@ -1012,12 +1084,12 @@ class PurchaseUnitsNotifier extends StateNotifier<PurchaseUnitsState> {
 
 final purchaseUnitsProvider =
     StateNotifierProvider<PurchaseUnitsNotifier, PurchaseUnitsState>((ref) {
-  final dio = ref.watch(apiClientProvider).dio;
-  return PurchaseUnitsNotifier(
-    dio,
-    () => ref.read(localeProvider).flutterLocale.languageCode,
-  );
-});
+      final dio = ref.watch(apiClientProvider).dio;
+      return PurchaseUnitsNotifier(
+        dio,
+        () => ref.read(localeProvider).flutterLocale.languageCode,
+      );
+    });
 
 class PackagingStateModel {
   final String productId;
@@ -1081,10 +1153,7 @@ class PackagingStateNotifier extends StateNotifier<PackagingStateModel?> {
     try {
       final response = await _dio.post(
         '/api/v1/products/$productId/packaging-state/receive',
-        data: {
-          'purchase_unit_id': purchaseUnitId,
-          'quantity': quantity,
-        },
+        data: {'purchase_unit_id': purchaseUnitId, 'quantity': quantity},
       );
       final data = response.data as Map<String, dynamic>? ?? const {};
       state = PackagingStateModel.fromJson(data);
@@ -1111,12 +1180,12 @@ class PackagingStateNotifier extends StateNotifier<PackagingStateModel?> {
 
 final packagingStateProvider =
     StateNotifierProvider<PackagingStateNotifier, PackagingStateModel?>((ref) {
-  final dio = ref.watch(apiClientProvider).dio;
-  return PackagingStateNotifier(
-    dio,
-    () => ref.read(localeProvider).flutterLocale.languageCode,
-  );
-});
+      final dio = ref.watch(apiClientProvider).dio;
+      return PackagingStateNotifier(
+        dio,
+        () => ref.read(localeProvider).flutterLocale.languageCode,
+      );
+    });
 
 // ---------------------------------------------------------------------------
 // Barcode lookup (Phase 8 ready)
@@ -1265,9 +1334,9 @@ class BarcodeLookupNotifier extends StateNotifier<BarcodeLookupModel?> {
 
 final barcodeLookupProvider =
     StateNotifierProvider<BarcodeLookupNotifier, BarcodeLookupModel?>((ref) {
-  final dio = ref.watch(apiClientProvider).dio;
-  return BarcodeLookupNotifier(
-    dio,
-    () => ref.read(localeProvider).flutterLocale.languageCode,
-  );
-});
+      final dio = ref.watch(apiClientProvider).dio;
+      return BarcodeLookupNotifier(
+        dio,
+        () => ref.read(localeProvider).flutterLocale.languageCode,
+      );
+    });

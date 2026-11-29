@@ -10,6 +10,8 @@ Endpoints:
 - PUT    /api/v1/products/{id}                 — Update product (partial)
 - DELETE /api/v1/products/{id}                 — Archive product (soft-delete)
 - GET    /api/v1/products/{id}/variants        — List variants (on demand)
+- GET    /api/v1/products/{id}/barcodes        — List additional barcodes
+- PUT    /api/v1/products/{id}/barcodes        — Replace additional barcodes
 - POST   /api/v1/products/{id}/variants        — Create variant
 - PUT    /api/v1/products/{id}/variants/{vid}  — Update variant
 - DELETE /api/v1/products/{id}/variants/{vid}  — Archive variant (?permanent=true hard-deletes)
@@ -49,6 +51,9 @@ from app.models.user import User
 from app.schemas.catalog import (
     BarcodeLookupResponse,
     PackagingStateResponse,
+    ProductBarcodeListResponse,
+    ProductBarcodeResponse,
+    ProductBarcodesReplaceRequest,
     ProductCreateRequest,
     ProductListResponse,
     ProductResponse,
@@ -70,6 +75,7 @@ from app.schemas.catalog import (
 from app.schemas.common import StrictBaseModel
 from app.services.catalog import (
     BarcodeLookupService,
+    ProductBarcodeService,
     ProductService,
     ProductVariantService,
     PurchaseUnitService,
@@ -98,6 +104,12 @@ def _get_purchase_unit_service(db: Session = Depends(get_db)) -> PurchaseUnitSer
 
 def _get_barcode_service(db: Session = Depends(get_db)) -> BarcodeLookupService:
     return BarcodeLookupService(db)
+
+
+def _get_product_barcode_service(
+    db: Session = Depends(get_db),
+) -> ProductBarcodeService:
+    return ProductBarcodeService(db)
 
 
 def to_product_response(product: Product) -> ProductResponse:
@@ -354,6 +366,56 @@ def archive_product(
 # ---------------------------------------------------------------------------
 # Variants (Phase 6)
 # ---------------------------------------------------------------------------
+
+
+# ---------------------------------------------------------------------------
+# Additional barcodes — one product, many codes
+# ---------------------------------------------------------------------------
+
+
+def _barcode_response(row) -> ProductBarcodeResponse:
+    return ProductBarcodeResponse.model_validate(row)
+
+
+@router.get(
+    "/{product_id}/barcodes",
+    response_model=ProductBarcodeListResponse,
+    summary="List additional product barcodes",
+    tags=["products", "barcodes"],
+)
+def list_product_barcodes(
+    product_id: uuid.UUID,
+    user: User = Depends(require_permission(PermissionScope.PRODUCT_VIEW)),
+    service: ProductBarcodeService = Depends(_get_product_barcode_service),
+) -> ProductBarcodeListResponse:
+    """Secondary barcodes of one product (the main barcode is on the product)."""
+    items = service.list_for_product(product_id)
+    return ProductBarcodeListResponse(
+        items=[_barcode_response(row) for row in items], total=len(items)
+    )
+
+
+@router.put(
+    "/{product_id}/barcodes",
+    response_model=ProductBarcodeListResponse,
+    summary="Replace additional product barcodes",
+    tags=["products", "barcodes"],
+)
+def replace_product_barcodes(
+    product_id: uuid.UUID,
+    request: ProductBarcodesReplaceRequest,
+    user: User = Depends(require_permission(PermissionScope.PRODUCT_UPDATE)),
+    service: ProductBarcodeService = Depends(_get_product_barcode_service),
+) -> ProductBarcodeListResponse:
+    """Set the product's exact secondary barcode list ([] clears it).
+
+    The main barcode is untouched. Every code must be unique across all
+    products and different from this product's main barcode.
+    """
+    items = service.replace(product_id, request)
+    return ProductBarcodeListResponse(
+        items=[_barcode_response(row) for row in items], total=len(items)
+    )
 
 
 def _variant_response(variant) -> ProductVariantResponse:

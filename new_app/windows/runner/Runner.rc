@@ -90,12 +90,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "com.supermarket" "\0"
-            VALUE "FileDescription", "supermarket_pos" "\0"
+            VALUE "FileDescription", "Klick POS" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "supermarket_pos" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 com.supermarket. All rights reserved." "\0"
             VALUE "OriginalFilename", "supermarket_pos.exe" "\0"
-            VALUE "ProductName", "supermarket_pos" "\0"
+            VALUE "ProductName", "Klick POS" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

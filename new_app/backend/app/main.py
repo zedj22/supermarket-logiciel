@@ -18,6 +18,7 @@ from app.core.logging import setup_logging
 from app.core.middleware import RequestIDMiddleware
 from app.discovery.responder import start_discovery, stop_discovery
 from app.licensing.trial import TrialManager
+from app.licensing.verification_keys import VerificationKeysError, load_verification_keys
 
 logger = structlog.get_logger(__name__)
 
@@ -44,6 +45,44 @@ def start_trial() -> bool:
         expires_at=status.expires_at.isoformat(),
     )
     return True
+
+
+def _warn_if_license_keys_unusable() -> None:
+    """Make a release that cannot verify *any* code visible at startup.
+
+    A package whose ``verification_keys.json`` is missing, empty or
+    malformed rejects every activation code at the key lookup, so an
+    operator pasting a correctly issued Lifetime code sees only
+    ``license_invalid_key`` ("the license key is not valid" on screen)
+    and has no way to tell the licence from the build.  That state is
+    legal — a trial-only release ships no keys — so startup is never
+    blocked; it is simply reported, with the command that fixes it.
+
+    Nothing here reads private material: only the packaged public keys.
+    """
+    try:
+        keys = load_verification_keys(settings.LICENSE_VERIFICATION_KEYS_FILE)
+    except (OSError, VerificationKeysError) as exc:
+        logger.warning(
+            "license_verification_keys_unusable",
+            reason=type(exc).__name__,
+            hint=(
+                "this build cannot verify any activation code; ship the "
+                "verification_keys.json produced by `license_generator "
+                "provision-release`"
+            ),
+        )
+        return
+    if not keys:
+        logger.warning(
+            "license_verification_keys_empty",
+            hint=(
+                "this build ships no public verification keys, so every "
+                "activation code fails with license_invalid_key; provision "
+                "verification_keys.json with `license_generator "
+                "provision-release` and rebuild"
+            ),
+        )
 
 
 def _warn_if_production_enforcement_is_off() -> None:
@@ -104,6 +143,7 @@ async def lifespan(app: FastAPI):
             hint="copy manually to the DATA_DIR layout (docs/R1_DATA_PATHS.md)",
         )
     start_trial()
+    _warn_if_license_keys_unusable()
     _warn_if_production_enforcement_is_off()
     discovery_started = start_discovery()
     try:

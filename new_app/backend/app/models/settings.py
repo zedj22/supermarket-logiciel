@@ -44,7 +44,7 @@ from app.db.base import Base, TimestampMixin
 SINGLETON_ID = 1
 
 #: Defaults mirrored by :mod:`app.services.settings` for a fresh install.
-DEFAULT_STORE_NAME = "Supermarket Pro"
+DEFAULT_STORE_NAME = "Klick POS"
 DEFAULT_PAPER = "80mm"
 PAPERS = ("80mm", "A4")
 DEFAULT_LOW_STOCK_THRESHOLD = 5

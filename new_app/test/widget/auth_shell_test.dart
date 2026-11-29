@@ -286,22 +286,22 @@ void main() {
       final container = await pumpFullApp(tester, dio);
       await loginAs(tester, 'Admin');
 
-      // Default locale is Arabic: the generic wordmark, laid out RTL.
-      final ar = find.text('نظام تسيير المحلات');
+      // Default locale is Arabic: the brand, laid out RTL.
+      final ar = find.text('Klick POS');
       expect(ar, findsOneWidget);
       expect(Directionality.of(tester.element(ar)), TextDirection.rtl);
 
       // French keeps the same alignment and typography, LTR.
       container.read(localeProvider.notifier).setLocale(AppLocale.fr);
       await tester.pumpAndSettle();
-      final fr = find.text('Système de gestion des commerces');
+      final fr = find.text('Klick POS');
       expect(fr, findsOneWidget);
       expect(Directionality.of(tester.element(fr)), TextDirection.ltr);
 
       // English mirrors French: one wordmark Text, LTR.
       container.read(localeProvider.notifier).setLocale(AppLocale.en);
       await tester.pumpAndSettle();
-      final en = find.text('Store Management System');
+      final en = find.text('Klick POS');
       expect(en, findsOneWidget);
       expect(Directionality.of(tester.element(en)), TextDirection.ltr);
 

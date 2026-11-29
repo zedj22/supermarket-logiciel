@@ -210,7 +210,7 @@ Execution gates for a dedicated install (`postgres_provisioning.py:702-734`), al
 
 Consequences: a normal production build **cannot** contain rehearsal behaviour (the rehearsal
 path is compiled out, not toggled at run time), and a build with no explicit mode refuses to
-compile. Output names differ (`SupermarketPro-Setup-REHEARSAL.exe` vs `SupermarketPro-Setup.exe`).
+compile. Output names differ (`KlickPOS-Setup-REHEARSAL.exe` vs `KlickPOS-Setup.exe`).
 
 **Difference matrix:**
 

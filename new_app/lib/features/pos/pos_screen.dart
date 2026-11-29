@@ -65,6 +65,7 @@ import '../../core/shortcuts.dart';
 import '../../core/strings.dart';
 import '../../core/widgets/h_scroll_view.dart';
 import '../../l10n/locale_provider.dart';
+import '../../l10n/receipt_language_provider.dart';
 import '../auth/auth_provider.dart';
 import '../auth/permission_helpers.dart';
 import '../clients/clients_providers.dart';
@@ -167,8 +168,9 @@ class _PosScreenState extends ConsumerState<PosScreen> {
   /// of the barcode would lose its committed prefix). Consumed by the
   /// matching [_CartLineTile]; a scan arriving before the reset lands is
   /// detected by [_CartLineTileState._runBase], never by the field text.
-  final ValueNotifier<String?> _clearQtyTextRequest =
-      ValueNotifier<String?>(null);
+  final ValueNotifier<String?> _clearQtyTextRequest = ValueNotifier<String?>(
+    null,
+  );
 
   /// Key of the cart line arrow navigation (_moveActiveLine) should bring
   /// fully into view — consumed by the matching [_CartLineTile] the moment
@@ -328,8 +330,9 @@ class _PosScreenState extends ConsumerState<PosScreen> {
         product.id: product.quantity,
     };
     if (stocks.isEmpty) return;
-    final decreasedKeys =
-        ref.read(posCartProvider.notifier).syncAvailableStock(stocks);
+    final decreasedKeys = ref
+        .read(posCartProvider.notifier)
+        .syncAvailableStock(stocks);
     if (decreasedKeys.isEmpty || !mounted) return;
     final loc = ref.read(localeProvider).flutterLocale.languageCode;
     showPosToast(
@@ -391,10 +394,9 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     final loc = ref.read(localeProvider).flutterLocale.languageCode;
     final item = await showCustomItemDialog(context, loc: loc);
     if (item == null || !mounted) return;
-    ref.read(posCartProvider.notifier).addCustomLine(
-          name: item.name,
-          total: item.price,
-        );
+    ref
+        .read(posCartProvider.notifier)
+        .addCustomLine(name: item.name, total: item.price);
   }
 
   /// Escape — the context-safe clear. With text in the search box it only
@@ -690,9 +692,11 @@ class _PosScreenState extends ConsumerState<PosScreen> {
       if (controller.hasClients) {
         // Lay out the END the entering selection starts from so the target
         // tile EXISTS for its reveal in the very next frame.
-        controller.jumpTo(delta > 0
-            ? controller.position.minScrollExtent
-            : controller.position.maxScrollExtent);
+        controller.jumpTo(
+          delta > 0
+              ? controller.position.minScrollExtent
+              : controller.position.maxScrollExtent,
+        );
       }
     } else {
       final next = index + delta;
@@ -716,11 +720,9 @@ class _PosScreenState extends ConsumerState<PosScreen> {
   /// because the tile's own ensureVisible refines it once the row exists
   /// and every further press recomputes from the new position. Inside the
   /// built window nothing moves (those tiles reveal themselves minimally).
-  static void _jumpNearTarget(
-      ScrollPosition position, int index, int count) {
+  static void _jumpNearTarget(ScrollPosition position, int index, int count) {
     if (count <= 0 || !position.hasContentDimensions) return;
-    final avg =
-        (position.maxScrollExtent + position.viewportDimension) / count;
+    final avg = (position.maxScrollExtent + position.viewportDimension) / count;
     if (avg <= 0) return;
     final target = index * avg + avg / 2;
     const cache = 250.0; // ListView's default cacheExtent
@@ -728,8 +730,12 @@ class _PosScreenState extends ConsumerState<PosScreen> {
         target <= position.pixels + position.viewportDimension + cache) {
       return; // Already within the built region — tiles can reveal.
     }
-    position.jumpTo((target - position.viewportDimension / 2)
-        .clamp(position.minScrollExtent, position.maxScrollExtent));
+    position.jumpTo(
+      (target - position.viewportDimension / 2).clamp(
+        position.minScrollExtent,
+        position.maxScrollExtent,
+      ),
+    );
   }
 
   /// Cart qty field / line +/- buttons: the ONE validating mutation path
@@ -863,8 +869,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
   /// A pure digit run — the shape a keyboard-wedge scanner types (EAN-8 /
   /// UPC-A / EAN-13 …). Distinguishes "scan of an unknown code" (never
   /// fuzzy-match it) from typed text ("bre" + Enter → first result).
-  static bool _scanShaped(String query) =>
-      RegExp(r'^\d+$').hasMatch(query);
+  static bool _scanShaped(String query) => RegExp(r'^\d+$').hasMatch(query);
 
   /// Canonical exact barcode resolve (string-preserving, server-side
   /// selling-unit → variant → product). [_ScanResolve.hit] when the code
@@ -880,8 +885,9 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     // Classified lookup: a failed request (timeout, refused connection,
     // 5xx, rejected session, unreadable body) is NEVER read as "no such
     // barcode" — only the server's own `found: false` / 404 is.
-    final lookup =
-        await ref.read(barcodeLookupProvider.notifier).lookupResult(code);
+    final lookup = await ref
+        .read(barcodeLookupProvider.notifier)
+        .lookupResult(code);
     if (!mounted) {
       scanDiag('scan-resolve', {
         'outcome': 'stale',
@@ -930,8 +936,9 @@ class _PosScreenState extends ConsumerState<PosScreen> {
       final variantsFuture = _fetchActiveVariants(productId);
       final unitsFuture = _fetchActiveSellingUnits(productId);
       final response = await productFuture;
-      final product =
-          ProductModel.fromJson(response.data as Map<String, dynamic>);
+      final product = ProductModel.fromJson(
+        response.data as Map<String, dynamic>,
+      );
       if (!mounted) {
         // recognized — never fall through
         return const _ScanResolution(_ScanResolve.hit);
@@ -1196,9 +1203,8 @@ class _PosScreenState extends ConsumerState<PosScreen> {
       _showScanLookupError(error);
       return;
     }
-    final openAddProduct = ref
-            .read(scanSettingsProvider)
-            .openAddProductOnUnknownBarcode &&
+    final openAddProduct =
+        ref.read(scanSettingsProvider).openAddProductOnUnknownBarcode &&
         kBarcodeScanShape.hasMatch(code) &&
         definitiveMiss;
     if (openAddProduct) {
@@ -1346,9 +1352,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
       // raises the existing Adjust Stock dialog (setting ON); otherwise
       // the established out-of-stock toast, unchanged.
       if (fromScan &&
-          ref
-              .read(scanSettingsProvider)
-              .openAdjustStockOnOutOfStockScan) {
+          ref.read(scanSettingsProvider).openAdjustStockOnOutOfStockScan) {
         await _openAdjustStockForScan(product: product);
         return;
       }
@@ -1397,9 +1401,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
       if (!mounted) return;
       // Behavior B, variant scope — the dialog adjusts THIS variant.
       if (fromScan &&
-          ref
-              .read(scanSettingsProvider)
-              .openAdjustStockOnOutOfStockScan) {
+          ref.read(scanSettingsProvider).openAdjustStockOnOutOfStockScan) {
         await _openAdjustStockForScan(product: product, variant: variant);
         return;
       }
@@ -1431,9 +1433,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     // explicit variant price (or a custom selling unit below) is never
     // promoted. [promoPrice] is the SERVER-computed effective promo unit
     // price already attached to the product response.
-    final promoPrice = price == product.price
-        ? product.promotion?.price
-        : null;
+    final promoPrice = price == product.price ? product.promotion?.price : null;
 
     // Behavior B for the merge-aware cart guard: a scan-driven add that
     // the shared stock rule rejected for INSUFFICIENT stock (the exact
@@ -1612,7 +1612,8 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     if (pick == null) return;
     // Phase 18 gate — promotion only when the BASE unit was chosen with no
     // explicit selling price and the line prices off `products.price`.
-    final pickPromoPrice = pick.isBaseUnit &&
+    final pickPromoPrice =
+        pick.isBaseUnit &&
             !pick.hasExplicitPrice &&
             pick.unitPrice == product.price
         ? product.promotion?.price
@@ -1690,8 +1691,9 @@ class _PosScreenState extends ConsumerState<PosScreen> {
       );
       return;
     }
-    final availability =
-        await ref.read(packsProvider.notifier).fetchAvailability(pack.id);
+    final availability = await ref
+        .read(packsProvider.notifier)
+        .fetchAvailability(pack.id);
     if (!mounted) return;
     if (availability == null) {
       showPosToast(
@@ -1726,8 +1728,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
       quantity: '1',
       // The availability payload is the LIVE pack price the backend will
       // charge; the list row's snapshot is only a fallback.
-      unitPrice:
-          availability.price == '0' ? pack.price : availability.price,
+      unitPrice: availability.price == '0' ? pack.price : availability.price,
       barcode: pack.barcode,
       productUnit: 'pack',
       unitName: 'pack',
@@ -1988,14 +1989,14 @@ class _PosScreenState extends ConsumerState<PosScreen> {
   /// scopes sit outside this page's CallbackShortcuts, so a dialog's text
   /// field already owns the key before this layer is reached.
   bool _shortcutMayClaimFocus() => switch (posFocusRouting()) {
-        PosFocusRouting.noEditable || PosFocusRouting.searchIdle => true,
-        // Scanner-first: the barcode field is not a search box, so the
-        // Shift-combo shortcuts stay reachable while it holds a code.
-        PosFocusRouting.searchTyping =>
-          !ref.read(posSettingsProvider).showPosProductList &&
-              focusedPosTextFieldKey() == posSearchFieldKey,
-        _ => false,
-      };
+    PosFocusRouting.noEditable || PosFocusRouting.searchIdle => true,
+    // Scanner-first: the barcode field is not a search box, so the
+    // Shift-combo shortcuts stay reachable while it holds a code.
+    PosFocusRouting.searchTyping =>
+      !ref.read(posSettingsProvider).showPosProductList &&
+          focusedPosTextFieldKey() == posSearchFieldKey,
+    _ => false,
+  };
 
   /// Shift+F6 — the customer picker's Quick Add, reachable WITHOUT opening
   /// the picker: the same [showCustomerFormDialog], the same RBAC gate the
@@ -2025,13 +2026,17 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     }
     if (!mounted) return;
     if (created != null) {
-      ref.read(posCartProvider.notifier).setCustomer(PosCustomer(
-            id: created.id,
-            name: created.name,
-            phone: created.phone,
-            balance: double.tryParse(created.balance) ?? 0,
-            isArchived: created.isArchived,
-          ));
+      ref
+          .read(posCartProvider.notifier)
+          .setCustomer(
+            PosCustomer(
+              id: created.id,
+              name: created.name,
+              phone: created.phone,
+              balance: double.tryParse(created.balance) ?? 0,
+              isArchived: created.isArchived,
+            ),
+          );
       // Same refresh the picker's quick-add performs: reset the query so
       // the reloaded list actually contains the fresh record.
       final search = ref.read(customerSearchProvider.notifier);
@@ -2055,7 +2060,8 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     if (_redemptionOpen) return;
     final cart = ref.read(posCartProvider);
     final loyalty = ref.read(posLoyaltyProvider);
-    final enabled = !cart.returnMode &&
+    final enabled =
+        !cart.returnMode &&
         !cart.isEmpty &&
         !loyalty.loading &&
         loyalty.error == null &&
@@ -2182,7 +2188,8 @@ class _PosScreenState extends ConsumerState<PosScreen> {
       total: settled.totals.total,
       paid: due,
       hasCustomer: settled.customer != null,
-      canDiscount: ref.read(hasPermissionProvider('pos_discount')) ||
+      canDiscount:
+          ref.read(hasPermissionProvider('pos_discount')) ||
           !settled.hasAnyDiscount,
       canCredit: ref.read(hasPermissionProvider('pos_credit_sale')),
       rewardDiscount: rewardDiscount,
@@ -2200,14 +2207,15 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     setState(() => _quickSaleBusy = true);
     CheckoutResult? result;
     try {
-      result = await ref.read(posCartProvider.notifier).checkout(
+      result = await ref
+          .read(posCartProvider.notifier)
+          .checkout(
             method: PaymentMethod.cash,
             paid: due,
             // Percent only — never a money value or a balance; the server
             // re-prices and re-validates the reward (payment_dialog.dart
             // contract).
-            loyaltyRewardPercent:
-                ref.read(posLoyaltyProvider).rewardPercent,
+            loyaltyRewardPercent: ref.read(posLoyaltyProvider).rewardPercent,
           );
     } finally {
       _quickSaleBusy = false;
@@ -2277,7 +2285,9 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     } catch (_) {
       deviceId = null;
     }
-    final (result, error) = await ref.read(returnsApiProvider).create(
+    final (result, error) = await ref
+        .read(returnsApiProvider)
+        .create(
           payload: {
             'client_request_id': clientRequestId,
             'lines': [for (final line in built.lines) line.toJson()],
@@ -2471,8 +2481,12 @@ class _PosScreenState extends ConsumerState<PosScreen> {
 
   /// Fetches the backend PDF for [paper] and hands it to the system print
   /// dialog.  Any failure — fetch or print — degrades to an error toast.
-  Future<void> _printInvoice(CheckoutResult result, {required String paper}) async {
+  Future<void> _printInvoice(
+    CheckoutResult result, {
+    required String paper,
+  }) async {
     final loc = ref.read(localeProvider).flutterLocale.languageCode;
+    final documentLocale = ref.read(receiptLanguageProvider).name;
     String? deviceId;
     try {
       deviceId = await ref.read(posDeviceIdProvider.future);
@@ -2486,18 +2500,18 @@ class _PosScreenState extends ConsumerState<PosScreen> {
         documentType: 'sale',
         documentId: result.id,
         paper: paper,
-        locale: loc,
+        locale: documentLocale,
         deviceId: deviceId,
       );
       if (!mounted) return;
-      await ref.read(printServiceProvider).printPdf(
-            doc.bytes,
-            paper: doc.paper,
-            filename: doc.filename,
-          );
+      await ref
+          .read(printServiceProvider)
+          .printPdf(doc.bytes, paper: doc.paper, filename: doc.filename);
     } on PrintServiceException catch (e) {
       _autoPrintFailed(
-        e.code != null ? AppStrings.t(e.code!, loc) : AppStrings.t('print_failed', loc),
+        e.code != null
+            ? AppStrings.t(e.code!, loc)
+            : AppStrings.t('print_failed', loc),
       );
     } on DioException catch (e) {
       _autoPrintFailed(printFetchMessage(e, loc));
@@ -2608,8 +2622,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     final reversedLayout = screenLayout == PosScreenLayout.reversed;
     final heldCount = ref.watch(holdsProvider).items.length;
     final layout = posLayoutModeFor(MediaQuery.sizeOf(context).width);
-    final cartWidth =
-        posCartWidthFor(MediaQuery.sizeOf(context).width);
+    final cartWidth = posCartWidthFor(MediaQuery.sizeOf(context).width);
 
     // Show notice toast once after hold restore etc.
     ref.listen(posCartProvider, (previous, next) {
@@ -2661,8 +2674,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
       onChanged: showProductList
           ? (v) => ref.read(posSearchProvider.notifier).setQuery(v)
           : null,
-      onSubmitted: (_) =>
-          showProductList ? _submitSearch() : _submitBarcode(),
+      onSubmitted: (_) => showProductList ? _submitSearch() : _submitBarcode(),
     );
 
     final catalogPacks = ref.watch(posCatalogPacksProvider);
@@ -2700,8 +2712,9 @@ class _PosScreenState extends ConsumerState<PosScreen> {
         final dio = ref.read(apiClientProvider).dio;
         try {
           final response = await dio.get('/api/v1/products/${f.productId}');
-          final product =
-              ProductModel.fromJson(response.data as Map<String, dynamic>);
+          final product = ProductModel.fromJson(
+            response.data as Map<String, dynamic>,
+          );
           await _addProduct(product);
         } catch (_) {
           // fallback: add with known favorite fields
@@ -2729,8 +2742,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
       },
       clearQtyTextRequest: _clearQtyTextRequest,
       revealRequest: _revealRequest,
-      onRemoveLine: (key) =>
-          ref.read(posCartProvider.notifier).removeLine(key),
+      onRemoveLine: (key) => ref.read(posCartProvider.notifier).removeLine(key),
       // Single validating qty path (UX FIX #12 — FIX #6).
       onUpdateQty: _updateLineQty,
       // A scan in a focused qty field routes to the canonical barcode
@@ -2777,7 +2789,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
       returnError: _returnError?.message,
     );
 
-        final workspace = Column(
+    final workspace = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (layout == PosLayoutMode.wide) favoritesRow,
@@ -2815,10 +2827,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
                 onPressed: () => showShortcutsDialog(context),
                 icon: const Icon(Icons.keyboard),
                 visualDensity: VisualDensity.compact,
-                constraints: const BoxConstraints(
-                  minWidth: 38,
-                  minHeight: 38,
-                ),
+                constraints: const BoxConstraints(minWidth: 38, minHeight: 38),
               );
               final productPickerButton = OutlinedButton.icon(
                 key: const Key('pos-product-picker-button'),
@@ -2856,22 +2865,20 @@ class _PosScreenState extends ConsumerState<PosScreen> {
               final workspaceWidth = layout == PosLayoutMode.narrow
                   ? MediaQuery.sizeOf(context).width
                   : (reversedLayout
-                      ? cartWidth
-                      : MediaQuery.sizeOf(context).width - cartWidth);
+                        ? cartWidth
+                        : MediaQuery.sizeOf(context).width - cartWidth);
               final tightWorkspace =
                   layout != PosLayoutMode.narrow && workspaceWidth < 500;
               final layoutToggleFull = _LayoutSwitchToggle(
                 layout: screenLayout,
-                onChanged: (l) => ref
-                    .read(posLayoutSwitchProvider.notifier)
-                    .setLayout(l),
+                onChanged: (l) =>
+                    ref.read(posLayoutSwitchProvider.notifier).setLayout(l),
               );
               final layoutToggleCompact = _LayoutSwitchToggle(
                 layout: screenLayout,
                 compact: true,
-                onChanged: (l) => ref
-                    .read(posLayoutSwitchProvider.notifier)
-                    .setLayout(l),
+                onChanged: (l) =>
+                    ref.read(posLayoutSwitchProvider.notifier).setLayout(l),
               );
 
               // Tight workspace (human QA: "RenderFlex overflowed by 59
@@ -2891,8 +2898,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     SizedBox(
-                      width:
-                          toolbarConstraints.maxWidth.clamp(160.0, 280.0),
+                      width: toolbarConstraints.maxWidth.clamp(160.0, 280.0),
                       child: searchField,
                     ),
                     packsButton,
@@ -2963,7 +2969,8 @@ class _PosScreenState extends ConsumerState<PosScreen> {
                     Flexible(
                       child: FittedBox(
                         fit: BoxFit.scaleDown,
-                        child: toolbarConstraints.maxWidth >=
+                        child:
+                            toolbarConstraints.maxWidth >=
                                 (tightWorkspace ? 560 : 700)
                             ? layoutToggleFull
                             : layoutToggleCompact,
@@ -3020,7 +3027,8 @@ class _PosScreenState extends ConsumerState<PosScreen> {
           // overflow: give the cart its natural height there and let the
           // whole region scroll (the fixed chrome, PAY included, stays
           // reachable) instead of clipping the tail.
-          final cramped = constraints.maxHeight.isFinite &&
+          final cramped =
+              constraints.maxHeight.isFinite &&
               constraints.maxHeight - workspaceMax < 420.0;
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3043,46 +3051,70 @@ class _PosScreenState extends ConsumerState<PosScreen> {
       );
     } else {
       switch (layout) {
-      case PosLayoutMode.wide:
-      case PosLayoutMode.medium:
-        body = Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: reversedLayout
-              ? [
-                  expandedCart,
-                  const VerticalDivider(width: 1),
-                  narrowWorkspace,
-                ]
-              : [
-                  expandedWorkspace,
-                  const VerticalDivider(width: 1),
-                  narrowCart,
-                ],
-        );
-      case PosLayoutMode.narrow:
-        // When the cart drawer is open it owns the full height so the
-        // fixed cart chrome (totals + action buttons + pay) never overflows
-        // on short viewports (600×500). Workspace returns when closed.
-        // The open drawer is identical in both modes (the catalog is not
-        // on screen to swap); the closed stack reverses the cart bar and
-        // the workspace, mirroring the wide/medium left↔right swap.
-        if (_cartDrawerOpen) {
-          body = Column(
-            children: [
-              SizedBox(
-                height: 48,
-                child: Row(
-                  children: [
-                    IconButton(
-                      key: const Key('toggle-cart'),
-                      tooltip: AppStrings.t('cart_empty', loc),
-                      onPressed: () =>
-                          setState(() => _cartDrawerOpen = false),
-                      icon: const Icon(Icons.close),
-                    ),
-                    Expanded(
-                      // Bidi: Arabic "Total:" label natural; the grouped
-                      // total is one LTR isolate (W7).
+        case PosLayoutMode.wide:
+        case PosLayoutMode.medium:
+          body = Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: reversedLayout
+                ? [
+                    expandedCart,
+                    const VerticalDivider(width: 1),
+                    narrowWorkspace,
+                  ]
+                : [
+                    expandedWorkspace,
+                    const VerticalDivider(width: 1),
+                    narrowCart,
+                  ],
+          );
+        case PosLayoutMode.narrow:
+          // When the cart drawer is open it owns the full height so the
+          // fixed cart chrome (totals + action buttons + pay) never overflows
+          // on short viewports (600×500). Workspace returns when closed.
+          // The open drawer is identical in both modes (the catalog is not
+          // on screen to swap); the closed stack reverses the cart bar and
+          // the workspace, mirroring the wide/medium left↔right swap.
+          if (_cartDrawerOpen) {
+            body = Column(
+              children: [
+                SizedBox(
+                  height: 48,
+                  child: Row(
+                    children: [
+                      IconButton(
+                        key: const Key('toggle-cart'),
+                        tooltip: AppStrings.t('cart_empty', loc),
+                        onPressed: () =>
+                            setState(() => _cartDrawerOpen = false),
+                        icon: const Icon(Icons.close),
+                      ),
+                      Expanded(
+                        // Bidi: Arabic "Total:" label natural; the grouped
+                        // total is one LTR isolate (W7).
+                        child: Text(
+                          '${AppStrings.t('total_label', loc)}: '
+                          '${bidiIsolateLtr(cart.totals.totalDisplay)}',
+                          style: theme.textTheme.titleMedium,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1),
+                Expanded(child: cartPanel),
+              ],
+            );
+          } else {
+            final totalBar = SizedBox(
+              height: 56,
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      // Bidi: Arabic label natural; grouped total is
+                      // one LTR isolate (W7).
                       child: Text(
                         '${AppStrings.t('total_label', loc)}: '
                         '${bidiIsolateLtr(cart.totals.totalDisplay)}',
@@ -3090,44 +3122,30 @@ class _PosScreenState extends ConsumerState<PosScreen> {
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                  ],
-                ),
-              ),
-              const Divider(height: 1),
-              Expanded(child: cartPanel),
-            ],
-          );
-        } else {
-          final totalBar = SizedBox(
-            height: 56,
-            child: Row(
-              children: [
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    // Bidi: Arabic label natural; grouped total is
-                    // one LTR isolate (W7).
-                    child: Text(
-                      '${AppStrings.t('total_label', loc)}: '
-                      '${bidiIsolateLtr(cart.totals.totalDisplay)}',
-                      style: theme.textTheme.titleMedium,
-                      overflow: TextOverflow.ellipsis,
-                    ),
                   ),
-                ),
-                IconButton(
-                  key: const Key('toggle-cart'),
-                  tooltip: AppStrings.t('pos', loc),
-                  onPressed: () => setState(() => _cartDrawerOpen = true),
-                  icon: const Icon(Icons.shopping_cart),
-                ),
-              ],
-            ),
-          );
-          body = reversedLayout
-              ? Column(children: [totalBar, Expanded(child: workspace)])
-              : Column(children: [Expanded(child: workspace), totalBar]);
-        }
+                  IconButton(
+                    key: const Key('toggle-cart'),
+                    tooltip: AppStrings.t('pos', loc),
+                    onPressed: () => setState(() => _cartDrawerOpen = true),
+                    icon: const Icon(Icons.shopping_cart),
+                  ),
+                ],
+              ),
+            );
+            body = reversedLayout
+                ? Column(
+                    children: [
+                      totalBar,
+                      Expanded(child: workspace),
+                    ],
+                  )
+                : Column(
+                    children: [
+                      Expanded(child: workspace),
+                      totalBar,
+                    ],
+                  );
+          }
       }
     }
 
@@ -3214,10 +3232,11 @@ class _PosScreenState extends ConsumerState<PosScreen> {
         // and the quick-sale path only answers from the bare workspace.
         TextFreeKeyActivator(
           LogicalKeyboardKey.space,
-                      allowWhileEditing: () =>
+          allowWhileEditing: () =>
               !ref.read(posSettingsProvider).quickSaleWithSpace &&
               _spaceMayClaimNow(),
-        ): () => _handleShortcut(LogicalKeyboardKey.space),
+        ): () =>
+            _handleShortcut(LogicalKeyboardKey.space),
         // F8 — the second payment key beside SPACE, running the very same
         // action. The focus gate is the Shift+F6/F7 one: the bare workspace
         // and the IDLE barcode field only, so F8 never fires while the
@@ -3288,10 +3307,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
         child: Focus(
           autofocus: true,
           focusNode: _focusNode,
-          child: Scaffold(
-            key: const Key('pos-screen'),
-            body: body,
-          ),
+          child: Scaffold(key: const Key('pos-screen'), body: body),
         ),
       ),
     );
@@ -3387,8 +3403,8 @@ class _SearchField extends StatelessWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.outline,
-                ),
+              color: Theme.of(context).colorScheme.outline,
+            ),
           ),
         ],
       ],
@@ -3443,8 +3459,7 @@ class _ViewModeToggle extends StatelessWidget {
                 overflow: TextOverflow.clip,
                 style: theme.textTheme.labelLarge?.copyWith(
                   fontSize: 14,
-                  color:
-                      selected ? onSelected : theme.colorScheme.onSurface,
+                  color: selected ? onSelected : theme.colorScheme.onSurface,
                   fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
                 ),
               ),
@@ -3475,7 +3490,9 @@ class _ViewModeToggle extends StatelessWidget {
     return Container(
       key: const Key('pos-view-mode-toggle'),
       decoration: BoxDecoration(
-        border: Border.all(color: theme.colorScheme.outline.withValues(alpha: 0.4)),
+        border: Border.all(
+          color: theme.colorScheme.outline.withValues(alpha: 0.4),
+        ),
         borderRadius: BorderRadius.circular(10),
       ),
       clipBehavior: Clip.antiAlias,
@@ -3542,10 +3559,7 @@ class _LayoutSwitchToggle extends StatelessWidget {
         ),
         icon: icon,
         visualDensity: VisualDensity.compact,
-        constraints: const BoxConstraints(
-          minWidth: 38,
-          minHeight: 38,
-        ),
+        constraints: const BoxConstraints(minWidth: 38, minHeight: 38),
       );
     }
 
@@ -3789,7 +3803,8 @@ class _ProductCatalog extends StatelessWidget {
           style: theme.textTheme.titleLarge?.copyWith(
             fontWeight: FontWeight.w700,
             height: 1.15,
-            color: theme.textTheme.titleLarge?.color ??
+            color:
+                theme.textTheme.titleLarge?.color ??
                 theme.colorScheme.onSurface,
           ),
         ),
@@ -3853,8 +3868,7 @@ class _ProductCatalog extends StatelessWidget {
                       else
                         Align(
                           alignment: AlignmentDirectional.centerEnd,
-                          child:
-                              _favoriteButton(context, product, isFav),
+                          child: _favoriteButton(context, product, isFav),
                         ),
                       const SizedBox(height: 4),
                       Expanded(child: _heroName(context, product)),
@@ -3881,8 +3895,7 @@ class _ProductCatalog extends StatelessWidget {
                               overflow: TextOverflow.ellipsis,
                             ),
                           ),
-                          if (!out)
-                            _favoriteButton(context, product, isFav),
+                          if (!out) _favoriteButton(context, product, isFav),
                         ],
                       ),
                       if (out) ...[
@@ -4069,9 +4082,9 @@ class _ProductCatalog extends StatelessWidget {
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: Theme.of(context).textTheme.titleMedium?.copyWith(
-            color: Theme.of(context).colorScheme.primary,
-            fontWeight: FontWeight.bold,
-          ),
+        color: Theme.of(context).colorScheme.primary,
+        fontWeight: FontWeight.bold,
+      ),
     );
   }
 
@@ -4111,7 +4124,8 @@ class _ProductCatalog extends StatelessWidget {
                     style: theme.textTheme.titleLarge?.copyWith(
                       fontWeight: FontWeight.w700,
                       height: 1.15,
-                      color: theme.textTheme.titleLarge?.color ??
+                      color:
+                          theme.textTheme.titleLarge?.color ??
                           theme.colorScheme.onSurface,
                     ),
                   ),
@@ -4287,8 +4301,8 @@ class _ProductCatalog extends StatelessWidget {
           itemCount: rowCount + footerCount,
           separatorBuilder: (_, index) =>
               index + 1 == rowCount && footerCount > 0
-                  ? const SizedBox(height: 0)
-                  : const Divider(height: 1),
+              ? const SizedBox(height: 0)
+              : const Divider(height: 1),
           itemBuilder: (context, index) {
             if (index >= rowCount) return _footer(context);
             final packIndex = index - products.length;
@@ -4330,10 +4344,7 @@ class _FavoritesRow extends StatelessWidget {
   final List<FavoriteModel> favorites;
   final void Function(FavoriteModel) onTapFavorite;
 
-  const _FavoritesRow({
-    required this.favorites,
-    required this.onTapFavorite,
-  });
+  const _FavoritesRow({required this.favorites, required this.onTapFavorite});
 
   @override
   Widget build(BuildContext context) {
@@ -4352,10 +4363,7 @@ class _FavoritesRow extends StatelessWidget {
         children: [
           for (var index = 0; index < favorites.length; index++) ...[
             if (index > 0) const SizedBox(width: 8),
-            _FavoriteChip(
-              favorite: favorites[index],
-              onTap: onTapFavorite,
-            ),
+            _FavoriteChip(favorite: favorites[index], onTap: onTapFavorite),
           ],
         ],
       ),
@@ -4607,16 +4615,15 @@ class _CartPanel extends StatelessWidget {
     // Compact chrome under 700px so header+customer+actions+totals fit
     // alongside a scrollable line/empty region (UX FIX #8).
     final compact = mediaH < 700;
-    final unitCount =
-        cart.lines.fold<double>(0, (sum, line) => sum + line.qty);
+    final unitCount = cart.lines.fold<double>(0, (sum, line) => sum + line.qty);
     final counts = cart.isEmpty
         ? AppStrings.t('cart_no_items', loc)
         // Bidi: each numeric segment is an LTR isolate so the grouped
         // unit count never swaps with the Arabic words (W7).
         : '${bidiIsolateLtr('${cart.lines.length}')} '
-            '${AppStrings.t('lines_word', loc)} · '
-            '${bidiIsolateLtr(_fmtQty(unitCount))} '
-            '${AppStrings.t('units_word', loc)}';
+              '${AppStrings.t('lines_word', loc)} · '
+              '${bidiIsolateLtr(_fmtQty(unitCount))} '
+              '${AppStrings.t('units_word', loc)}';
     // OS text scaling (Windows DPI display scaling): the fixed chrome rows
     // were budgeted for 1.0 — beyond that they GROW with the text so the
     // title/counts and the customer name/phone never overflow their box
@@ -4666,8 +4673,9 @@ class _CartPanel extends StatelessWidget {
                           key: const Key('pos-cart-counts'),
                           style: theme.textTheme.bodyMedium?.copyWith(
                             fontSize: short ? 14.0 : 15.0,
-                            color: theme.colorScheme.onSurface
-                                .withValues(alpha: 0.7),
+                            color: theme.colorScheme.onSurface.withValues(
+                              alpha: 0.7,
+                            ),
                           ),
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -4684,8 +4692,10 @@ class _CartPanel extends StatelessWidget {
                   IconButton(
                     key: const Key('pos-custom-item-button'),
                     tooltip: AppStrings.t('quick_custom_item', loc),
-                    constraints:
-                        const BoxConstraints(minWidth: 44, minHeight: 44),
+                    constraints: const BoxConstraints(
+                      minWidth: 44,
+                      minHeight: 44,
+                    ),
                     padding: EdgeInsets.zero,
                     iconSize: 24,
                     onPressed: onCustomItem,
@@ -4694,8 +4704,10 @@ class _CartPanel extends StatelessWidget {
                   IconButton(
                     key: const Key('pos-clear-cart'),
                     tooltip: AppStrings.t('clear_shortcut', loc),
-                    constraints:
-                        const BoxConstraints(minWidth: 44, minHeight: 44),
+                    constraints: const BoxConstraints(
+                      minWidth: 44,
+                      minHeight: 44,
+                    ),
                     padding: EdgeInsets.zero,
                     iconSize: 24,
                     onPressed: cart.isEmpty ? null : onClear,
@@ -4714,8 +4726,7 @@ class _CartPanel extends StatelessWidget {
               child: InkWell(
                 onTap: onCustomer,
                 child: Padding(
-                  padding:
-                      const EdgeInsetsDirectional.only(start: 12, end: 6),
+                  padding: const EdgeInsetsDirectional.only(start: 12, end: 6),
                   child: Row(
                     children: [
                       Icon(
@@ -4758,9 +4769,7 @@ class _CartPanel extends StatelessWidget {
                           key: const Key('pos-select-customer'),
                           onPressed: onCustomer,
                           style: TextButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                            ),
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
                             minimumSize: const Size(0, 44),
                             // styleFrom() *replaces* the button's labelLarge,
                             // so it has to be derived from the theme: a bare
@@ -4794,8 +4803,7 @@ class _CartPanel extends StatelessWidget {
             Container(
               key: const Key('pos-return-banner'),
               color: theme.colorScheme.tertiaryContainer,
-              padding:
-                  const EdgeInsetsDirectional.fromSTEB(12, 8, 12, 8),
+              padding: const EdgeInsetsDirectional.fromSTEB(12, 8, 12, 8),
               child: Row(
                 children: [
                   Icon(
@@ -4852,53 +4860,53 @@ class _CartPanel extends StatelessWidget {
               level: compaction,
               onLevel: onCompactionChange,
               child: cart.isEmpty
-                ? Center(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.all(12),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            '🛒',
-                            key: const Key('pos-cart-empty-icon'),
-                            style: TextStyle(
-                              fontSize: short ? 30 : 36,
+                  ? Center(
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.all(12),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              '🛒',
+                              key: const Key('pos-cart-empty-icon'),
+                              style: TextStyle(fontSize: short ? 30 : 36),
                             ),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            AppStrings.t('cart_empty', loc),
-                            style: theme.textTheme.titleMedium?.copyWith(
-                              fontWeight: FontWeight.w700,
-                              fontSize: 16,
+                            const SizedBox(height: 8),
+                            Text(
+                              AppStrings.t('cart_empty', loc),
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 16,
+                              ),
                             ),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            AppStrings.t('cart_empty_hint', loc),
-                            key: const Key('pos-cart-empty'),
-                            textAlign: TextAlign.center,
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              fontSize: 14,
-                              color: theme.colorScheme.onSurface
-                                  .withValues(alpha: 0.7),
+                            const SizedBox(height: 6),
+                            Text(
+                              AppStrings.t('cart_empty_hint', loc),
+                              key: const Key('pos-cart-empty'),
+                              textAlign: TextAlign.center,
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                fontSize: 14,
+                                color: theme.colorScheme.onSurface.withValues(
+                                  alpha: 0.7,
+                                ),
+                              ),
                             ),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            AppStrings.t('search_focus', loc),
-                            key: const Key('pos-cart-empty-f4'),
-                            style: theme.textTheme.labelLarge?.copyWith(
-                              fontSize: 13,
-                              color: theme.colorScheme.onSurface
-                                  .withValues(alpha: 0.75),
+                            const SizedBox(height: 8),
+                            Text(
+                              AppStrings.t('search_focus', loc),
+                              key: const Key('pos-cart-empty-f4'),
+                              style: theme.textTheme.labelLarge?.copyWith(
+                                fontSize: 13,
+                                color: theme.colorScheme.onSurface.withValues(
+                                  alpha: 0.75,
+                                ),
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
-                  )
-                : _denseCartLines(theme: theme, loc: loc),
+                    )
+                  : _denseCartLines(theme: theme, loc: loc),
             ),
           ),
           // EXPLICIT checkout-section budget: the fixed chrome above the
@@ -4913,7 +4921,8 @@ class _CartPanel extends StatelessWidget {
           // the panel's own (full) height bound.
           LayoutBuilder(
             builder: (context, tailConstraints) {
-              final topHeight = headerHeight +
+              final topHeight =
+                  headerHeight +
                   customerHeight +
                   1.0 + // divider under the customer row
                   (cart.returnMode ? 80.0 : 0.0); // banner + error line
@@ -4944,8 +4953,7 @@ class _CartPanel extends StatelessWidget {
                 // Return mode owns the cart — holding it would
                 // shelve the pending return (a hold is a SALE
                 // snapshot).
-                onPressed:
-                    (cart.isEmpty || cart.returnMode) ? null : onHold,
+                onPressed: (cart.isEmpty || cart.returnMode) ? null : onHold,
                 short: short || compact,
                 accent: AppColors.actionHold,
                 shortcut: PosShortcutKeys.hold,
@@ -4992,7 +5000,8 @@ class _CartPanel extends StatelessWidget {
               final loyaltyAction = Consumer(
                 builder: (context, ref, _) {
                   final loyalty = ref.watch(posLoyaltyProvider);
-                  final enabled = !cart.returnMode &&
+                  final enabled =
+                      !cart.returnMode &&
                       !cart.isEmpty &&
                       !loyalty.loading &&
                       loyalty.error == null &&
@@ -5023,7 +5032,10 @@ class _CartPanel extends StatelessWidget {
                     // Stock errors
                     if (cart.stockErrors.isNotEmpty)
                       Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
@@ -5031,7 +5043,9 @@ class _CartPanel extends StatelessWidget {
                               Text(
                                 e,
                                 key: const Key('pos-stock-error'),
-                                style: TextStyle(color: theme.colorScheme.error),
+                                style: TextStyle(
+                                  color: theme.colorScheme.error,
+                                ),
                               ),
                           ],
                         ),
@@ -5089,7 +5103,8 @@ class _CartPanel extends StatelessWidget {
                           // beside it (or rides alone without the return
                           // permission); the whole row is withheld in return
                           // mode — that sale earns nothing.
-                          if (!cart.returnMode && (canReturn || compaction < 1)) ...[
+                          if (!cart.returnMode &&
+                              (canReturn || compaction < 1)) ...[
                             SizedBox(height: short ? 2 : 4),
                             Row(
                               children: [
@@ -5155,7 +5170,8 @@ class _CartPanel extends StatelessWidget {
   Widget _denseCartLines({required ThemeData theme, required String loc}) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final tableWidth = constraints.maxWidth.isFinite &&
+        final tableWidth =
+            constraints.maxWidth.isFinite &&
                 constraints.maxWidth > kPosDenseRowWidth
             ? constraints.maxWidth
             : kPosDenseRowWidth;
@@ -5298,44 +5314,50 @@ class _CartPanel extends StatelessWidget {
     final tintFg = accent == null || solid
         ? null
         : AppColors.onTint(accent, theme.brightness);
-    final style = OutlinedButton.styleFrom(
-      padding: const EdgeInsets.symmetric(horizontal: 8),
-      minimumSize: Size(0, height),
-      maximumSize: Size(double.infinity, height),
-      visualDensity: VisualDensity.compact,
-      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      textStyle: theme.textTheme.labelLarge?.copyWith(fontSize: 14),
-      side: accent == null ? BorderSide(color: theme.colorScheme.outline) : null,
-      foregroundColor: accent == null
-          ? null
-          : solid
+    final style =
+        OutlinedButton.styleFrom(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          minimumSize: Size(0, height),
+          maximumSize: Size(double.infinity, height),
+          visualDensity: VisualDensity.compact,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          textStyle: theme.textTheme.labelLarge?.copyWith(fontSize: 14),
+          side: accent == null
+              ? BorderSide(color: theme.colorScheme.outline)
+              : null,
+          foregroundColor: accent == null
+              ? null
+              : solid
               ? Colors.white
               : tintFg,
-      backgroundColor: accent == null
-          ? null
-          : solid
+          backgroundColor: accent == null
+              ? null
+              : solid
               ? accent
               : tintBg,
-      // styleFrom() keeps an explicit backgroundColor in EVERY state —
-      // the solid chip dims to the muted mix, the tint wash releases.
-      disabledBackgroundColor: accent == null
-          ? null
-          : solid
+          // styleFrom() keeps an explicit backgroundColor in EVERY state —
+          // the solid chip dims to the muted mix, the tint wash releases.
+          disabledBackgroundColor: accent == null
+              ? null
+              : solid
               ? AppColors.mutedAction(accent, theme.colorScheme.surface)
               : Colors.transparent,
-      disabledForegroundColor: accent == null
-          ? null
-          : theme.colorScheme.onSurface.withValues(alpha: 0.38),
-    ).copyWith(
-      side: accent == null
-          ? null
-          : WidgetStateProperty.resolveWith<BorderSide>((states) =>
-              states.contains(WidgetState.disabled)
-                  ? BorderSide(
-                      color: theme.colorScheme.outline.withValues(alpha: 0.6),
-                    )
-                  : BorderSide(color: accent)),
-    );
+          disabledForegroundColor: accent == null
+              ? null
+              : theme.colorScheme.onSurface.withValues(alpha: 0.38),
+        ).copyWith(
+          side: accent == null
+              ? null
+              : WidgetStateProperty.resolveWith<BorderSide>(
+                  (states) => states.contains(WidgetState.disabled)
+                      ? BorderSide(
+                          color: theme.colorScheme.outline.withValues(
+                            alpha: 0.6,
+                          ),
+                        )
+                      : BorderSide(color: accent),
+                ),
+        );
     return SizedBox(
       height: height,
       child: OutlinedButton.icon(
@@ -5417,8 +5439,10 @@ class _PosTotalsPanelState extends ConsumerState<_PosTotalsPanel> {
     // may drive displayed money; anything else shows the plain total.
     final preview = loyalty.previewMatches ? loyalty.preview : null;
     final rewardDiscount = preview?.rewardDiscount ?? 0.0;
-    final amountDue =
-        PaymentMath.amountDueOf(total: totals.total, rewardDiscount: rewardDiscount);
+    final amountDue = PaymentMath.amountDueOf(
+      total: totals.total,
+      rewardDiscount: rewardDiscount,
+    );
     // A GENUINE (preview-matched) loyalty discount restyles the money:
     // the original total is struck through and demoted, and the effective
     // price row below it goes green and larger. Presentation only — every
@@ -5439,7 +5463,7 @@ class _PosTotalsPanelState extends ConsumerState<_PosTotalsPanel> {
         // amount) is paid for by leaner chrome here — the bottom region
         // must NOT grow against the cart lines (customer-attached
         // clipping, last-row fits).
-                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 2),
+        padding: const EdgeInsets.fromLTRB(12, 4, 12, 2),
         child: LayoutBuilder(
           builder: (context, constraints) {
             final w = constraints.maxWidth;
@@ -5467,8 +5491,8 @@ class _PosTotalsPanelState extends ConsumerState<_PosTotalsPanel> {
             final subSize = tightest
                 ? 13.0
                 : mediaH < 700
-                    ? 14.0
-                    : 15.0;
+                ? 14.0
+                : 15.0;
             final payFontSize = mediaH < 560 ? 15.0 : 17.0;
             final payIconSize = mediaH < 560 ? 20.0 : 22.0;
             // Compaction ≥ 1 pins every rhythm knob to its tightest value
@@ -5530,10 +5554,7 @@ class _PosTotalsPanelState extends ConsumerState<_PosTotalsPanel> {
                 : Column(
                     crossAxisAlignment: CrossAxisAlignment.end,
                     mainAxisSize: MainAxisSize.min,
-                    children: [
-                      totalLabel,
-                      totalAmount,
-                    ],
+                    children: [totalLabel, totalAmount],
                   );
 
             return Column(
@@ -5569,9 +5590,7 @@ class _PosTotalsPanelState extends ConsumerState<_PosTotalsPanel> {
                             fontSize: subSize + 1,
                             fontWeight: FontWeight.w700,
                             height: 1.3,
-                            fontFeatures: const [
-                              FontFeature.tabularFigures(),
-                            ],
+                            fontFeatures: const [FontFeature.tabularFigures()],
                             color: cs.onSurface.withValues(alpha: 0.78),
                           ),
                         ),
@@ -5595,9 +5614,7 @@ class _PosTotalsPanelState extends ConsumerState<_PosTotalsPanel> {
                             fontSize: subSize + 1,
                             fontWeight: FontWeight.w700,
                             height: 1.3,
-                            fontFeatures: const [
-                              FontFeature.tabularFigures(),
-                            ],
+                            fontFeatures: const [FontFeature.tabularFigures()],
                             color: AppColors.warning,
                           ),
                         ),
@@ -5656,7 +5673,8 @@ class _PosTotalsPanelState extends ConsumerState<_PosTotalsPanel> {
                               minimumSize: Size.fromHeight(payHeight),
                               maximumSize: Size(double.infinity, payHeight),
                               padding: const EdgeInsets.symmetric(
-                                  horizontal: 12),
+                                horizontal: 12,
+                              ),
                               textStyle: theme.textTheme.labelLarge?.copyWith(
                                 fontSize: payFontSize,
                                 fontWeight: FontWeight.w700,
@@ -5667,10 +5685,12 @@ class _PosTotalsPanelState extends ConsumerState<_PosTotalsPanel> {
                               // label clears 3:1 (large-text AA) on each
                               // theme's primary; disabled colors unchanged.
                               backgroundColor: cs.primary,
-                              disabledBackgroundColor:
-                                  cs.onSurface.withValues(alpha: 0.12),
-                              disabledForegroundColor:
-                                  cs.onSurface.withValues(alpha: 0.38),
+                              disabledBackgroundColor: cs.onSurface.withValues(
+                                alpha: 0.12,
+                              ),
+                              disabledForegroundColor: cs.onSurface.withValues(
+                                alpha: 0.38,
+                              ),
                             ),
                             onPressed: payEnabled ? onPayment : null,
                             child: cart.checkoutPending
@@ -5706,8 +5726,9 @@ class _PosTotalsPanelState extends ConsumerState<_PosTotalsPanel> {
                                         size: payIconSize,
                                         color: payEnabled
                                             ? cs.onPrimary
-                                            : cs.onSurface
-                                                .withValues(alpha: 0.38),
+                                            : cs.onSurface.withValues(
+                                                alpha: 0.38,
+                                              ),
                                       ),
                                       const SizedBox(width: 8),
                                       Flexible(
@@ -5732,8 +5753,7 @@ class _PosTotalsPanelState extends ConsumerState<_PosTotalsPanel> {
                                                   loc,
                                                 ),
                                                 keys: payShortcut,
-                                                tone: ShortcutBadgeTone
-                                                    .onColor,
+                                                tone: ShortcutBadgeTone.onColor,
                                                 dash: true,
                                               ),
                                             ),
@@ -5746,11 +5766,8 @@ class _PosTotalsPanelState extends ConsumerState<_PosTotalsPanel> {
                                             // ellipsized slice of it.
                                             numericText(
                                               '${totals.totalDisplay} $currency',
-                                              key: const Key(
-                                                'pos-pay-amount',
-                                              ),
-                                              overflow:
-                                                  TextOverflow.ellipsis,
+                                              key: const Key('pos-pay-amount'),
+                                              overflow: TextOverflow.ellipsis,
                                             ),
                                           ],
                                         ),
@@ -6152,7 +6169,8 @@ class _CartLineTileState extends State<_CartLineTile> {
       // typed on); a pristine committed display has base == text and
       // must keep syncing normally (the `+` shortcut, dialogs, external
       // quantity changes).
-      final midRun = text.isNotEmpty &&
+      final midRun =
+          text.isNotEmpty &&
           text == _lastQtyText &&
           text != _runBase &&
           RegExp(r'^\d+$').hasMatch(text) &&
@@ -6208,8 +6226,9 @@ class _CartLineTileState extends State<_CartLineTile> {
   void _revealNow() {
     final box = context.findRenderObject();
     if (box is! RenderBox || !box.attached) return;
-    final scrollableBox =
-        Scrollable.maybeOf(context)?.context.findRenderObject();
+    final scrollableBox = Scrollable.maybeOf(
+      context,
+    )?.context.findRenderObject();
     if (scrollableBox is! RenderBox || !scrollableBox.attached) return;
     final tile = MatrixUtils.transformRect(
       box.getTransformTo(scrollableBox),
@@ -6415,9 +6434,7 @@ class _CartLineTileState extends State<_CartLineTile> {
   String? _scanCodeOfSubmission(String raw) {
     final text = raw.trim();
     final base = _runBase.isNotEmpty ? _runBase : widget.line.quantity;
-    if (base.isNotEmpty &&
-        text.length > base.length &&
-        text.startsWith(base)) {
+    if (base.isNotEmpty && text.length > base.length && text.startsWith(base)) {
       final suffix = text.substring(base.length);
       if (kPosBarcodeScanInput.hasMatch(suffix)) return suffix;
     }
@@ -6506,21 +6523,16 @@ class _CartLineTileState extends State<_CartLineTile> {
         padding: EdgeInsets.zero,
         iconSize: 26,
         icon: const Icon(Icons.remove_circle_outline),
-        onPressed:
-            line.customLine || (double.tryParse(_qty.text) ?? 0) <= 1
-                ? null
-                : () => _bumpQty(-1),
+        onPressed: line.customLine || (double.tryParse(_qty.text) ?? 0) <= 1
+            ? null
+            : () => _bumpQty(-1),
       ),
     );
   }
 
   /// The shared qty field.
   /// 140px qty column); the card keeps the short/tall 48/56 widths.
-  Widget _qtyField({
-    required String loc,
-    required bool short,
-    double? width,
-  }) {
+  Widget _qtyField({required String loc, required bool short, double? width}) {
     final line = widget.line;
     return SizedBox(
       width: width ?? (short ? 48.0 : 56.0),
@@ -6540,8 +6552,10 @@ class _CartLineTileState extends State<_CartLineTile> {
         decoration: InputDecoration(
           isDense: true,
           labelText: AppStrings.t('qty', loc),
-          contentPadding:
-              const EdgeInsets.symmetric(horizontal: 6, vertical: 12),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 6,
+            vertical: 12,
+          ),
         ),
         // Quantity expressions (`10*24` → 240) are parsed by the shared
         // funnel in pos_quantity.dart.
@@ -6579,27 +6593,27 @@ class _CartLineTileState extends State<_CartLineTile> {
       return const SizedBox.shrink();
     }
     Widget chip(Key key, String label, Color color) => Container(
-          key: key,
-          padding: EdgeInsets.symmetric(
-            horizontal: compact ? 4 : 6,
-            vertical: compact ? 1 : 2,
-          ),
-          decoration: BoxDecoration(
-            color: color.withValues(alpha: 0.14),
-            borderRadius: BorderRadius.circular(compact ? 5 : 6),
-            border: Border.all(color: color.withValues(alpha: 0.55)),
-          ),
-          child: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.labelSmall?.copyWith(
-              fontSize: compact ? 11 : 12,
-              fontWeight: FontWeight.w700,
-              color: color,
-            ),
-          ),
-        );
+      key: key,
+      padding: EdgeInsets.symmetric(
+        horizontal: compact ? 4 : 6,
+        vertical: compact ? 1 : 2,
+      ),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(compact ? 5 : 6),
+        border: Border.all(color: color.withValues(alpha: 0.55)),
+      ),
+      child: Text(
+        label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: theme.textTheme.labelSmall?.copyWith(
+          fontSize: compact ? 11 : 12,
+          fontWeight: FontWeight.w700,
+          color: color,
+        ),
+      ),
+    );
     return Wrap(
       spacing: 4,
       runSpacing: 2,
@@ -6685,8 +6699,10 @@ class _CartLineTileState extends State<_CartLineTile> {
               width: 1.5,
             ),
           ),
-          contentPadding:
-              const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 10,
+            vertical: 8,
+          ),
         ),
         onSubmitted: widget.onDiscount,
         onChanged: widget.onDiscount,
@@ -6704,9 +6720,11 @@ class _CartLineTileState extends State<_CartLineTile> {
     final line = widget.line;
     final selectedUnit = AppStrings.unitLabel(line.unitName, loc);
     final baseUnit = AppStrings.unitLabel(line.productUnit, loc);
-    final baseQty = (double.tryParse(line.quantity) ?? 0) *
+    final baseQty =
+        (double.tryParse(line.quantity) ?? 0) *
         (double.tryParse(line.unitMultiplier ?? '') ?? 0);
-    final showBaseInfo = line.sellingUnitId != null &&
+    final showBaseInfo =
+        line.sellingUnitId != null &&
         line.unitMultiplier != null &&
         line.baseUnitPrice != null &&
         baseQty > 0;
@@ -6761,14 +6779,18 @@ class _CartLineTileState extends State<_CartLineTile> {
                         Container(
                           key: Key('cart-line-pack-badge-${line.key}'),
                           padding: const EdgeInsets.symmetric(
-                              horizontal: 4, vertical: 1),
+                            horizontal: 4,
+                            vertical: 1,
+                          ),
                           decoration: BoxDecoration(
-                            color: theme.colorScheme.primary
-                                .withValues(alpha: 0.15),
+                            color: theme.colorScheme.primary.withValues(
+                              alpha: 0.15,
+                            ),
                             borderRadius: BorderRadius.circular(5),
                             border: Border.all(
-                              color: theme.colorScheme.primary
-                                  .withValues(alpha: 0.5),
+                              color: theme.colorScheme.primary.withValues(
+                                alpha: 0.5,
+                              ),
                             ),
                           ),
                           child: Text(
@@ -6805,8 +6827,7 @@ class _CartLineTileState extends State<_CartLineTile> {
                                 '${AppStrings.t('auto_bundle', loc)}: '
                                 '${line.autoBundleQuantity} × '
                                 '${line.autoBundlePrice}',
-                                key: Key(
-                                    'cart-line-auto-bundle-${line.key}'),
+                                key: Key('cart-line-auto-bundle-${line.key}'),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: theme.textTheme.labelSmall?.copyWith(
@@ -6822,13 +6843,15 @@ class _CartLineTileState extends State<_CartLineTile> {
                               Text(
                                 line.componentsSummary!,
                                 key: Key(
-                                    'cart-line-pack-components-${line.key}'),
+                                  'cart-line-pack-components-${line.key}',
+                                ),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: theme.textTheme.labelSmall?.copyWith(
                                   fontSize: 12,
-                                  color: theme.colorScheme.onSurface
-                                      .withValues(alpha: 0.7),
+                                  color: theme.colorScheme.onSurface.withValues(
+                                    alpha: 0.7,
+                                  ),
                                 ),
                               ),
                             if (overStock ||
@@ -6850,15 +6873,16 @@ class _CartLineTileState extends State<_CartLineTile> {
                                           '${AppStrings.t('stock', loc)}: '
                                           '${_fmtQty(available)}',
                                           key: Key(
-                                              'cart-line-stock-warning-${line.key}'),
+                                            'cart-line-stock-warning-${line.key}',
+                                          ),
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: theme.textTheme.labelSmall
                                               ?.copyWith(
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w700,
-                                            color: AppColors.warning,
-                                          ),
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w700,
+                                                color: AppColors.warning,
+                                              ),
                                         ),
                                       ),
                                     ],
@@ -6871,20 +6895,21 @@ class _CartLineTileState extends State<_CartLineTile> {
                                           Icons.local_offer,
                                           size: 13,
                                           key: Key(
-                                              'cart-line-promotion-${line.key}'),
+                                            'cart-line-promotion-${line.key}',
+                                          ),
                                           color: theme.colorScheme.tertiary,
                                         ),
                                       ),
                                     if (line.wholesaleApplied) ...[
                                       const SizedBox(width: 4),
                                       Tooltip(
-                                        message:
-                                            AppStrings.t('wholesale', loc),
+                                        message: AppStrings.t('wholesale', loc),
                                         child: Icon(
                                           Icons.sell,
                                           size: 13,
                                           key: Key(
-                                              'cart-line-wholesale-${line.key}'),
+                                            'cart-line-wholesale-${line.key}',
+                                          ),
                                           color: theme.colorScheme.primary,
                                         ),
                                       ),
@@ -6906,9 +6931,9 @@ class _CartLineTileState extends State<_CartLineTile> {
                 child: Tooltip(
                   message: showBaseInfo
                       ? '${AppStrings.t('base_price', loc)}: '
-                          '${bidiIsolateLtr(_fmtPrice(line.baseUnitPrice))} / $baseUnit'
+                            '${bidiIsolateLtr(_fmtPrice(line.baseUnitPrice))} / $baseUnit'
                       : '${AppStrings.t('unit_price', loc)}: '
-                          '${bidiIsolateLtr(line.unitPrice)}',
+                            '${bidiIsolateLtr(line.unitPrice)}',
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.center,
                     mainAxisSize: MainAxisSize.min,
@@ -6928,8 +6953,9 @@ class _CartLineTileState extends State<_CartLineTile> {
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.labelSmall?.copyWith(
                           fontSize: 12,
-                          color: theme.colorScheme.onSurface
-                              .withValues(alpha: 0.65),
+                          color: theme.colorScheme.onSurface.withValues(
+                            alpha: 0.65,
+                          ),
                         ),
                       ),
                       if (showBaseInfo)
@@ -6938,8 +6964,9 @@ class _CartLineTileState extends State<_CartLineTile> {
                           key: Key('cart-line-base-qty-${line.key}'),
                           style: theme.textTheme.labelSmall?.copyWith(
                             fontSize: 12,
-                            color: theme.colorScheme.onSurface
-                                .withValues(alpha: 0.6),
+                            color: theme.colorScheme.onSurface.withValues(
+                              alpha: 0.6,
+                            ),
                           ),
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -6956,8 +6983,9 @@ class _CartLineTileState extends State<_CartLineTile> {
                           overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.labelSmall?.copyWith(
                             fontSize: 12,
-                            color: theme.colorScheme.onSurface
-                                .withValues(alpha: 0.6),
+                            color: theme.colorScheme.onSurface.withValues(
+                              alpha: 0.6,
+                            ),
                           ),
                         ),
                     ],
@@ -6999,10 +7027,7 @@ class _CartLineTileState extends State<_CartLineTile> {
                 ),
               ),
               const SizedBox(width: 8),
-              _discountField(
-                loc: loc,
-                width: kPosDenseDiscountWidth,
-              ),
+              _discountField(loc: loc, width: kPosDenseDiscountWidth),
               const SizedBox(width: 8),
               SizedBox(
                 width: kPosDenseRemoveWidth,
@@ -7031,6 +7056,7 @@ const double kPosDenseTotalWidth = 86;
 const double kPosDenseDiscountWidth = 136;
 const double kPosDenseRemoveWidth = 40;
 const double kPosDenseRowWidth = 692;
+
 /// Reserved strip at the bottom of the dense table's region: the
 /// horizontal scrollbar thumb paints over it (the thumb is an overlay at
 /// the HScrollView's bottom edge), and the last cart row scrolls fully
@@ -7042,8 +7068,8 @@ const double kPosDenseThumbGutter = 8;
 /// space-grouped for readability (presentation only — the cart still holds
 /// raw numeric strings).
 String _fmtQty(double v) => formatGrouped(
-      v == v.roundToDouble() ? v.toInt().toString() : v.toStringAsFixed(2),
-    );
+  v == v.roundToDouble() ? v.toInt().toString() : v.toStringAsFixed(2),
+);
 
 String _fmtPrice(String? raw) {
   final v = double.tryParse(raw ?? '');

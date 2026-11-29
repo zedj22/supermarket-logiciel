@@ -10,11 +10,12 @@ import uuid
 from collections.abc import Sequence
 from decimal import Decimal
 
-from sqlalchemy import asc, desc, func, or_, select
+from sqlalchemy import asc, delete, desc, exists, func, or_, select
 
 from app.models.catalog import (
     Category,
     Product,
+    ProductBarcode,
     ProductPurchaseUnit,
     ProductSellingUnit,
     ProductStockPackage,
@@ -39,6 +40,36 @@ CATEGORY_SORT_FIELDS: frozenset[str] = frozenset(
     {"name", "sort_order", "created_at", "updated_at"}
 )
 
+def product_search_predicate(term: str):
+    """SQL predicate: name, main barcode, or ANY secondary barcode.
+
+    The secondary codes are matched with an ``EXISTS`` subquery, not a
+    join: a product whose three codes all match the term is still ONE row,
+    so pagination and counts can never duplicate an article. The subquery
+    also tries the code verbatim (indexed unique equality) before the
+    substring form, so a scanned code resolves without a table scan.
+
+    Archive status is the caller's filter — this predicate never decides
+    which products are visible.
+    """
+    value = term.strip()
+    pattern = f"%{value}%"
+    secondary_matches = exists(
+        select(1).where(
+            ProductBarcode.product_id == Product.id,
+            or_(
+                ProductBarcode.barcode == value,
+                ProductBarcode.barcode.ilike(pattern),
+            ),
+        )
+    )
+    return or_(
+        Product.name.ilike(pattern),
+        Product.barcode.ilike(pattern),
+        secondary_matches,
+    )
+
+
 DEFAULT_SEARCH_LIMIT = 20
 MAX_SEARCH_LIMIT = 50
 
@@ -53,6 +84,91 @@ SEARCH_TOTAL_CAP = 10_000
 # Batch-key chunk size for get_many(): keeps every IN() list comfortably
 # inside SQLite's (999) and PostgreSQL's (65535) bind-variable ceilings.
 _ID_CHUNK = 500
+
+
+class ProductBarcodeRepository(BaseRepository[ProductBarcode]):
+    """Persistence for ADDITIONAL (secondary) product barcodes.
+
+    `products.barcode` is the main barcode and is never written here. All
+    reads are exact, indexed equality — the same shape the POS scan path
+    uses — so a lazy-loaded collection can never turn a scan into a table
+    scan.
+    """
+
+    model = ProductBarcode
+
+    def list_for_product(self, product_id: uuid.UUID) -> Sequence[ProductBarcode]:
+        stmt = (
+            select(ProductBarcode)
+            .where(ProductBarcode.product_id == product_id)
+            .order_by(ProductBarcode.created_at.asc(), ProductBarcode.id.asc())
+        )
+        return self.db.scalars(stmt).all()
+
+    def codes_for_product(self, product_id: uuid.UUID) -> list[str]:
+        stmt = (
+            select(ProductBarcode.barcode)
+            .where(ProductBarcode.product_id == product_id)
+            .order_by(ProductBarcode.created_at.asc(), ProductBarcode.id.asc())
+        )
+        return list(self.db.scalars(stmt).all())
+
+    def exists(
+        self, barcode: str, *, exclude_product_id: uuid.UUID | None = None
+    ) -> bool:
+        """True when another product already registered this secondary code."""
+        stmt = select(ProductBarcode.id).where(ProductBarcode.barcode == barcode)
+        if exclude_product_id is not None:
+            stmt = stmt.where(ProductBarcode.product_id != exclude_product_id)
+        return self.db.scalar(stmt) is not None
+
+    def get_by_barcode(self, barcode: str) -> ProductBarcode | None:
+        return self.db.scalar(
+            select(ProductBarcode).where(ProductBarcode.barcode == barcode)
+        )
+
+    def delete_for_product(self, product_id: uuid.UUID) -> int:
+        """Remove EVERY secondary code of one product.
+
+        Used by product archive (the app's DELETE semantics): the codes must
+        be released so they can identify a future article, since the barcode
+        column is globally unique. Scoped by ``product_id`` so no other
+        product's codes can ever be touched. The caller owns the
+        transaction.
+        """
+        result = self.db.execute(
+            delete(ProductBarcode).where(
+                ProductBarcode.product_id == product_id
+            )
+        )
+        return int(result.rowcount or 0)
+
+    def replace_for_product(
+        self, product_id: uuid.UUID, barcodes: Sequence[str]
+    ) -> None:
+        """Make ``barcodes`` the exact secondary set of ``product_id``.
+
+        Rows whose code survives are LEFT IN PLACE (stable ids, stable
+        order); only removed codes are deleted and only new ones inserted.
+        The delete is flushed before the insert so the UNIQUE constraint
+        can never collide with a row this same call is replacing. The
+        caller owns the transaction.
+        """
+        wanted = list(dict.fromkeys(barcodes))
+        existing = list(self.list_for_product(product_id))
+        keep = set(wanted)
+        # Captured before the delete: a flushed DELETE expires the removed
+        # instances, and reading an attribute afterwards would re-query a
+        # row that no longer exists.
+        present = {row.barcode for row in existing if row.barcode in keep}
+        for row in existing:
+            if row.barcode not in keep:
+                self.db.delete(row)
+        self.db.flush()
+        for code in wanted:
+            if code not in present:
+                self.db.add(ProductBarcode(product_id=product_id, barcode=code))
+        self.db.flush()
 
 
 class ProductRepository(BaseRepository[Product]):
@@ -89,10 +205,7 @@ class ProductRepository(BaseRepository[Product]):
             filters.append(Product.category_id == category_id)
 
         if search and search.strip():
-            pattern = f"%{search.strip()}%"
-            filters.append(
-                or_(Product.name.ilike(pattern), Product.barcode.ilike(pattern))
-            )
+            filters.append(product_search_predicate(search))
 
         count_stmt = select(func.count()).select_from(Product)
         for f in filters:
@@ -134,10 +247,7 @@ class ProductRepository(BaseRepository[Product]):
         if barcode and barcode.strip():
             predicates.append(Product.barcode == barcode.strip())
         elif text and text.strip():
-            pattern = f"%{text.strip()}%"
-            predicates.append(
-                or_(Product.name.ilike(pattern), Product.barcode.ilike(pattern))
-            )
+            predicates.append(product_search_predicate(text))
         if not include_archived:
             predicates.append(Product.archived_at.is_(None))
 

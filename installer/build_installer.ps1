@@ -1,6 +1,6 @@
 #Requires -Version 5.1
 <#
-  Builds the Supermarket Pro Windows installer from an already staged
+  Builds the Klick POS Windows installer from an already staged
   payload (stage_payload.ps1).  Exactly one compile mode is selected per
   ISCC invocation via /DREHEARSAL or /DPRODUCTION - setup.iss refuses to
   compile when neither or both are defined.
@@ -144,9 +144,9 @@ foreach ($m in $modes) {
     }
 
     $exeName = if ($m -eq 'Rehearsal') {
-        'SupermarketPro-Setup-REHEARSAL.exe'
+        'KlickPOS-Setup-REHEARSAL.exe'
     } else {
-        'SupermarketPro-Setup.exe'
+        'KlickPOS-Setup.exe'
     }
     $exe = Join-Path $outDir $exeName
     if (Test-Path -LiteralPath $exe) { Remove-Item -LiteralPath $exe -Force }

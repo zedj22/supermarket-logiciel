@@ -22,8 +22,8 @@
   <!-- Alphanumeric id (WinSW recommendation); also the base name of the
        wrapper executable and of the stdout/stderr log files. -->
   <id>SupermarketProBackend</id>
-  <name>Supermarket Pro Backend</name>
-  <description>Supermarket Pro FastAPI backend (single worker, LAN only).
+  <name>Klick POS Backend</name>
+  <description>Klick POS FastAPI backend (single worker, LAN only).
 Serves the POS API on the configured host/port from
 C:\Program Files\Supermarket Pro\backend, with all writable state under
 C:\ProgramData\SupermarketPro.</description>

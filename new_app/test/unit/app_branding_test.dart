@@ -1,19 +1,19 @@
-// Product name — one generic brand for every kind of shop.
+// Product name — Klick POS.
 //
-// The software is sold to groceries, pharmacies, hardware stores and
-// corner shops, so the wordmark may not name a supermarket. These tests
-// pin the three translations and prove the old supermarket wording is
-// gone from the name in every locale (the localized wordmark is
-// `app_name`; the `MaterialApp` title uses `AppConstants.appName`).
+// The display name is the product brand, so it is NOT translated: a store
+// owner must recognise the same name on the window title, the installer,
+// the shortcut, the receipt header and the About page whatever language
+// the UI is in. These tests pin that, and prove the old supermarket
+// wording is gone from the brand (the localized wordmark is `app_name`;
+// the `MaterialApp` title uses `AppConstants.appName`).
 import 'package:flutter_test/flutter_test.dart';
 import 'package:supermarket_pos/core/constants.dart';
 import 'package:supermarket_pos/core/strings.dart';
 
-const _expected = <String, String>{
-  'ar': 'نظام تسيير المحلات',
-  'fr': 'Système de gestion des commerces',
-  'en': 'Store Management System',
-};
+/// The product display name. One proper noun, the same in every locale.
+const String _brand = 'Klick POS';
+
+const List<String> _locales = <String>['ar', 'fr', 'en'];
 
 /// Words that name a supermarket — none of them may survive in the brand.
 const _supermarketWording = <String>[
@@ -27,18 +27,18 @@ const _supermarketWording = <String>[
 
 void main() {
   group('app_name', () {
-    test('is the generic store-management name in all three locales', () {
-      for (final entry in _expected.entries) {
+    test('is the product brand in all three locales', () {
+      for (final locale in _locales) {
         expect(
-          AppStrings.t('app_name', entry.key),
-          entry.value,
-          reason: 'wrong wordmark for ${entry.key}',
+          AppStrings.t('app_name', locale),
+          _brand,
+          reason: 'wrong wordmark for $locale',
         );
       }
     });
 
     test('never names a supermarket in any locale', () {
-      for (final locale in _expected.keys) {
+      for (final locale in _locales) {
         final name = AppStrings.t('app_name', locale);
         for (final word in _supermarketWording) {
           expect(
@@ -50,19 +50,14 @@ void main() {
       }
     });
 
-    test('the three locales are genuinely different translations', () {
-      expect(_expected.values.toSet(), hasLength(3));
-      expect(AppStrings.t('app_name', 'ar'), isNot(_expected['en']));
+    test('is one untranslated brand, not three different names', () {
+      final names = _locales.map((l) => AppStrings.t('app_name', l)).toSet();
+      expect(names, <String>{_brand});
     });
 
-    test('Arabic is Arabic script and the Latin locales are Latin', () {
-      final ar = AppStrings.t('app_name', 'ar');
+    test('is written in Latin script in every locale', () {
       final arabicScript = RegExp(r'[\u0600-\u06FF]');
-      expect(arabicScript.hasMatch(ar), isTrue);
-      // Arabic contains no Latin letters, so a fallback can never look right.
-      expect(RegExp(r'[A-Za-z]').hasMatch(ar), isFalse);
-
-      for (final locale in ['fr', 'en']) {
+      for (final locale in _locales) {
         final name = AppStrings.t('app_name', locale);
         expect(RegExp(r'[A-Za-z]').hasMatch(name), isTrue, reason: locale);
         expect(arabicScript.hasMatch(name), isFalse, reason: locale);
@@ -71,8 +66,8 @@ void main() {
   });
 
   group('the Flutter-level app title', () {
-    test('matches the English wordmark', () {
-      expect(AppConstants.appName, _expected['en']);
+    test('matches the brand', () {
+      expect(AppConstants.appName, _brand);
       expect(AppConstants.appName, AppStrings.t('app_name', 'en'));
     });
 
@@ -85,10 +80,9 @@ void main() {
 
   group('the key is still resolvable everywhere', () {
     test('never falls back to the raw key', () {
-      for (final locale in _expected.keys) {
+      for (final locale in _locales) {
         expect(AppStrings.t('app_name', locale), isNot('app_name'));
       }
     });
-
   });
 }

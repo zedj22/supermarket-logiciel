@@ -11,4 +11,9 @@ flutter run -d windows
 
 
 
- 
+
+cd "D:\prjts\supermarket_logiciel 2\new_app\backend"
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8010 --reload
+
+
+it's workin now i want the quick sell to be checked by default when first install the app and it work normally when client is not selected in pos and when hit space it automatically and directly complete the sell but if a client is selected it show the payment window plus i want to add a button with a shortcut in pos when click on it it show a small calucation of what client payed and how mush should cashier return compare to mast receipt for exp last receipt was 300 and client payed 500 so when cashier hit the button or the shortcut it show that window he enter 500 and it says 200 to return plus i want to reduce the size and thikness a bit of the printed receipt you get me 

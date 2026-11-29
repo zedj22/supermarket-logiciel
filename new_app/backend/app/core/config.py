@@ -202,7 +202,7 @@ class Settings(BaseSettings):
     LOG_BACKUP_COUNT: int = 10
 
     # Store defaults (Phase 2+ will expand these)
-    STORE_NAME: str = "Supermarket Pro"
+    STORE_NAME: str = "Klick POS"
 
     # Phase 16 — LAN / multi-PC.
     #

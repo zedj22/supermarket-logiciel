@@ -28,6 +28,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/barcode_scanner.dart';
 import '../../core/scan_diagnostics.dart';
+import '../../core/form_navigation.dart';
 import '../../core/markup_percent.dart';
 import '../../core/number_format.dart';
 import '../../core/numeric_text.dart';
@@ -89,6 +90,24 @@ Future<ProductModel?> showProductFormDialog(
 (String?, String?) productFormProfitMarkup(String priceRaw, String costRaw) =>
     profitAndMarkupRaw(priceRaw: priceRaw, costRaw: costRaw);
 
+/// One additional-barcode input: its own controller and focus node, so a
+/// code can be typed, edited, scanned into and removed independently of
+/// every other code, and takes its place in Up/Down navigation.
+class _SecondaryBarcodeField {
+  _SecondaryBarcodeField({required this.id, String text = ''})
+    : controller = TextEditingController(text: text),
+      focusNode = FocusNode(debugLabel: 'product-extra-barcode-$id');
+
+  final int id;
+  final TextEditingController controller;
+  final FocusNode focusNode;
+
+  void dispose() {
+    controller.dispose();
+    focusNode.dispose();
+  }
+}
+
 class ProductFormDialog extends ConsumerStatefulWidget {
   final ProductModel? product;
 
@@ -115,6 +134,25 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
   late final TextEditingController _description;
   late final TextEditingController _expiryDate;
 
+  // One node per navigable input. Up/Down walk exactly this set in visual
+  // order (see [FormArrowNavigation] and [_navigationOrder]) — never the
+  // widget tree's own traversal, which would land on buttons and skip
+  // nothing conditionally hidden.
+  late final FocusNode _nameFocus;
+  late final FocusNode _barcodeFocus;
+  late final FocusNode _skuFocus;
+  late final FocusNode _unitFocus;
+  late final FocusNode _categoryFocus;
+  late final FocusNode _priceFocus;
+  late final FocusNode _costFocus;
+  late final FocusNode _quantityFocus;
+  late final FocusNode _thresholdFocus;
+  late final FocusNode _wholesalePriceFocus;
+  late final FocusNode _wholesaleMinQtyFocus;
+  late final FocusNode _vatFocus;
+  late final FocusNode _descriptionFocus;
+  late final FocusNode _expiryDateFocus;
+
   String? _categoryId;
   String _unit = 'piece';
   // Phase 17 TVA — strict {0, 9, 19}, never free-typed.
@@ -122,9 +160,33 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
   int _vatRate = 0;
   String? _imagePath;
   bool _saving = false;
+
+  /// POS opens this form with the scanned code already filled in. The
+  /// operator's next scan then REPLACES that prefilled code (the D:
+  /// behaviour) instead of becoming a secondary barcode; every later
+  /// scan joins the additional-barcode set as usual.
+  bool _replacePrefilledOnNextScan = false;
   String? _error;
 
   // Staged children (create mode) — submitted atomically with the product.
+  // Additional (secondary) barcodes of this product. The main one is
+  // `_barcode`; every entry here is ONE visible input with its own
+  // controller and focus node, in display order.
+  final List<_SecondaryBarcodeField> _extraFields = <_SecondaryBarcodeField>[];
+
+  // Fields removed while the dialog is open. They are disposed with the
+  // dialog (never mid-build): the TextField that owns a controller may
+  // still be unmounting when the row is removed.
+  final List<_SecondaryBarcodeField> _retiredExtraFields =
+      <_SecondaryBarcodeField>[];
+  int _extraSeq = 0;
+
+  /// True once the EXISTING secondary set has been read from the API.
+  /// Until then an edit must never send `barcodes` — a failed load would
+  /// otherwise wipe codes the user never saw.
+  bool _barcodesLoaded = false;
+  String? _barcodeError;
+
   final List<VariantModel> _stagedVariants = <VariantModel>[];
   final List<SellingUnitModel> _stagedSellingUnits = <SellingUnitModel>[];
   final List<PurchaseUnitModel> _stagedPurchaseUnits = <PurchaseUnitModel>[];
@@ -153,7 +215,9 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
     _name = TextEditingController(text: p?.name ?? '');
     _barcode = TextEditingController(text: p?.barcode ?? widget.barcode ?? '');
     _sku = TextEditingController(text: p?.sku ?? '');
-    _price = TextEditingController(text: p != null ? _trimDecimal(p.price) : '');
+    _price = TextEditingController(
+      text: p != null ? _trimDecimal(p.price) : '',
+    );
     _cost = TextEditingController(text: p != null ? _trimDecimal(p.cost) : '');
     _quantity = TextEditingController(
       text: p != null ? _trimDecimal(p.quantity) : '',
@@ -172,6 +236,25 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
     _vatRate = p?.vatRate ?? 0;
     _description = TextEditingController(text: p?.description ?? '');
     _expiryDate = TextEditingController(text: p?.expiryDate ?? '');
+    _nameFocus = FocusNode(debugLabel: 'product-name');
+    _barcodeFocus = FocusNode(debugLabel: 'product-barcode');
+    _skuFocus = FocusNode(debugLabel: 'product-sku');
+    _unitFocus = FocusNode(debugLabel: 'product-unit');
+    _categoryFocus = FocusNode(debugLabel: 'product-category');
+    _priceFocus = FocusNode(debugLabel: 'product-price');
+    _costFocus = FocusNode(debugLabel: 'product-cost');
+    _quantityFocus = FocusNode(debugLabel: 'product-quantity');
+    _thresholdFocus = FocusNode(debugLabel: 'product-threshold');
+    _wholesalePriceFocus = FocusNode(debugLabel: 'product-wholesale-price');
+    _wholesaleMinQtyFocus = FocusNode(debugLabel: 'product-wholesale-min');
+    _vatFocus = FocusNode(debugLabel: 'product-vat');
+    _descriptionFocus = FocusNode(debugLabel: 'product-description');
+    _expiryDateFocus = FocusNode(debugLabel: 'product-expiry');
+    // One visible secondary-barcode input from the start: the section must
+    // never look absent just because no extra code has been scanned yet.
+    _newExtraField();
+    _replacePrefilledOnNextScan =
+        !_isEdit && (widget.barcode ?? '').trim().isNotEmpty;
     _categoryId = p?.categoryId;
     _unit = p?.unit ?? 'piece';
     _imagePath = p?.imagePath;
@@ -227,6 +310,24 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
         } catch (_) {
           // leave purchase units empty
         }
+        try {
+          await ref.read(productBarcodesProvider.notifier).load(pid);
+          if (!mounted) return;
+          final state = ref.read(productBarcodesProvider);
+          // Only a successful load adopts the server set. A failure keeps
+          // `_barcodesLoaded` false, so the submit path omits `barcodes`
+          // entirely instead of clearing codes the form never displayed.
+          if (state.error == null) {
+            setState(() {
+              _setExtraBarcodeValues(
+                state.items.where((c) => c != _barcode.text.trim()),
+              );
+              _barcodesLoaded = true;
+            });
+          }
+        } catch (_) {
+          // leave the additional set unsaved
+        }
       });
     }
   }
@@ -251,24 +352,167 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
     setState(() {});
   }
 
-  /// One completed wedge burst: replace the barcode field with the code.
-  /// The gateway restored the focused field's pre-run text before
-  /// dispatching, so the burst touched nothing but this field and the
-  /// form is never submitted — the user reviews and saves explicitly.
+  /// One completed wedge burst. The gateway restored the focused field's
+  /// pre-run text before dispatching, so the burst touched nothing else and
+  /// the form is never submitted — the user reviews and saves explicitly.
+  ///
+  /// Routing follows the multi-barcode rule: the FIRST code fills an empty
+  /// main field, every further unique code becomes a secondary barcode, a
+  /// repeat of a registered code changes nothing, and an existing main
+  /// barcode is never replaced by a scan.
   void _handleScan(String code) {
     if (!mounted) return;
+    final value = code.trim();
+    if (value.isEmpty) return;
     scanDiag('scan-receive', {
       'target': 'add-product',
       'corr': lastScanCorr,
       'len': code.length,
     });
+    if (value.length > 50) {
+      final loc = ref.read(localeProvider).flutterLocale.languageCode;
+      setState(() => _barcodeError = AppStrings.t('barcode_invalid', loc));
+      return;
+    }
     setState(() {
-      _barcode.value = TextEditingValue(
-        text: code,
-        selection: TextSelection.collapsed(offset: code.length),
-      );
+      if (_replacePrefilledOnNextScan) {
+        // D: contract: a scan into the POS-prefilled form replaces the
+        // code it was opened with, so a mis-scan is corrected, not added.
+        _replacePrefilledOnNextScan = false;
+        _barcode.value = TextEditingValue(
+          text: value,
+          selection: TextSelection.collapsed(offset: value.length),
+        );
+      } else {
+        _registerBarcode(value);
+      }
+      _barcodeError = null;
     });
   }
+
+  /// The complete secondary set the form currently shows, trimmed and in
+  /// display order. Empty inputs are drafts, not codes.
+  List<String> get _extraBarcodeValues => <String>[
+    for (final field in _extraFields)
+      if (field.controller.text.trim().isNotEmpty)
+        field.controller.text.trim(),
+  ];
+
+  _SecondaryBarcodeField _newExtraField([String text = '']) {
+    final field = _SecondaryBarcodeField(id: ++_extraSeq, text: text);
+    _extraFields.add(field);
+    return field;
+  }
+
+  /// Adopt a secondary set (edit load): one visible input per code, and one
+  /// empty input when the product has none, so the section is always
+  /// usable.
+  void _setExtraBarcodeValues(Iterable<String> codes) {
+    _retiredExtraFields.addAll(_extraFields);
+    _extraFields.clear();
+    for (final code in codes) {
+      final value = code.trim();
+      if (value.isNotEmpty) _newExtraField(value);
+    }
+    if (_extraFields.isEmpty) _newExtraField();
+  }
+
+  /// `+ Add Barcode`: a new empty input of its own, focused for typing.
+  void _addExtraField() {
+    final field = _newExtraField();
+    setState(() => _barcodeError = null);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) field.focusNode.requestFocus();
+    });
+  }
+
+  void _removeExtraField(_SecondaryBarcodeField field) {
+    final index = _extraFields.indexOf(field);
+    if (index < 0) return;
+    setState(() {
+      _extraFields.removeAt(index);
+      _retiredExtraFields.add(field);
+      // The section always keeps one visible input — a lone heading is what
+      // made the feature look missing in the running app.
+      if (_extraFields.isEmpty) _newExtraField();
+      _barcodeError = null;
+    });
+    // Focus never drops on the dialog scope after a row disappears: the
+    // nearest remaining secondary input takes it (the Remove button that
+    // was clicked is gone with the row).
+    final target = _extraFields.isEmpty
+        ? null
+        : _extraFields[index.clamp(0, _extraFields.length - 1)];
+    (target?.focusNode ?? _barcodeFocus).requestFocus();
+  }
+
+  /// Register [code] as the main barcode (only while that field is still
+  /// empty) or fill the first empty secondary input; when every input is
+  /// already filled a NEW input is appended. A code that is already present
+  /// — the main one included — is ignored: nothing is duplicated, cleared
+  /// or overwritten.
+  void _registerBarcode(String code) {
+    final value = code.trim();
+    if (value.isEmpty) return;
+    if (value == _barcode.text.trim()) return;
+    if (_extraBarcodeValues.contains(value)) return;
+    if (_barcode.text.trim().isEmpty) {
+      _barcode.value = TextEditingValue(
+        text: value,
+        selection: TextSelection.collapsed(offset: value.length),
+      );
+      return;
+    }
+    for (final field in _extraFields) {
+      if (field.controller.text.trim().isEmpty) {
+        field.controller.value = TextEditingValue(
+          text: value,
+          selection: TextSelection.collapsed(offset: value.length),
+        );
+        return;
+      }
+    }
+    _newExtraField(value);
+  }
+
+  List<FocusNode> get _allFocusNodes => <FocusNode>[
+    _nameFocus,
+    _barcodeFocus,
+    _skuFocus,
+    _unitFocus,
+    _categoryFocus,
+    _priceFocus,
+    _costFocus,
+    _quantityFocus,
+    _thresholdFocus,
+    _wholesalePriceFocus,
+    _wholesaleMinQtyFocus,
+    _vatFocus,
+    _descriptionFocus,
+    _expiryDateFocus,
+  ];
+
+  /// Visual order of the inputs — the exact list Up/Down walk. A
+  /// conditional field is listed only while it is rendered, so a hidden
+  /// field can never become a destination.
+  List<FocusNode> _navigationOrder({required bool canSeeCost}) => <FocusNode>[
+    _nameFocus,
+    _barcodeFocus,
+    _skuFocus,
+    // Every secondary-barcode input is its own stop, in visual order.
+    for (final field in _extraFields) field.focusNode,
+    _unitFocus,
+    _categoryFocus,
+    _priceFocus,
+    if (canSeeCost) _costFocus,
+    _quantityFocus,
+    _thresholdFocus,
+    _wholesalePriceFocus,
+    _wholesaleMinQtyFocus,
+    _vatFocus,
+    _descriptionFocus,
+    _expiryDateFocus,
+  ];
 
   @override
   void dispose() {
@@ -284,12 +528,32 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
     _wholesaleMinQty.dispose();
     _description.dispose();
     _expiryDate.dispose();
+    for (final node in _allFocusNodes) {
+      node.dispose();
+    }
+    for (final field in <_SecondaryBarcodeField>[
+      ..._retiredExtraFields,
+      ..._extraFields,
+    ]) {
+      field.dispose();
+    }
     super.dispose();
   }
 
   String? _validate() {
     final loc = ref.read(localeProvider).flutterLocale.languageCode;
     if (_name.text.trim().isEmpty) return AppStrings.t('name', loc);
+    // Barcodes: one role per code, at most 50 characters each (the column
+    // width the POS compares against). The list itself is de-duplicated on
+    // entry, so only the main/extra overlap needs a guard here.
+    final mainBarcode = _barcode.text.trim();
+    final extras = _extraBarcodeValues;
+    if (mainBarcode.length > 50 ||
+        extras.any((code) => code.length > 50) ||
+        (mainBarcode.isNotEmpty && extras.contains(mainBarcode)) ||
+        extras.toSet().length != extras.length) {
+      return AppStrings.t('barcode_invalid', loc);
+    }
     final price = num.tryParse(_price.text.trim());
     if (price == null || price < 0) return '${AppStrings.t('price', loc)} ≥ 0';
     for (final pair in [
@@ -350,6 +614,10 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
     return {
       'name': _name.text.trim(),
       if (nonEmpty(_barcode) != null) 'barcode': nonEmpty(_barcode),
+      // Additional barcodes: the COMPLETE set ([] clears them all). On
+      // edit it travels only when the existing set loaded successfully.
+      if (!_isEdit || _barcodesLoaded)
+        'barcodes': List<String>.of(_extraBarcodeValues),
       if (nonEmpty(_sku) != null) 'sku': nonEmpty(_sku),
       'unit': _unit,
       'price': _price.text.trim(),
@@ -368,16 +636,13 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
       'low_stock_threshold': _threshold.text.trim().isEmpty
           ? '5'
           : _threshold.text.trim(),
-      if (nonEmpty(_description) != null)
-        'description': nonEmpty(_description),
+      if (nonEmpty(_description) != null) 'description': nonEmpty(_description),
       if (image != null && image.isNotEmpty) 'image_path': image,
       if (nonEmpty(_expiryDate) != null) 'expiry_date': nonEmpty(_expiryDate),
       if (_categoryId != null) 'category_id': _categoryId,
       // Create mode only: staged children ride along for atomic create.
       if (!_isEdit) ...{
-        'variants': [
-          for (final v in _stagedVariants) _variantPayload(v),
-        ],
+        'variants': [for (final v in _stagedVariants) _variantPayload(v)],
         'selling_units': [
           for (final u in _stagedSellingUnits) _sellingUnitPayload(u),
         ],
@@ -389,33 +654,30 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
   }
 
   static Map<String, dynamic> _variantPayload(VariantModel v) => {
-        'name': v.name,
-        if (v.barcode != null && v.barcode!.trim().isNotEmpty)
-          'barcode': v.barcode,
-        if (v.sku != null && v.sku!.trim().isNotEmpty) 'sku': v.sku,
-        if (v.price != null) 'price': v.price,
-        if (v.cost != null) 'cost': v.cost,
-        'quantity': v.quantity,
-      };
+    'name': v.name,
+    if (v.barcode != null && v.barcode!.trim().isNotEmpty) 'barcode': v.barcode,
+    if (v.sku != null && v.sku!.trim().isNotEmpty) 'sku': v.sku,
+    if (v.price != null) 'price': v.price,
+    if (v.cost != null) 'cost': v.cost,
+    'quantity': v.quantity,
+  };
 
   static Map<String, dynamic> _sellingUnitPayload(SellingUnitModel u) => {
-        'name': u.name,
-        'unit_type': u.unitType,
-        'multiplier': u.multiplier,
-        if (u.barcode != null && u.barcode!.trim().isNotEmpty)
-          'barcode': u.barcode,
-        'selling_price': u.sellingPrice,
-        'is_base_unit': u.isBaseUnit,
-      };
+    'name': u.name,
+    'unit_type': u.unitType,
+    'multiplier': u.multiplier,
+    if (u.barcode != null && u.barcode!.trim().isNotEmpty) 'barcode': u.barcode,
+    'selling_price': u.sellingPrice,
+    'is_base_unit': u.isBaseUnit,
+  };
 
   static Map<String, dynamic> _purchaseUnitPayload(PurchaseUnitModel u) => {
-        'name': u.name,
-        'unit_type': u.unitType,
-        'multiplier': u.multiplier,
-        if (u.barcode != null && u.barcode!.trim().isNotEmpty)
-          'barcode': u.barcode,
-        'is_default': u.isDefault,
-      };
+    'name': u.name,
+    'unit_type': u.unitType,
+    'multiplier': u.multiplier,
+    if (u.barcode != null && u.barcode!.trim().isNotEmpty) 'barcode': u.barcode,
+    'is_default': u.isDefault,
+  };
 
   String _stagedId(String prefix) => 'staged-$prefix-${++_stagedSeq}';
 
@@ -453,27 +715,11 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
 
   /// Enter on any single-line field runs the SAME save as the button.
   ///
-  /// Root cause of the missing keyboard save: `DefaultTextEditingShortcuts`
-  /// maps a hardware Enter to `DoNothingAndStopPropagationTextIntent` on
-  /// desktop ("these keys should go to the IME"), so a focused field never
-  /// turns Enter into `onSubmitted` and the dialog — which only ever had an
-  /// `onSubmitted`-less Save button — simply ignored the key. A
-  /// dialog-level shortcut cannot fix that, because the field's own
-  /// shortcut map is consulted first.
-  ///
-  /// So each single-line field is wrapped by [_enterSubmits], whose
-  /// `CallbackShortcuts` sits closer to the field than Flutter's default
-  /// map and therefore wins. `onSubmitted` stays for the IME path (mobile /
-  /// on-screen "done"); both funnel into `_submit`, which refuses to run
-  /// twice, so one Enter can never become two products.
+  /// Deliberately per-field rather than around the whole form: the multiline
+  /// description must keep Enter for its own editing, and the dropdowns must
+  /// keep Enter for opening/confirming their menu.
   void _submitFromField() => _submit();
 
-  /// One single-line field + "Enter saves", for that field only.
-  ///
-  /// Deliberately per-field rather than around the whole form: the
-  /// multiline description must keep Enter for its own editing, and the
-  /// dropdowns must keep Enter for opening/confirming their menu, so
-  /// neither can submit by accident.
   Widget _enterSubmits(Widget field) => CallbackShortcuts(
         bindings: <ShortcutActivator, VoidCallback>{
           const SingleActivator(LogicalKeyboardKey.enter): _submitFromField,
@@ -543,7 +789,8 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
     // the field empty. Show it, so the code is on screen (and on the paper
     // label) the moment the product exists instead of being invisible.
     final generatedBarcode = !_isEdit ? (created?.barcode ?? '').trim() : '';
-    final barcodeWasTyped = widget.barcode != null && widget.barcode!.isNotEmpty;
+    final barcodeWasTyped =
+        widget.barcode != null && widget.barcode!.isNotEmpty;
     final announceBarcode =
         generatedBarcode.isNotEmpty && _barcode.text.trim().isEmpty &&
             !barcodeWasTyped;
@@ -599,302 +846,329 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
 
     return AlertDialog(
       key: const Key('product-form-dialog'),
-      title: Text(
-        AppStrings.t(_isEdit ? 'edit_product' : 'add_product', loc),
-      ),
+      title: Text(AppStrings.t(_isEdit ? 'edit_product' : 'add_product', loc)),
       content: SizedBox(
         width: 560,
         child: LayoutBuilder(
           builder: (context, constraints) {
             final narrow = constraints.maxWidth < 480;
-            return SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _sectionHeader(
-                    theme,
-                    AppStrings.t('product_information', loc),
-                  ),
-                  const SizedBox(height: 8),
-                  _enterSubmits(
-                    TextField(
-                      key: const Key('product-name-field'),
-                      controller: _name,
-                      decoration: InputDecoration(
-                        labelText: AppStrings.t('name', loc),
-                      ),
-                      autofocus: true,
+            return FormArrowNavigation(
+              order: _navigationOrder(canSeeCost: canSeeCost),
+              // A read-only field stays clickable and copyable, but Up/Down
+              // must not stop on it ("skip non-editable fields").
+              skip: quantityReadOnly
+                  ? <FocusNode>{_quantityFocus}
+                  : const <FocusNode>{},
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _sectionHeader(
+                      theme,
+                      AppStrings.t('product_information', loc),
+                    ),
+                    const SizedBox(height: 8),
+                    _enterSubmits(
+  TextField(
+                        key: const Key('product-name-field'),
+                        controller: _name,
+                        focusNode: _nameFocus,
+                        decoration: InputDecoration(
+                          labelText: AppStrings.t('name', loc),
+                        ),
+                        autofocus: true,
+                      
                       textInputAction: TextInputAction.done,
                       onSubmitted: (_) => _submitFromField(),
                     ),
-                  ),
-                  const SizedBox(height: 12),
-                  _fieldRow(
-                    narrow: narrow,
-                    children: [
-                      // A wedge scan's Enter terminator is claimed by the
-                      // scanner gateway before this field sees it, so only a
-                      // human Enter saves.
-                      _enterSubmits(
-                        TextField(
-                          key: const Key('product-barcode-field'),
-                          controller: _barcode,
-                          decoration: InputDecoration(
-                            labelText: AppStrings.t('barcode', loc),
-                          ),
-                          textInputAction: TextInputAction.done,
-                          onSubmitted: (_) => _submitFromField(),
-                        ),
-                      ),
-                      _enterSubmits(
-                        TextField(
-                          controller: _sku,
-                          decoration: InputDecoration(
-                            labelText: AppStrings.t('sku', loc),
-                          ),
-                          textInputAction: TextInputAction.done,
-                          onSubmitted: (_) => _submitFromField(),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  _fieldRow(
-                    narrow: narrow,
-                    children: [
-                      DropdownButtonFormField<String>(
-                        key: const Key('product-unit-field'),
-                        initialValue: _unit,
-                        decoration: InputDecoration(
-                          labelText: AppStrings.t('unit', loc),
-                        ),
-                        items: [
-                          for (final u in kProductUnits)
-                            DropdownMenuItem(
-                              value: u,
-                              child: Text(AppStrings.unitLabel(u, loc)),
-                            ),
-                        ],
-                        onChanged: (v) {
-                          if (v != null) setState(() => _unit = v);
-                        },
-                      ),
-                      DropdownButtonFormField<String?>(
-                        key: const Key('product-category-field'),
-                        initialValue: _categoryId,
-                        decoration: InputDecoration(
-                          labelText: AppStrings.t('category', loc),
-                        ),
-                        items: [
-                          DropdownMenuItem<String?>(
-                            value: null,
-                            child: Text(AppStrings.t('no_category', loc)),
-                          ),
-                          for (final c in categories)
-                            DropdownMenuItem<String?>(
-                              value: c.id,
-                              child: Text(c.name),
-                            ),
-                        ],
-                        onChanged: (v) => setState(() => _categoryId = v),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  _sectionHeader(theme, AppStrings.t('pricing', loc)),
-                  const SizedBox(height: 8),
-                  _fieldRow(
-                    narrow: narrow,
-                    children: [
-                      _enterSubmits(
-                        TextField(
-                          key: const Key('product-price-field'),
-                          controller: _price,
-                          keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true,
-                          ),
-                          decoration: InputDecoration(
-                            labelText: AppStrings.t('price', loc),
-                          ),
-                          textInputAction: TextInputAction.done,
-                          onSubmitted: (_) => _submitFromField(),
-                        ),
-                      ),
-                      if (canSeeCost)
+                    ),
+                    const SizedBox(height: 12),
+                    _fieldRow(
+                      narrow: narrow,
+                      children: [
                         _enterSubmits(
-                          TextField(
-                            key: const Key('product-cost-field'),
-                            controller: _cost,
-                            keyboardType:
-                                const TextInputType.numberWithOptions(
-                                  decimal: true,
-                                ),
+  TextField(
+                            key: const Key('product-barcode-field'),
+                            controller: _barcode,
+                            focusNode: _barcodeFocus,
                             decoration: InputDecoration(
-                              labelText: AppStrings.t('cost', loc),
+                              labelText: AppStrings.t('main_barcode', loc),
                             ),
+                          
+                          textInputAction: TextInputAction.done,
+                          onSubmitted: (_) => _submitFromField(),
+                        ),
+                        ),
+                        _enterSubmits(
+  TextField(
+                            key: const Key('product-sku-field'),
+                            controller: _sku,
+                            focusNode: _skuFocus,
+                            decoration: InputDecoration(
+                              labelText: AppStrings.t('sku', loc),
+                            ),
+                          
+                          textInputAction: TextInputAction.done,
+                          onSubmitted: (_) => _submitFromField(),
+                        ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    _additionalBarcodesSection(loc),
+                    const SizedBox(height: 12),
+                    _fieldRow(
+                      narrow: narrow,
+                      children: [
+                        DropdownButtonFormField<String>(
+                          key: const Key('product-unit-field'),
+                          focusNode: _unitFocus,
+                          initialValue: _unit,
+                          decoration: InputDecoration(
+                            labelText: AppStrings.t('unit', loc),
+                          ),
+                          items: [
+                            for (final u in kProductUnits)
+                              DropdownMenuItem(
+                                value: u,
+                                child: Text(AppStrings.unitLabel(u, loc)),
+                              ),
+                          ],
+                          onChanged: (v) {
+                            if (v != null) setState(() => _unit = v);
+                          },
+                        ),
+                        DropdownButtonFormField<String?>(
+                          key: const Key('product-category-field'),
+                          focusNode: _categoryFocus,
+                          initialValue: _categoryId,
+                          decoration: InputDecoration(
+                            labelText: AppStrings.t('category', loc),
+                          ),
+                          items: [
+                            DropdownMenuItem<String?>(
+                              value: null,
+                              child: Text(AppStrings.t('no_category', loc)),
+                            ),
+                            for (final c in categories)
+                              DropdownMenuItem<String?>(
+                                value: c.id,
+                                child: Text(c.name),
+                              ),
+                          ],
+                          onChanged: (v) => setState(() => _categoryId = v),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    _sectionHeader(theme, AppStrings.t('pricing', loc)),
+                    const SizedBox(height: 8),
+                    _fieldRow(
+                      narrow: narrow,
+                      children: [
+                        _enterSubmits(
+  TextField(
+                            key: const Key('product-price-field'),
+                            controller: _price,
+                            focusNode: _priceFocus,
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
+                            decoration: InputDecoration(
+                              labelText: AppStrings.t('price', loc),
+                            ),
+                          
+                          textInputAction: TextInputAction.done,
+                          onSubmitted: (_) => _submitFromField(),
+                        ),
+                        ),
+                        if (canSeeCost)
+                          _enterSubmits(
+  TextField(
+                              key: const Key('product-cost-field'),
+                              controller: _cost,
+                              focusNode: _costFocus,
+                              keyboardType: const TextInputType.numberWithOptions(
+                                decimal: true,
+                              ),
+                              decoration: InputDecoration(
+                                labelText: AppStrings.t('cost', loc),
+                              ),
+                            
                             textInputAction: TextInputAction.done,
                             onSubmitted: (_) => _submitFromField(),
                           ),
-                        )
-                      else
-                        const SizedBox.shrink(),
+                          )
+                        else
+                          const SizedBox.shrink(),
+                      ],
+                    ),
+                    if (canSeeCost) ...[
+                      const SizedBox(height: 12),
+                      _profitMarkupRow(theme, loc),
                     ],
-                  ),
-                  if (canSeeCost) ...[
                     const SizedBox(height: 12),
-                    _profitMarkupRow(theme, loc),
-                  ],
-                  const SizedBox(height: 12),
-                  _fieldRow(
-                    narrow: narrow,
-                    children: [
-                      _enterSubmits(
-                        TextField(
-                          key: const Key('product-quantity-field'),
-                          controller: _quantity,
-                          readOnly: quantityReadOnly,
-                          keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true,
-                          ),
-                          decoration: InputDecoration(
-                            labelText: AppStrings.t('quantity', loc),
-                            helperText: quantityReadOnly
-                                ? AppStrings.t('quantity_readonly', loc)
-                                : null,
-                          ),
-                          textInputAction: TextInputAction.done,
-                          onSubmitted: (_) => _submitFromField(),
-                        ),
-                      ),
-                      _enterSubmits(
-                        TextField(
-                          controller: _threshold,
-                          keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true,
-                          ),
-                          decoration: InputDecoration(
-                            labelText:
-                                AppStrings.t('low_stock_threshold', loc),
-                          ),
-                          textInputAction: TextInputAction.done,
-                          onSubmitted: (_) => _submitFromField(),
-                        ),
-                      ),
-                    ],
-                  ),
-                  if (quantityReadOnly) ...[
-                    const SizedBox(height: 4),
-                    Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      child: TextButton.icon(
-                        key: const Key('product-quantity-open-stock'),
-                        onPressed: _goToStock,
-                        icon: const Icon(Icons.inventory_2_outlined, size: 18),
-                        label: Text(AppStrings.t('adjust_stock', loc)),
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 16),
-                  _sectionHeader(theme, AppStrings.t('wholesale', loc)),
-                  const SizedBox(height: 8),
-                  _fieldRow(
-                    narrow: narrow,
-                    children: [
-                      _enterSubmits(
-                        TextField(
-                          key: const Key('product-wholesale-price-field'),
-                          controller: _wholesalePrice,
-                          keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true,
-                          ),
-                          decoration: InputDecoration(
-                            labelText: AppStrings.t('wholesale_price', loc),
-                          ),
-                          textInputAction: TextInputAction.done,
-                          onSubmitted: (_) => _submitFromField(),
-                        ),
-                      ),
-                      _enterSubmits(
-                        TextField(
-                          key: const Key('product-wholesale-min-qty-field'),
-                          controller: _wholesaleMinQty,
-                          keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true,
-                          ),
-                          decoration: InputDecoration(
-                            labelText: AppStrings.t('wholesale_min_qty', loc),
-                          ),
-                          textInputAction: TextInputAction.done,
-                          onSubmitted: (_) => _submitFromField(),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  _fieldRow(
-                    narrow: narrow,
-                    children: [
-                      // Phase 17 TVA — a closed set, never a free-typed
-                      // percentage (the API rejects anything outside it).
-                      DropdownButtonFormField<int>(
-                        key: const Key('product-vat-rate-field'),
-                        initialValue: _vatRate,
-                        decoration: InputDecoration(
-                          labelText: AppStrings.t('vat_rate', loc),
-                        ),
-                        items: [
-                          for (final rate in kVatRates)
-                            DropdownMenuItem(
-                              value: rate,
-                              child: Text('$rate %'),
+                    _fieldRow(
+                      narrow: narrow,
+                      children: [
+                        _enterSubmits(
+  TextField(
+                            key: const Key('product-quantity-field'),
+                            controller: _quantity,
+                            focusNode: _quantityFocus,
+                            readOnly: quantityReadOnly,
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
                             ),
-                        ],
-                        onChanged: (v) {
-                          if (v != null) setState(() => _vatRate = v);
-                        },
+                            decoration: InputDecoration(
+                              labelText: AppStrings.t('quantity', loc),
+                              helperText: quantityReadOnly
+                                  ? AppStrings.t('quantity_readonly', loc)
+                                  : null,
+                            ),
+                          
+                          textInputAction: TextInputAction.done,
+                          onSubmitted: (_) => _submitFromField(),
+                        ),
+                        ),
+                        _enterSubmits(
+  TextField(
+                          key: const Key('product-threshold-field'),
+                            controller: _threshold,
+                            focusNode: _thresholdFocus,
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
+                            decoration: InputDecoration(
+                              labelText: AppStrings.t('low_stock_threshold', loc),
+                            ),
+                          
+                          textInputAction: TextInputAction.done,
+                          onSubmitted: (_) => _submitFromField(),
+                        ),
+                        ),
+                      ],
+                    ),
+                    if (quantityReadOnly) ...[
+                      const SizedBox(height: 4),
+                      Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: TextButton.icon(
+                          key: const Key('product-quantity-open-stock'),
+                          onPressed: _goToStock,
+                          icon: const Icon(
+                            Icons.inventory_2_outlined,
+                            size: 18,
+                          ),
+                          label: Text(AppStrings.t('adjust_stock', loc)),
+                        ),
                       ),
-                      const SizedBox.shrink(),
                     ],
-                  ),
-                  const SizedBox(height: 16),
-                  _sectionHeader(
-                    theme,
-                    AppStrings.t('additional_information', loc),
-                  ),
-                  const SizedBox(height: 8),
-                  // Multiline on purpose: Enter here is a newline, never a
-                  // save — the only field where the keyboard keeps its
-                  // editing meaning.
-                  TextField(
-                    controller: _description,
-                    maxLines: 2,
-                    decoration: InputDecoration(
-                      labelText: AppStrings.t('description', loc),
+                    const SizedBox(height: 16),
+                    _sectionHeader(theme, AppStrings.t('wholesale', loc)),
+                    const SizedBox(height: 8),
+                    _fieldRow(
+                      narrow: narrow,
+                      children: [
+                        _enterSubmits(
+  TextField(
+                            key: const Key('product-wholesale-price-field'),
+                            controller: _wholesalePrice,
+                            focusNode: _wholesalePriceFocus,
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
+                            decoration: InputDecoration(
+                              labelText: AppStrings.t('wholesale_price', loc),
+                            ),
+                          
+                          textInputAction: TextInputAction.done,
+                          onSubmitted: (_) => _submitFromField(),
+                        ),
+                        ),
+                        _enterSubmits(
+  TextField(
+                            key: const Key('product-wholesale-min-qty-field'),
+                            controller: _wholesaleMinQty,
+                            focusNode: _wholesaleMinQtyFocus,
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
+                            decoration: InputDecoration(
+                              labelText: AppStrings.t('wholesale_min_qty', loc),
+                            ),
+                          
+                          textInputAction: TextInputAction.done,
+                          onSubmitted: (_) => _submitFromField(),
+                        ),
+                        ),
+                      ],
                     ),
-                  ),
-                  const SizedBox(height: 12),
-                  _enterSubmits(
-                    TextField(
-                      controller: _expiryDate,
-                      decoration: InputDecoration(
-                        labelText:
-                            '${AppStrings.t('expiry_date', loc)} (YYYY-MM-DD)',
-                      ),
-                      textInputAction: TextInputAction.done,
-                      onSubmitted: (_) => _submitFromField(),
+                    const SizedBox(height: 12),
+                    _fieldRow(
+                      narrow: narrow,
+                      children: [
+                        // Phase 17 TVA — a closed set, never a free-typed
+                        // percentage (the API rejects anything outside it).
+                        DropdownButtonFormField<int>(
+                          key: const Key('product-vat-rate-field'),
+                          focusNode: _vatFocus,
+                          initialValue: _vatRate,
+                          decoration: InputDecoration(
+                            labelText: AppStrings.t('vat_rate', loc),
+                          ),
+                          items: [
+                            for (final rate in kVatRates)
+                              DropdownMenuItem(
+                                value: rate,
+                                child: Text('$rate %'),
+                              ),
+                          ],
+                          onChanged: (v) {
+                            if (v != null) setState(() => _vatRate = v);
+                          },
+                        ),
+                        const SizedBox.shrink(),
+                      ],
                     ),
-                  ),
-                  const SizedBox(height: 16),
-                  _sectionHeader(theme, AppStrings.t('product_image', loc)),
-                  const SizedBox(height: 8),
-                    _imageSection(loc),
-                    // Phase 6 — variants (create stages locally; edit loads via API)
                     const SizedBox(height: 16),
                     _sectionHeader(
                       theme,
-                      AppStrings.t('manage_variants', loc),
+                      AppStrings.t('additional_information', loc),
                     ),
+                    const SizedBox(height: 8),
+                    TextField(
+                    key: const Key('product-description-field'),
+                      controller: _description,
+                      focusNode: _descriptionFocus,
+                      maxLines: 2,
+                      decoration: InputDecoration(
+                        labelText: AppStrings.t('description', loc),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    _enterSubmits(
+  TextField(
+                      key: const Key('product-expiry-field'),
+                        controller: _expiryDate,
+                        focusNode: _expiryDateFocus,
+                        decoration: InputDecoration(
+                          labelText:
+                              '${AppStrings.t('expiry_date', loc)} (YYYY-MM-DD)',
+                        ),
+                      
+                      textInputAction: TextInputAction.done,
+                      onSubmitted: (_) => _submitFromField(),
+                    ),
+                    ),
+                    const SizedBox(height: 16),
+                    _sectionHeader(theme, AppStrings.t('product_image', loc)),
+                    const SizedBox(height: 8),
+                    _imageSection(loc),
+                    // Phase 6 — variants (create stages locally; edit loads via API)
+                    const SizedBox(height: 16),
+                    _sectionHeader(theme, AppStrings.t('manage_variants', loc)),
                     const SizedBox(height: 8),
                     _variantsSection(
                       loc,
@@ -933,15 +1207,16 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
                       canUpdate: canUpdate,
                       canArchive: canArchive,
                     ),
-                  if (_error != null) ...[
-                    const SizedBox(height: 12),
-                    Text(
-                      _error!,
-                      key: const Key('product-form-error'),
-                      style: TextStyle(color: theme.colorScheme.error),
-                    ),
+                    if (_error != null) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        _error!,
+                        key: const Key('product-form-error'),
+                        style: TextStyle(color: theme.colorScheme.error),
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
             );
           },
@@ -972,8 +1247,7 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
   /// divide by zero, the same rule the pack form applies to its
   /// estimated margin.
   Widget _profitMarkupRow(ThemeData theme, String loc) {
-    final (profit, markup) =
-        productFormProfitMarkup(_price.text, _cost.text);
+    final (profit, markup) = productFormProfitMarkup(_price.text, _cost.text);
 
     final cs = theme.colorScheme;
     Widget block(String key, String label, String value, {Color? color}) {
@@ -1000,8 +1274,9 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
       );
     }
 
-    final profitColor =
-        profit != null && profit.startsWith('-') ? cs.error : cs.primary;
+    final profitColor = profit != null && profit.startsWith('-')
+        ? cs.error
+        : cs.primary;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
@@ -1114,10 +1389,9 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
                               );
                             });
                           } else if (result == true && pid != null) {
-                            ref.read(variantsProvider.notifier).load(
-                                  pid,
-                                  includeArchived: true,
-                                );
+                            ref
+                                .read(variantsProvider.notifier)
+                                .load(pid, includeArchived: true);
                           }
                         },
                   icon: const Icon(Icons.add, size: 18),
@@ -1185,10 +1459,9 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
                           variant: v,
                         );
                         if (ok == true && pid != null && mounted) {
-                          ref.read(variantsProvider.notifier).load(
-                                pid,
-                                includeArchived: true,
-                              );
+                          ref
+                              .read(variantsProvider.notifier)
+                              .load(pid, includeArchived: true);
                         }
                       },
                     ),
@@ -1240,9 +1513,7 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
                       tooltip: AppStrings.t('delete', loc),
                       icon: const Icon(Icons.close, size: 18),
                       onPressed: () => setState(
-                        () => _stagedVariants.removeWhere(
-                          (x) => x.id == v.id,
-                        ),
+                        () => _stagedVariants.removeWhere((x) => x.id == v.id),
                       ),
                     ),
                 ],
@@ -1301,18 +1572,17 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
                                   unitType: '${result['unit_type'] ?? 'piece'}',
                                   multiplier: '${result['multiplier'] ?? '1'}',
                                   barcode: result['barcode'] as String?,
-                                  sellingPrice:
-                                      result['selling_price']?.toString(),
+                                  sellingPrice: result['selling_price']
+                                      ?.toString(),
                                   isBaseUnit:
                                       result['is_base_unit'] as bool? ?? false,
                                 ),
                               );
                             });
                           } else if (result == true && pid != null) {
-                            ref.read(sellingUnitsProvider.notifier).load(
-                                  pid,
-                                  includeArchived: true,
-                                );
+                            ref
+                                .read(sellingUnitsProvider.notifier)
+                                .load(pid, includeArchived: true);
                           }
                         },
                   icon: const Icon(Icons.add, size: 18),
@@ -1379,10 +1649,9 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
                           canCreateBaseUnit: !hasBase,
                         );
                         if (ok == true && pid != null && mounted) {
-                          ref.read(sellingUnitsProvider.notifier).load(
-                                pid,
-                                includeArchived: true,
-                              );
+                          ref
+                              .read(sellingUnitsProvider.notifier)
+                              .load(pid, includeArchived: true);
                         }
                       },
                     ),
@@ -1488,10 +1757,9 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
                     );
                   });
                 } else if (result == true && pid != null) {
-                  ref.read(purchaseUnitsProvider.notifier).load(
-                        pid,
-                        includeArchived: true,
-                      );
+                  ref
+                      .read(purchaseUnitsProvider.notifier)
+                      .load(pid, includeArchived: true);
                 }
               },
               icon: const Icon(Icons.add, size: 18),
@@ -1549,10 +1817,9 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
                           unit: u,
                         );
                         if (ok == true && pid != null && mounted) {
-                          ref.read(purchaseUnitsProvider.notifier).load(
-                                pid,
-                                includeArchived: true,
-                              );
+                          ref
+                              .read(purchaseUnitsProvider.notifier)
+                              .load(pid, includeArchived: true);
                         }
                       },
                     ),
@@ -1618,9 +1885,9 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
 
   void _showArchiveSnack(String loc, String messageKey) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(AppStrings.t(messageKey, loc))),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(AppStrings.t(messageKey, loc))));
   }
 
   /// Confirmation gate for permanent (hard) deletion — the record is
@@ -1663,10 +1930,7 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
   }
 
   /// Two-column field row on wide dialogs; stacks vertically when narrow.
-  Widget _fieldRow({
-    required bool narrow,
-    required List<Widget> children,
-  }) {
+  Widget _fieldRow({required bool narrow, required List<Widget> children}) {
     if (narrow) {
       return Column(
         mainAxisSize: MainAxisSize.min,
@@ -1683,6 +1947,82 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
         for (var i = 0; i < children.length; i++) ...[
           if (i > 0) const SizedBox(width: 12),
           Expanded(child: children[i]),
+        ],
+      ],
+    );
+  }
+
+  /// Additional (secondary) barcodes: ONE always-visible input per code,
+  /// each with its own Remove action, plus a `+ Add Barcode` action. The
+  /// main barcode above is never listed or modified here — it keeps its own
+  /// field and label.
+  ///
+  /// The section is rendered even with no secondary code yet (one empty
+  /// input), so it can be seen and used without opening another dialog. The
+  /// inputs are part of Up/Down navigation — see [_navigationOrder].
+  Widget _additionalBarcodesSection(String loc) {
+    final theme = Theme.of(context);
+    final label = AppStrings.t('secondary_barcode', loc);
+    return Column(
+      key: const Key('product-additional-barcodes'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          AppStrings.t('additional_barcodes', loc),
+          style: theme.textTheme.labelLarge?.copyWith(
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const SizedBox(height: 6),
+        for (var i = 0; i < _extraFields.length; i++)
+          Padding(
+            key: Key('product-barcode-row-${_extraFields[i].id}'),
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Expanded(
+                  child: TextField(
+                    key: Key(
+                      'product-extra-barcode-field-${_extraFields[i].id}',
+                    ),
+                    controller: _extraFields[i].controller,
+                    focusNode: _extraFields[i].focusNode,
+                    decoration: InputDecoration(
+                      labelText: '$label ${i + 1}',
+                      isDense: true,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                IconButton(
+                  key: Key('product-barcode-remove-${_extraFields[i].id}'),
+                  tooltip: AppStrings.t('remove_barcode', loc),
+                  icon: const Icon(Icons.delete_outline, size: 20),
+                  onPressed: () => _removeExtraField(_extraFields[i]),
+                ),
+              ],
+            ),
+          ),
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: TextButton.icon(
+            key: const Key('product-add-barcode-button'),
+            onPressed: _addExtraField,
+            icon: const Icon(Icons.add, size: 18),
+            label: Text(AppStrings.t('add_barcode', loc)),
+          ),
+        ),
+        if (_barcodeError != null) ...[
+          const SizedBox(height: 4),
+          Text(
+            _barcodeError!,
+            key: const Key('product-barcode-error'),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.error,
+            ),
+          ),
         ],
       ],
     );

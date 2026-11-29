@@ -236,6 +236,11 @@ Future<String?> readLocalBackendBaseUrl() async {
 /// otherwise the single-PC default (the launcher-published local endpoint
 /// when present, else `AppConstants.defaultServerBaseUrl`).
 Future<String> initialBaseUrl() async {
+  // An explicit dev override wins over discovery/stored pairing: it exists
+  // only to point a source build at a dev backend (empty in release).
+  if (AppConstants.serverBaseUrlOverride.isNotEmpty) {
+    return AppConstants.serverBaseUrlOverride;
+  }
   final link = await readServerLink();
   final url = link.url;
   if (url != null && url.isNotEmpty) return url;

@@ -28,6 +28,7 @@ from typing import Any, Protocol
 
 from service.errors import (
     AdminNotAllowlistedError,
+    ApiError,
     AppCheckRequiredError,
     SigningKeyError,
     UnauthorizedError,
@@ -263,7 +264,7 @@ def authenticate_admin(
     token = bearer_token(authorization)
     try:
         claims = verifier.verify_id_token(token)
-    except UnauthorizedError:
+    except ApiError:
         raise
     except Exception as exc:
         raise UnauthorizedError("the presented credentials are not valid") from exc
@@ -285,6 +286,8 @@ def authenticate_admin(
             )
         try:
             verifier.verify_app_check_token(app_check_header)
+        except SigningKeyError:
+            raise
         except Exception as exc:
             raise AppCheckRequiredError(
                 "the App Check token is not valid"

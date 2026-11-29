@@ -44,7 +44,7 @@ Evidence:
 | `installer/setup.iss` (17 KB) | Inno Setup script: file copy, venv creation, offline pip install, provisioning, `run_production.py --check` health gate, VC++ redist, ACL grant, WinSW install+start, identity commit |
 | `new_app/backend/run_production.py` | Production launcher: requires `DATA_DIR`, provisions/loads secrets, assembles `DATABASE_URL`, publishes `supermarket_endpoint.json`, single worker, clean Ctrl+C/SIGBREAK exit codes |
 | `new_app/backend/winsw/SupermarketProBackend.xml` | Windows service definition (absolute paths, `Automatic` + delayed start, Ctrl+C stop, failure restarts, log redirection, dedicated account) |
-| `installer/build_installer.ps1` | Compiles `SupermarketPro-Setup-REHEARSAL.exe` / `SupermarketPro-Setup.exe` with SHA-256 + evidence log |
+| `installer/build_installer.ps1` | Compiles `KlickPOS-Setup-REHEARSAL.exe` / `KlickPOS-Setup.exe` with SHA-256 + evidence log |
 | `installer/rehearsal_harness.ps1` (35 KB) | End-to-end rehearsal of install/upgrade/uninstall in an isolated root |
 | `docs/R5_INSTALLER_DESIGN.md` (39 KB) | Design + verification record; ends "**PASS WITH LIMITATIONS**" |
 
@@ -164,7 +164,7 @@ Why it is the right fit for this product:
 - **MSIX** is a poor fit: packaged-service and per-machine PostgreSQL installs, driver prerequisites, custom ACLs and `Exec` of vendor installers are all restricted or awkward; MSIX also complicates the "installer runs as SYSTEM/admin" model and app-container filesystem assumptions.
 - **NSIS** could technically do it, but it lacks Inno's built-in wizard/logging/`[Code]` ergonomics and would mean rewriting a rehearsed, tested script for no gain.
 
-**Artefact names already defined:** `SupermarketPro-Setup.exe` (production), `SupermarketPro-Setup-REHEARSAL.exe` (rehearsal). **Missing for release:** Authenticode code signing of the `.exe` (and of `supermarket_pos.exe`), and a published checksum/manifest.
+**Artefact names already defined:** `KlickPOS-Setup.exe` (production), `KlickPOS-Setup-REHEARSAL.exe` (rehearsal). **Missing for release:** Authenticode code signing of the `.exe` (and of `supermarket_pos.exe`), and a published checksum/manifest.
 
 ### 9.10 What still has to be verified before calling the installer "releasable"
 
@@ -180,7 +180,7 @@ Why it is the right fit for this product:
 |---|---|---|---|
 | **P1** | **Blocker** | Remove/neutralise the real `.env` from anything that ships; confirm `.env` never entered git history; add `.env` to the staging exclusion test | `new_app/backend/.env` (real DB password). `customer_package.json` already forbids `.env`; staging must enforce it too. |
 | **P2** | **Blocker** | Add a reproducible build script that runs `flutter build windows --release`, verifies `supermarket_pos.exe`, and feeds `stage_payload.ps1` | No Flutter release build is automated today; the payload is staged from whatever exists in `build\`. |
-| **P3** | **Blocker** | Authenticode-sign `SupermarketPro-Setup.exe` and `supermarket_pos.exe`; add `signtool` step to `build_installer.ps1` | SmartScreen/UAC trust; unsigned per-machine installers are routinely blocked in the field. |
+| **P3** | **Blocker** | Authenticode-sign `KlickPOS-Setup.exe` and `supermarket_pos.exe`; add `signtool` step to `build_installer.ps1` | SmartScreen/UAC trust; unsigned per-machine installers are routinely blocked in the field. |
 | **P4** | **High** | Confirm the WinSW binary/version is staged, and that the `serviceaccount` block is completed with a real account or explicitly `NetworkService` | `winsw/SupermarketProBackend.xml` has the block, but the wrapper binary is not in the repo and the account choice affects ACLs. |
 | **P5** | **High** | Add a port-availability pre-flight (install time) and a typed bind-failure log at runtime | Avoid a service that silently restart-loops on a busy 8000/5432 (`run_production.py`, `setup.iss`). |
 | **P6** | **High** | Replace fixed absolute paths in the WinSW XML with installer-substituted values (or generate the XML during install) | H1: `setup.iss` copies the XML verbatim; any path change silently breaks the service. |

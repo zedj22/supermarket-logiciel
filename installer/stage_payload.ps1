@@ -164,7 +164,30 @@ $stageVendor  = Join-Path $OutDir 'vendor'
 
 # ── 3. copy ─────────────────────────────────────────────────────────────────
 Write-Host '[stage] copying backend (customer_package.json rules)...'
+# The manifest is loaded BEFORE the copy so it can drive the copy itself, not
+# only verify it afterwards. `exclude_paths` names files that must stay in the
+# development workspace (the staging public registry, needed by the isolated
+# staging workflow) but must never reach a customer payload. This is C-2 of the
+# Phase 0-A remediation: the staging key id must not become a trust anchor of
+# an official install.
+$manifest = Get-Content -LiteralPath $MANIFEST_SRC -Raw -Encoding UTF8 | ConvertFrom-Json
+$packageExcludes = @()
+if ($manifest.PSObject.Properties.Name -contains 'exclude_paths') {
+    $packageExcludes = @($manifest.exclude_paths)
+}
 Copy-Tree (Join-Path $BACKEND 'app') (Join-Path $stageBackend 'app')
+foreach ($rel in $packageExcludes) {
+    $excluded = Join-Path $stageBackend ($rel -replace '/', '\')
+    if (Test-Path -LiteralPath $excluded) {
+        Remove-Item -LiteralPath $excluded -Force
+        Write-Host "[stage] excluded from customer payload: $rel"
+    }
+    # Fail closed: the copy must not be able to leave the file behind for any
+    # reason (a different case, a future Copy-Tree change).
+    if (Test-Path -LiteralPath $excluded) {
+        throw "customer package exclusion failed: $rel is still in the staged payload"
+    }
+}
 foreach ($d in @('migrations', 'winsw')) {
     Copy-Tree (Join-Path $BACKEND $d) (Join-Path $stageBackend $d)
 }
@@ -200,7 +223,7 @@ Copy-One $InnoLicenseFile (Join-Path $stageVendor 'innosetup-license.txt')
 $pgZipName = 'postgresql-18.6-5-windows-x64-binaries.zip'
 # NOTE (size): the 385 MB binaries zip is a BUILD-TIME licence source only —
 # the installer never reads it (setup.iss installs the EDB .exe instead).
-# Shipping it added ~385 MB to every SupermarketPro-Setup.exe, so it is
+# Shipping it added ~385 MB to every KlickPOS-Setup.exe, so it is
 # extracted here and deliberately NOT copied into the staged payload.
 Copy-One $InstallNotesSrc (Join-Path $stageVendor 'INSTALL_NOTES.txt')
 if ($Mode -eq 'PRODUCTION') {
@@ -235,7 +258,7 @@ try {
 
 # ── 4. customer_package.json boundary verification on the staged tree ───────
 Write-Host '[stage] verifying customer_package.json boundary...'
-$manifest = Get-Content -LiteralPath $MANIFEST_SRC -Raw -Encoding UTF8 | ConvertFrom-Json
+# `$manifest` was loaded in step 3 (it drives the copy exclusions too).
 
 function Test-Excluded([string]$Rel, [string[]]$Patterns) {
     $name = Split-Path -Leaf $Rel

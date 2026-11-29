@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 <#
   R5 rehearsal harness - runs the ACTUAL compiled installer
-  SupermarketPro-Setup-REHEARSAL.exe against an isolated environment
+  KlickPOS-Setup-REHEARSAL.exe against an isolated environment
   (D:\R5Isolation only: isolated ports, isolated PostgreSQL cluster,
   never the development database, never Program Files, no UAC).
 
@@ -38,7 +38,7 @@ if ($IsolationRoot -ne 'D:\R5Isolation') {
     exit 2
 }
 
-$setupExe    = Join-Path $IsolationRoot 'build\SupermarketPro-Setup-REHEARSAL.exe'
+$setupExe    = Join-Path $IsolationRoot 'build\KlickPOS-Setup-REHEARSAL.exe'
 $appRoot     = Join-Path $IsolationRoot 'app'
 $dataRoot    = Join-Path $IsolationRoot 'data'
 $pgRoot      = Join-Path $IsolationRoot 'pg'

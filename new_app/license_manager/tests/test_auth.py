@@ -7,6 +7,7 @@ from dataclasses import replace
 import pytest
 
 from service.auth import StaticTokenVerifier
+from service.errors import SigningKeyError
 from testkit import APP_CHECK_TOKEN, HW_A, issue
 
 
@@ -173,3 +174,47 @@ def test_a_provider_failure_is_a_generic_401(client_factory, settings):
     assert "internal project detail" not in body
     assert "secret-thing" not in body
     assert "RuntimeError" not in body
+
+
+def test_a_missing_firebase_sdk_is_a_503_not_a_401(client_factory):
+    """An uninstalled Firebase SDK is an outage, never a bad credential."""
+
+    class MissingSdkVerifier:
+        def verify_id_token(self, token):
+            raise SigningKeyError(
+                "Firebase Admin support is not installed on this host"
+            )
+
+        def verify_app_check_token(self, token):
+            raise SigningKeyError(
+                "Firebase App Check support is not installed on this host"
+            )
+
+    client = client_factory(verifier_override=MissingSdkVerifier())
+    response = client.get(
+        f"/v1/devices/{HW_A}", headers={"Authorization": "Bearer anything"}
+    )
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "signing_unavailable"
+
+
+def test_a_missing_app_check_sdk_is_a_503_not_a_401(
+    client_factory, settings, admin_headers
+):
+    class AppCheckOutageVerifier:
+        def verify_id_token(self, token):
+            return {"uid": "admin-1", "email": "admin@example.com"}
+
+        def verify_app_check_token(self, token):
+            raise SigningKeyError(
+                "Firebase App Check support is not installed on this host"
+            )
+
+    guarded = replace(settings, require_app_check=True)
+    client = client_factory(
+        settings_override=guarded, verifier_override=AppCheckOutageVerifier()
+    )
+    headers = {**admin_headers, "X-Firebase-AppCheck": "any-token"}
+    response = client.get(f"/v1/devices/{HW_A}", headers=headers)
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "signing_unavailable"

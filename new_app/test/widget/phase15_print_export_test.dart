@@ -28,10 +28,8 @@ import 'package:supermarket_pos/network/api_client.dart';
 class MockDio extends Mock implements Dio {}
 
 /// Returns the response, or THROWS to simulate an error.
-typedef PostHandler = Response<dynamic> Function(
-  String path,
-  Map<String, dynamic> data,
-);
+typedef PostHandler =
+    Response<dynamic> Function(String path, Map<String, dynamic> data);
 
 MockDio _buildDio(PostHandler handler) {
   final dio = MockDio();
@@ -57,8 +55,9 @@ MockDio _buildDio(PostHandler handler) {
     );
   }
 
-  when(() => dio.post<Uint8List>(any(), data: any(named: 'data')))
-      .thenAnswer(answer);
+  when(
+    () => dio.post<Uint8List>(any(), data: any(named: 'data')),
+  ).thenAnswer(answer);
   when(
     () => dio.post<Uint8List>(
       any(),
@@ -83,18 +82,17 @@ DioException _envelope(
   int status,
   String code, {
   String path = '/api/v1/print',
-}) =>
-    DioException(
-      requestOptions: RequestOptions(path: path),
-      type: DioExceptionType.badResponse,
-      response: Response<dynamic>(
-        requestOptions: RequestOptions(path: path),
-        statusCode: status,
-        data: <String, dynamic>{
-          'error': <String, dynamic>{'code': code, 'message': 'raw backend'},
-        },
-      ),
-    );
+}) => DioException(
+  requestOptions: RequestOptions(path: path),
+  type: DioExceptionType.badResponse,
+  response: Response<dynamic>(
+    requestOptions: RequestOptions(path: path),
+    statusCode: status,
+    data: <String, dynamic>{
+      'error': <String, dynamic>{'code': code, 'message': 'raw backend'},
+    },
+  ),
+);
 
 class _FakePdfPreview implements PdfPreviewBuilder {
   final List<Uint8List> received = <Uint8List>[];
@@ -157,9 +155,10 @@ class _FakeFilePicker extends FilePicker {
 
 /// Launcher: three buttons whose completions render as `Key('result')`.
 class _Launcher extends ConsumerStatefulWidget {
-  const _Launcher({required this.dio});
+  const _Launcher({required this.dio, this.documentLocale});
 
   final Dio dio;
+  final String? documentLocale;
 
   @override
   ConsumerState<_Launcher> createState() => _LauncherState();
@@ -174,12 +173,15 @@ class _LauncherState extends ConsumerState<_Launcher> {
       documentType: 'sale',
       documentId: '11111111-1111-1111-1111-111111111111',
       deviceId: 'POS-1',
+      documentLocale: widget.documentLocale,
     );
     if (!mounted) return;
-    setState(() => _result = result == null
-        ? 'cancelled'
-        : 'confirmed|${result.paper}|${result.filename}|'
-            '${result.bytes.length}');
+    setState(
+      () => _result = result == null
+          ? 'cancelled'
+          : 'confirmed|${result.paper}|${result.filename}|'
+                '${result.bytes.length}',
+    );
   }
 
   Future<void> _openFormat() async {
@@ -239,6 +241,7 @@ Future<void> _pumpHarness(
   _FakePdfPreview? preview,
   _FakePrintService? printer,
   TextDirection direction = TextDirection.ltr,
+  String? documentLocale,
 }) async {
   final fakePreview = preview ?? _FakePdfPreview();
   await tester.pumpWidget(
@@ -249,8 +252,9 @@ Future<void> _pumpHarness(
       key: ValueKey<String>('scope-${locale.name}'),
       overrides: [
         apiClientProvider.overrideWithValue(ApiClient(dio: dio)),
-        localeProvider
-            .overrideWith((ref) => LocaleNotifier()..setLocale(locale)),
+        localeProvider.overrideWith(
+          (ref) => LocaleNotifier()..setLocale(locale),
+        ),
         pdfPreviewProvider.overrideWithValue(fakePreview),
         printServiceProvider.overrideWithValue(printer ?? _FakePrintService()),
       ],
@@ -260,7 +264,7 @@ Future<void> _pumpHarness(
         localizationsDelegates: appLocalizationsDelegates,
         home: Directionality(
           textDirection: direction,
-          child: _Launcher(dio: dio),
+          child: _Launcher(dio: dio, documentLocale: documentLocale),
         ),
       ),
     ),
@@ -276,8 +280,9 @@ void main() {
   });
 
   group('Print preview dialog (§6.2 E)', () {
-    testWidgets('confirm returns the fetched bytes + paper + filename',
-        (tester) async {
+    testWidgets('confirm returns the fetched bytes + paper + filename', (
+      tester,
+    ) async {
       final dio = _buildDio((path, data) {
         expect(path, '/api/v1/print');
         expect(data['document_type'], 'sale');
@@ -292,10 +297,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('print-preview-dialog')), findsOneWidget);
-      expect(
-        find.textContaining('sale_receipt.pdf'),
-        findsOneWidget,
-      );
+      expect(find.textContaining('sale_receipt.pdf'), findsOneWidget);
       expect(find.byKey(const Key('print-preview-confirm')), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('print-preview-confirm')));
@@ -303,6 +305,30 @@ void main() {
       expect(
         tester.widget<Text>(find.byKey(const Key('result'))).data,
         'confirmed|80mm|sale_receipt.pdf|4',
+      );
+    });
+
+    testWidgets('document language is independent of the UI language', (
+      tester,
+    ) async {
+      final dio = _buildDio((path, data) {
+        expect(data['locale'], 'ar');
+        return _bytes(path, <int>[37, 80, 68, 70], 'sale_receipt.pdf');
+      });
+      await _pumpHarness(
+        tester,
+        dio: dio,
+        locale: AppLocale.en,
+        documentLocale: 'ar',
+      );
+
+      await tester.tap(find.byKey(const Key('open-print')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('print-preview-body')), findsOneWidget);
+      expect(
+        find.text(AppStrings.t('print_dialog_title', 'en')),
+        findsOneWidget,
       );
     });
 
@@ -322,12 +348,15 @@ void main() {
         tester.widget<Text>(find.byKey(const Key('result'))).data,
         'cancelled',
       );
-      expect(find.textContaining(AppStrings.t('print_failed', 'en')),
-          findsNothing);
+      expect(
+        find.textContaining(AppStrings.t('print_failed', 'en')),
+        findsNothing,
+      );
     });
 
-    testWidgets('typed render failure → localized message + retry recovers',
-        (tester) async {
+    testWidgets('typed render failure → localized message + retry recovers', (
+      tester,
+    ) async {
       var calls = 0;
       final dio = _buildDio((path, data) {
         calls++;
@@ -339,10 +368,7 @@ void main() {
       await tester.tap(find.byKey(const Key('open-print')));
       await tester.pumpAndSettle();
 
-      expect(
-        find.byKey(const Key('print-preview-error')),
-        findsOneWidget,
-      );
+      expect(find.byKey(const Key('print-preview-error')), findsOneWidget);
       expect(
         find.text(AppStrings.t('print_render_failed', 'en')),
         findsOneWidget,
@@ -363,8 +389,9 @@ void main() {
       expect(calls, 2);
     });
 
-    testWidgets('MISSING_FONT and VALIDATION_ERROR keep their identity',
-        (tester) async {
+    testWidgets('MISSING_FONT and VALIDATION_ERROR keep their identity', (
+      tester,
+    ) async {
       final dio = _buildDio((path, data) {
         throw _envelope(500, 'MISSING_FONT');
       });
@@ -384,8 +411,9 @@ void main() {
       expect(find.text(AppStrings.t('validation_error', 'fr')), findsOneWidget);
     });
 
-    testWidgets('Arabic RTL smoke: dialog renders without exceptions',
-        (tester) async {
+    testWidgets('Arabic RTL smoke: dialog renders without exceptions', (
+      tester,
+    ) async {
       final dio = _buildDio(
         (path, data) => _bytes(path, <int>[1], 'sale_receipt.pdf'),
       );
@@ -400,14 +428,17 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('print-preview-dialog')), findsOneWidget);
-      expect(find.text(AppStrings.t('print_dialog_title', 'ar')),
-          findsOneWidget);
+      expect(
+        find.text(AppStrings.t('print_dialog_title', 'ar')),
+        findsOneWidget,
+      );
       expect(find.text(AppStrings.t('paper_80mm', 'ar')), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('Save PDF: server filename prefills; success toast',
-        (tester) async {
+    testWidgets('Save PDF: server filename prefills; success toast', (
+      tester,
+    ) async {
       final dio = _buildDio(
         (path, data) => _bytes(path, <int>[7, 7, 7], 'sale_receipt.pdf'),
       );
@@ -426,14 +457,17 @@ void main() {
       expect(picker.lastTitle, AppStrings.t('save_pdf', 'en'));
       expect(picker.lastBytes, isNotEmpty);
       expect(find.byKey(const Key('print-save-pdf-toast')), findsOneWidget);
-      expect(find.textContaining(AppStrings.t('pdf_saved', 'en')),
-          findsOneWidget);
+      expect(
+        find.textContaining(AppStrings.t('pdf_saved', 'en')),
+        findsOneWidget,
+      );
       // Saving does not close the preview.
       expect(find.byKey(const Key('print-preview-dialog')), findsOneWidget);
     });
 
-    testWidgets('Save PDF cancelled by user → neutral, no toast',
-        (tester) async {
+    testWidgets('Save PDF cancelled by user → neutral, no toast', (
+      tester,
+    ) async {
       final dio = _buildDio(
         (path, data) => _bytes(path, <int>[7], 'sale_receipt.pdf'),
       );
@@ -453,8 +487,9 @@ void main() {
   });
 
   group('Export format dialog (§19.2)', () {
-    testWidgets('offers CSV / XLSX / PDF and returns the choice',
-        (tester) async {
+    testWidgets('offers CSV / XLSX / PDF and returns the choice', (
+      tester,
+    ) async {
       final dio = _buildDio((path, data) => _bytes(path, <int>[1], 'x.xlsx'));
       await _pumpHarness(tester, dio: dio);
 
@@ -465,17 +500,11 @@ void main() {
       expect(find.byKey(const Key('export-format-csv')), findsOneWidget);
       expect(find.byKey(const Key('export-format-xlsx')), findsOneWidget);
       expect(find.byKey(const Key('export-format-pdf')), findsOneWidget);
-      expect(
-        find.text(AppStrings.t('export_title', 'en')),
-        findsOneWidget,
-      );
+      expect(find.text(AppStrings.t('export_title', 'en')), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('export-format-xlsx')));
       await tester.pumpAndSettle();
-      expect(
-        tester.widget<Text>(find.byKey(const Key('result'))).data,
-        'xlsx',
-      );
+      expect(tester.widget<Text>(find.byKey(const Key('result'))).data, 'xlsx');
     });
 
     testWidgets('cancel returns null (neutral)', (tester) async {
@@ -496,13 +525,18 @@ void main() {
   });
 
   group('exportReportFile (§12.1)', () {
-    testWidgets('POSTs ExportRequest + prefills server filename + toast',
-        (tester) async {
+    testWidgets('POSTs ExportRequest + prefills server filename + toast', (
+      tester,
+    ) async {
       late Map<String, dynamic> sent;
       final dio = _buildDio((path, data) {
         expect(path, '/api/v1/exports');
         sent = data;
-        return _bytes(path, <int>[0, 1, 2], 'financial_2026-10-01_2026-10-02.xlsx');
+        return _bytes(path, <int>[
+          0,
+          1,
+          2,
+        ], 'financial_2026-10-01_2026-10-02.xlsx');
       });
       final picker = _FakeFilePicker()..savedPath = 'C:/tmp/report.xlsx';
       FilePicker.platform = picker;
@@ -529,8 +563,9 @@ void main() {
       );
     });
 
-    testWidgets('EXPORT_FORMAT_UNSUPPORTED → localized toast, no save',
-        (tester) async {
+    testWidgets('EXPORT_FORMAT_UNSUPPORTED → localized toast, no save', (
+      tester,
+    ) async {
       final dio = _buildDio((path, data) {
         throw _envelope(422, 'EXPORT_FORMAT_UNSUPPORTED', path: path);
       });
@@ -562,10 +597,7 @@ void main() {
       await tester.tap(find.byKey(const Key('run-xlsx')));
       await tester.pumpAndSettle();
 
-      expect(
-        find.text(AppStrings.t('export_too_large', 'fr')),
-        findsOneWidget,
-      );
+      expect(find.text(AppStrings.t('export_too_large', 'fr')), findsOneWidget);
     });
   });
 }

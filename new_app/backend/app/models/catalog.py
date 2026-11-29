@@ -138,6 +138,17 @@ class Product(MasterModel):
         cascade="all, delete-orphan",
         lazy="noload",
     )
+    # Additional (secondary) barcodes — one row each, never a comma-
+    # separated blob. `products.barcode` stays the PRIMARY barcode, so
+    # every existing query, sale snapshot, label and import keeps reading
+    # the same column it always did. noload: the catalog list must not
+    # select this collection; the product form loads it on demand.
+    additional_barcodes: Mapped[list["ProductBarcode"]] = relationship(
+        "ProductBarcode",
+        back_populates="product",
+        cascade="all, delete-orphan",
+        lazy="noload",
+    )
     purchase_units: Mapped[list["ProductPurchaseUnit"]] = relationship(
         "ProductPurchaseUnit",
         back_populates="product",
@@ -175,6 +186,42 @@ class Product(MasterModel):
             postgresql_using="gin",
             postgresql_ops={"barcode": "gin_trgm_ops"},
         ),
+    )
+
+
+class ProductBarcode(Base, UUIDMixin, TimestampMixin):
+    """An additional (secondary) barcode that identifies a product.
+
+    One-to-many from ``products``: the product's MAIN barcode stays in
+    ``products.barcode`` (unique, unchanged since Phase 5) and every extra
+    code is one row here. Scanning ANY of them must resolve to the same
+    product, so the code itself is globally unique — a partial duplicate
+    lookup can never return two products.
+
+    ``ON DELETE CASCADE`` covers any physical product deletion. The normal
+    removal path is the soft archive, which keeps the product row (and its
+    history) but RELEASES its codes: ``ProductService.archive`` deletes
+    these rows and clears ``products.barcode`` in the same transaction,
+    because both barcode namespaces are globally unique and a deleted
+    article must not block a future one. Sale/invoice/purchase lines keep
+    their own barcode snapshots, so no history depends on these rows.
+    """
+
+    __tablename__ = "product_barcodes"
+
+    product_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("products.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    barcode: Mapped[str] = mapped_column(
+        String(50), nullable=False, unique=True, index=True
+    )
+
+    product: Mapped["Product"] = relationship(
+        "Product",
+        back_populates="additional_barcodes",
+        lazy="selectin",
     )
 
 

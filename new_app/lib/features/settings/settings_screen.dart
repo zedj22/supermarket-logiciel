@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/raw_scanner/raw_scanner_poc.dart';
 import '../../core/strings.dart';
 import '../../l10n/locale_provider.dart';
+import '../../l10n/receipt_language_provider.dart';
 import '../../theme/app_theme_mode.dart';
 import '../../theme/theme_provider.dart';
 import '../about/about_providers.dart';
@@ -92,6 +93,8 @@ class SettingsScreen extends ConsumerWidget {
               ),
             ),
             const SizedBox(height: 16),
+            const _ReceiptLanguageSection(),
+            const SizedBox(height: 16),
             Card(
               child: Padding(
                 padding: const EdgeInsets.all(16),
@@ -168,6 +171,55 @@ class SettingsScreen extends ConsumerWidget {
   }
 }
 
+class _ReceiptLanguageSection extends ConsumerWidget {
+  const _ReceiptLanguageSection();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final loc = ref.watch(localeProvider).flutterLocale.languageCode;
+    final receiptLanguage = ref.watch(receiptLanguageProvider);
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              AppStrings.t('receipt_language', loc),
+              style: theme.textTheme.titleMedium,
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<AppLocale>(
+              key: const Key('settings-receipt-language-dropdown'),
+              initialValue: receiptLanguage,
+              isExpanded: true,
+              items: [
+                for (final entry in SettingsScreen.languageNames.entries)
+                  DropdownMenuItem<AppLocale>(
+                    value: entry.key,
+                    child: Text(entry.value),
+                  ),
+              ],
+              onChanged: (value) {
+                if (value != null) {
+                  ref.read(receiptLanguageProvider.notifier).setLanguage(value);
+                }
+              },
+            ),
+            const SizedBox(height: 8),
+            Text(
+              AppStrings.t('receipt_language_desc', loc),
+              style: theme.textTheme.bodySmall,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// Client-local scan-action toggles (POS): an unknown-barcode scan can
 /// raise the existing Add Product form with the code prefilled, and an
 /// out-of-stock scan can raise the existing Adjust Stock dialog. Both OFF
@@ -216,7 +268,10 @@ class _ScanActionsSection extends ConsumerWidget {
                 AppStrings.t('open_adjust_stock_on_out_of_stock_scan', loc),
               ),
               subtitle: Text(
-                AppStrings.t('open_adjust_stock_on_out_of_stock_scan_desc', loc),
+                AppStrings.t(
+                  'open_adjust_stock_on_out_of_stock_scan_desc',
+                  loc,
+                ),
               ),
               value: settings.openAdjustStockOnOutOfStockScan,
               onChanged: (value) =>
@@ -259,12 +314,8 @@ class _PosActionsSection extends ConsumerWidget {
             SwitchListTile(
               key: const Key('settings-quick-sale-with-space'),
               contentPadding: EdgeInsets.zero,
-              title: Text(
-                AppStrings.t('quick_sale_with_space', loc),
-              ),
-              subtitle: Text(
-                AppStrings.t('quick_sale_with_space_desc', loc),
-              ),
+              title: Text(AppStrings.t('quick_sale_with_space', loc)),
+              subtitle: Text(AppStrings.t('quick_sale_with_space_desc', loc)),
               value: settings.quickSaleWithSpace,
               onChanged: (value) => notifier.setQuickSaleWithSpace(value),
             ),
@@ -275,12 +326,8 @@ class _PosActionsSection extends ConsumerWidget {
             SwitchListTile(
               key: const Key('settings-show-pos-product-list'),
               contentPadding: EdgeInsets.zero,
-              title: Text(
-                AppStrings.t('show_pos_product_list', loc),
-              ),
-              subtitle: Text(
-                AppStrings.t('show_pos_product_list_desc', loc),
-              ),
+              title: Text(AppStrings.t('show_pos_product_list', loc)),
+              subtitle: Text(AppStrings.t('show_pos_product_list_desc', loc)),
               value: settings.showPosProductList,
               onChanged: (value) => notifier.setShowPosProductList(value),
             ),
@@ -412,27 +459,27 @@ class _StoreSettingsSectionState extends ConsumerState<_StoreSettingsSection> {
   }
 
   StoreSettings get _draft => StoreSettings(
-        storeName: _storeName.text,
-        storePhone: _storePhone.text,
-        storeAddress: _storeAddress.text,
-        invoiceFooter: _invoiceFooter.text,
-        storeWilaya: _storeWilaya,
-        storeEmail: _storeEmail,
-        storeNif: _storeNif,
-        storeNis: _storeNis,
-        storeRc: _storeRc,
-        storeAi: _storeAi,
-        storeRib: _storeRib,
-        defaultPaper: _defaultPaper,
-        askBeforePrint: _askBeforePrint,
-        autoPrintInvoice: _autoPrintInvoice,
-        receiptPrintMode: _receiptPrintMode,
-        // A non-parsing input is `-1`; it only exists while the threshold
-        // field is visible, and Save is disabled in that state.
-        receiptMinAmount: _receiptMinAmount < 0 ? 0 : _receiptMinAmount,
-        allowDebt: _allowDebt,
-        lowStockThreshold: _lowStock,
-      );
+    storeName: _storeName.text,
+    storePhone: _storePhone.text,
+    storeAddress: _storeAddress.text,
+    invoiceFooter: _invoiceFooter.text,
+    storeWilaya: _storeWilaya,
+    storeEmail: _storeEmail,
+    storeNif: _storeNif,
+    storeNis: _storeNis,
+    storeRc: _storeRc,
+    storeAi: _storeAi,
+    storeRib: _storeRib,
+    defaultPaper: _defaultPaper,
+    askBeforePrint: _askBeforePrint,
+    autoPrintInvoice: _autoPrintInvoice,
+    receiptPrintMode: _receiptPrintMode,
+    // A non-parsing input is `-1`; it only exists while the threshold
+    // field is visible, and Save is disabled in that state.
+    receiptMinAmount: _receiptMinAmount < 0 ? 0 : _receiptMinAmount,
+    allowDebt: _allowDebt,
+    lowStockThreshold: _lowStock,
+  );
 
   Future<void> _save() async {
     final ok = await ref.read(settingsProvider.notifier).save(_draft);
@@ -569,8 +616,9 @@ class _StoreSettingsSectionState extends ConsumerState<_StoreSettingsSection> {
                 key: const Key('settings-receipt-min-amount'),
                 controller: _receiptMinAmountController,
                 label: AppStrings.t('receipt_min_amount', loc),
-                keyboardType:
-                    const TextInputType.numberWithOptions(decimal: true),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
                 errorText: _receiptMinAmount < 0
                     ? AppStrings.t('validation_error', loc)
                     : null,
@@ -578,7 +626,7 @@ class _StoreSettingsSectionState extends ConsumerState<_StoreSettingsSection> {
                   setState(
                     () => _receiptMinAmount =
                         double.tryParse(value.trim().replaceAll(',', '.')) ??
-                            -1,
+                        -1,
                   );
                 },
               ),
@@ -602,9 +650,7 @@ class _StoreSettingsSectionState extends ConsumerState<_StoreSettingsSection> {
                   ? AppStrings.t('validation_error', loc)
                   : null,
               onChanged: (value) {
-                setState(
-                  () => _lowStock = int.tryParse(value.trim()) ?? -1,
-                );
+                setState(() => _lowStock = int.tryParse(value.trim()) ?? -1);
               },
             ),
             const SizedBox(height: 20),
@@ -612,7 +658,8 @@ class _StoreSettingsSectionState extends ConsumerState<_StoreSettingsSection> {
               children: [
                 FilledButton(
                   key: const Key('settings-save-button'),
-                  onPressed: state.isSaving ||
+                  onPressed:
+                      state.isSaving ||
                           !hasChanges ||
                           _lowStock < 0 ||
                           _receiptMinAmount < 0
@@ -642,10 +689,8 @@ class _StoreSettingsSectionState extends ConsumerState<_StoreSettingsSection> {
     );
   }
 
-  Widget _sectionTitle(ThemeData theme, String loc, String key) => Text(
-        AppStrings.t(key, loc),
-        style: theme.textTheme.titleMedium,
-      );
+  Widget _sectionTitle(ThemeData theme, String loc, String key) =>
+      Text(AppStrings.t(key, loc), style: theme.textTheme.titleMedium);
 
   Widget _textField({
     required Key key,
@@ -685,8 +730,9 @@ class _StoreSettingsSectionState extends ConsumerState<_StoreSettingsSection> {
             child: Text(
               '${AppStrings.t(headline, loc)}'
               '${state.errorMessage == null ? '' : ' — ${state.errorMessage}'}',
-              style: theme.textTheme.bodyMedium
-                  ?.copyWith(color: theme.colorScheme.error),
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.error,
+              ),
             ),
           ),
           IconButton(
@@ -801,18 +847,19 @@ class _CompanySettingsSectionState
   /// The PUT body = last snapshot + these 7 edited fields (full form, as
   /// the endpoint's contract requires).
   StoreSettings _draftFrom(StoreSettings snapshot) => snapshot.copyWith(
-        storeWilaya: _wilaya.text,
-        storeEmail: _email.text,
-        storeRc: _rc.text,
-        storeNif: _nif.text,
-        storeAi: _ai.text,
-        storeNis: _nis.text,
-        storeRib: _rib.text,
-      );
+    storeWilaya: _wilaya.text,
+    storeEmail: _email.text,
+    storeRc: _rc.text,
+    storeNif: _nif.text,
+    storeAi: _ai.text,
+    storeNis: _nis.text,
+    storeRib: _rib.text,
+  );
 
   Future<void> _save(StoreSettings snapshot) async {
-    final ok =
-        await ref.read(settingsProvider.notifier).save(_draftFrom(snapshot));
+    final ok = await ref
+        .read(settingsProvider.notifier)
+        .save(_draftFrom(snapshot));
     if (!ok || !mounted) return; // never report a failed save as saved
     final loc = ref.read(localeProvider).flutterLocale.languageCode;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -1032,9 +1079,9 @@ class _BackupSectionState extends ConsumerState<_BackupSection> {
 
   void _snack(String messageKey) {
     final loc = ref.read(localeProvider).flutterLocale.languageCode;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(AppStrings.t(messageKey, loc))),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(AppStrings.t(messageKey, loc))));
   }
 
   @override
@@ -1048,8 +1095,9 @@ class _BackupSectionState extends ConsumerState<_BackupSection> {
     final state = ref.watch(backupProvider);
     // A failed *create* is not a failed *load*: the headline has to name
     // what actually went wrong or the operator chases the wrong fix.
-    final headline =
-        state.failedDuringAction ? 'backup_failed' : 'backup_load_failed';
+    final headline = state.failedDuringAction
+        ? 'backup_failed'
+        : 'backup_load_failed';
 
     return Card(
       key: const Key('settings-backup-section'),
@@ -1087,8 +1135,9 @@ class _BackupSectionState extends ConsumerState<_BackupSection> {
                       child: Text(
                         '${AppStrings.t(headline, loc)}'
                         '${state.errorMessage == null ? '' : ' — ${state.errorMessage}'}',
-                        style: theme.textTheme.bodyMedium
-                            ?.copyWith(color: theme.colorScheme.error),
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: theme.colorScheme.error,
+                        ),
                       ),
                     ),
                     IconButton(
@@ -1107,8 +1156,7 @@ class _BackupSectionState extends ConsumerState<_BackupSection> {
             const SizedBox(height: 12),
             FilledButton.icon(
               key: const Key('settings-backup-create'),
-              onPressed:
-                  (state.busy || !perms.canCreate) ? null : _create,
+              onPressed: (state.busy || !perms.canCreate) ? null : _create,
               icon: state.busy
                   ? const SizedBox(
                       width: 16,
@@ -1164,8 +1212,9 @@ class _BackupSectionState extends ConsumerState<_BackupSection> {
       ),
       trailing: OutlinedButton(
         key: ValueKey<String>('settings-backup-restore-${backup.id}'),
-        onPressed:
-            (state.busy || !perms.canRestore) ? null : () => _restore(backup),
+        onPressed: (state.busy || !perms.canRestore)
+            ? null
+            : () => _restore(backup),
         child: restoring
             ? const SizedBox(
                 width: 16,
@@ -1255,20 +1304,18 @@ class _LoyaltySettingsSectionState
   }
 
   LoyaltySettings get _draft => LoyaltySettings(
-        pointsEnabled: _pointsEnabled,
-        // A stale/placeholder rate is harmless: `amount_per_point` (the
-        // inverse) wins server-side whenever both are present.
-        pointsRate: 0,
-        cashbackEnabled: _cashbackEnabled,
-        cashbackRate: double.tryParse(_cashbackRate.text.trim()) ?? -1,
-        maxRewardDiscountPercent:
-            double.tryParse(_maxRewardDiscount.text.trim()) ?? -1,
-        earnOnDebtSettlement: _earnOnDebt,
-        amountPerPoint:
-            double.tryParse(_amountPerPoint.text.trim()) ?? -1,
-        minRewardPoints:
-            int.tryParse(_minRewardPoints.text.trim()) ?? -1,
-      );
+    pointsEnabled: _pointsEnabled,
+    // A stale/placeholder rate is harmless: `amount_per_point` (the
+    // inverse) wins server-side whenever both are present.
+    pointsRate: 0,
+    cashbackEnabled: _cashbackEnabled,
+    cashbackRate: double.tryParse(_cashbackRate.text.trim()) ?? -1,
+    maxRewardDiscountPercent:
+        double.tryParse(_maxRewardDiscount.text.trim()) ?? -1,
+    earnOnDebtSettlement: _earnOnDebt,
+    amountPerPoint: double.tryParse(_amountPerPoint.text.trim()) ?? -1,
+    minRewardPoints: int.tryParse(_minRewardPoints.text.trim()) ?? -1,
+  );
 
   /// Server field constraints mirrored client-side so the Save button is
   /// never able to fire an obviously invalid body (0 parks reward
@@ -1297,9 +1344,11 @@ class _LoyaltySettingsSectionState
   String? _fieldError(TextEditingController controller, {double? max}) {
     final text = controller.text.trim();
     final value = double.tryParse(text);
-    if (text.isEmpty || value == null) return AppStrings.t('validation_error', loc());
+    if (text.isEmpty || value == null)
+      return AppStrings.t('validation_error', loc());
     if (value < 0) return AppStrings.t('validation_error', loc());
-    if (max != null && value > max) return AppStrings.t('validation_error', loc());
+    if (max != null && value > max)
+      return AppStrings.t('validation_error', loc());
     return null;
   }
 
@@ -1376,8 +1425,9 @@ class _LoyaltySettingsSectionState
             SwitchListTile(
               key: const Key('settings-loyalty-cashback-enabled'),
               contentPadding: EdgeInsets.zero,
-              title:
-                  Text(AppStrings.t('loyalty_settings_cashback_enabled', loc)),
+              title: Text(
+                AppStrings.t('loyalty_settings_cashback_enabled', loc),
+              ),
               value: _cashbackEnabled,
               onChanged: (value) => setState(() => _cashbackEnabled = value),
             ),
@@ -1410,10 +1460,7 @@ class _LoyaltySettingsSectionState
             _numField(
               key: const Key('settings-loyalty-max-reward-discount'),
               controller: _maxRewardDiscount,
-              label: AppStrings.t(
-                'loyalty_settings_max_reward_discount',
-                loc,
-              ),
+              label: AppStrings.t('loyalty_settings_max_reward_discount', loc),
               max: 100,
             ),
             const SizedBox(height: 20),
@@ -1486,8 +1533,9 @@ class _LoyaltySettingsSectionState
   }
 
   Widget _errorBanner(ThemeData theme, String loc, LoyaltySettingsState state) {
-    final headline =
-        state.failedDuringSave ? 'settings_save_failed' : 'settings_load_failed';
+    final headline = state.failedDuringSave
+        ? 'settings_save_failed'
+        : 'settings_load_failed';
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
       child: Row(
@@ -1499,8 +1547,9 @@ class _LoyaltySettingsSectionState
             child: Text(
               '${AppStrings.t(headline, loc)}'
               '${state.errorMessage == null ? '' : ' — ${state.errorMessage}'}',
-              style: theme.textTheme.bodyMedium
-                  ?.copyWith(color: theme.colorScheme.error),
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.error,
+              ),
             ),
           ),
           IconButton(

@@ -31,7 +31,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // Window title only — the executable, Dart package and installer keep
   // their technical identifiers. ASCII so no code page can garble it; the
   // in-app wordmark is the localized `app_name` string.
-  if (!window.Create(L"Store Management System", origin, size)) {
+  if (!window.Create(L"Klick POS", origin, size)) {
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);
