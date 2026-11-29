@@ -16,7 +16,7 @@ from app.domain.unit_conversions import to_decimal
 from app.domain.valuation import quantize_money
 from app.models.party import Supplier
 from app.models.purchase import Purchase
-from app.models.supplier_ledger import SupplierLedgerEntry
+from app.models.supplier_ledger import ENTRY_SIGN, SupplierLedgerEntry
 from app.repositories.base import BaseRepository
 
 PURCHASE_SORT_FIELDS = frozenset(
@@ -146,8 +146,9 @@ class SupplierLedgerEntryRepository(BaseRepository[SupplierLedgerEntry]):
         """Running payable balance AFTER every entry of one supplier.
 
         Chronological prefix sum mirroring ledger_sum_for_supplier:
-        purchase +, payment -, purchase_cancel -, quantized per step so
-        values match suppliers.balance exactly. Computed (never stored).
+        purchase +, manual_debt +, payment -, purchase_cancel -, quantized
+        per step so values match suppliers.balance exactly. Computed
+        (never stored).
         """
         rows = self.db.execute(
             select(
@@ -161,19 +162,16 @@ class SupplierLedgerEntryRepository(BaseRepository[SupplierLedgerEntry]):
         running = Decimal("0")
         result: dict[uuid.UUID, Decimal] = {}
         for entry_id, entry_type, amount in rows:
-            value = to_decimal(amount)
-            if entry_type == "purchase":
-                running += value
-            elif entry_type in ("payment", "purchase_cancel"):
-                running -= value
+            running += to_decimal(amount) * ENTRY_SIGN.get(entry_type, 0)
             result[entry_id] = quantize_money(running)
         return result
 
     def ledger_sum_for_supplier(self, supplier_id: uuid.UUID) -> Decimal:
-        """Authoritative payable from entries: purchases - payments - cancels.
+        """Authoritative payable from entries (ENTRY_SIGN applied).
 
-        Used to reconcile suppliers.balance (cached projection) against
-        the append-only ledger in transactions and tests.
+        purchases + manual debts - payments - cancels.  Used to reconcile
+        suppliers.balance (cached projection) against the append-only
+        ledger in transactions and tests.
         """
         rows = self.db.execute(
             select(
@@ -184,8 +182,7 @@ class SupplierLedgerEntryRepository(BaseRepository[SupplierLedgerEntry]):
             .group_by(self.model.entry_type)
         ).all()
         totals = {entry_type: to_decimal(amount) for entry_type, amount in rows}
-        return (
-            totals.get("purchase", Decimal("0"))
-            - totals.get("payment", Decimal("0"))
-            - totals.get("purchase_cancel", Decimal("0"))
-        )
+        total = Decimal("0")
+        for entry_type, sign in ENTRY_SIGN.items():
+            total += totals.get(entry_type, Decimal("0")) * sign
+        return total

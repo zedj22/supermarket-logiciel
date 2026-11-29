@@ -370,7 +370,9 @@ final supplierLedgerProvider = StateNotifierProvider.family<
 );
 
 // ---------------------------------------------------------------------------
-// Supplier payment (POST /api/v1/suppliers/{id}/payments)
+// Supplier ledger commands
+//   POST /api/v1/suppliers/{id}/payments     (payable decrease)
+//   POST /api/v1/suppliers/{id}/manual-debt  (payable increase, no purchase)
 // ---------------------------------------------------------------------------
 
 class SupplierPaymentNotifier {
@@ -387,6 +389,27 @@ class SupplierPaymentNotifier {
     try {
       final response = await _dio.post(
         '$kSuppliersPath/$supplierId/payments',
+        data: payload,
+      );
+      final result = SupplierPaymentResult.fromJson(
+        response.data as Map<String, dynamic>,
+      );
+      return (result, null);
+    } on DioException catch (e) {
+      return (null, suppliersApiError(e, _localeCode()));
+    }
+  }
+
+  /// Adds a manual debt to the supplier payable (no purchase invoice, no
+  /// stock movement). Returns the posted ledger entry or a localized
+  /// error; the backend is idempotent per `client_request_id`.
+  Future<(SupplierPaymentResult?, PosApiError?)> addManualDebt(
+    String supplierId,
+    Map<String, dynamic> payload,
+  ) async {
+    try {
+      final response = await _dio.post(
+        '$kSuppliersPath/$supplierId/manual-debt',
         data: payload,
       );
       final result = SupplierPaymentResult.fromJson(

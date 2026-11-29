@@ -8,9 +8,11 @@ Endpoints:
 - DELETE /api/v1/suppliers/{id}            — soft archive (409 when balance != 0)
 - GET    /api/v1/suppliers/{id}/ledger     — paginated payables history
 - POST   /api/v1/suppliers/{id}/payments   — record supplier payment (atomic)
+- POST   /api/v1/suppliers/{id}/manual-debt — add payable by hand (atomic)
 
-RBAC: reads/ledger require SUPPLIER_VIEW; mutations and payments
-require SUPPLIER_MANAGE (decision record §19 — no new scopes invented).
+RBAC: reads/ledger require SUPPLIER_VIEW; mutations, payments and
+manual debt require SUPPLIER_MANAGE (decision record §19 — no new scopes
+invented).
 """
 
 from __future__ import annotations
@@ -36,6 +38,7 @@ from app.schemas.party import (
     SupplierLedgerEntryResponse,
     SupplierLedgerResponse,
     SupplierListResponse,
+    SupplierManualDebtRequest,
     SupplierPaymentRequest,
     SupplierPaymentResponse,
     SupplierResponse,
@@ -262,3 +265,27 @@ def pay_supplier(
     balance / advance semantics — legacy-verified rule).
     """
     return service.pay(supplier_id, request, actor_id=user.id)
+
+
+@router.post(
+    "/{supplier_id}/manual-debt",
+    response_model=SupplierPaymentResponse,
+    status_code=201,
+    summary="Add manual supplier debt",
+    tags=["suppliers"],
+)
+def add_supplier_manual_debt(
+    supplier_id: uuid.UUID,
+    request: SupplierManualDebtRequest,
+    user: User = Depends(require_permission(PermissionScope.SUPPLIER_MANAGE)),
+    service: SupplierLedgerService = Depends(_get_ledger_service),
+) -> SupplierPaymentResponse:
+    """Post a manual payable increase atomically (ledger entry + balance).
+
+    A supplier payable adjustment only: no purchase invoice, stock
+    movement, product cost or fiscal document is created.  The entry is
+    a first-class ``manual_debt`` ledger row, so it appears in the
+    payables history, in the computed running balance and in the payment
+    workflow (the outstanding balance it reports includes it).
+    """
+    return service.add_manual_debt(supplier_id, request, actor_id=user.id)

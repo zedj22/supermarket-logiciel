@@ -263,7 +263,11 @@ void main() {
       // username label/hint/required error, the PIN-required and PIN-mismatch
       // errors, the show/hide PIN toggles, the creating label and the
       // missing-setup-session error (10 keys).
-      expect(_map('en').keys.length, 1664);
+      // The manual supplier debt pass added the dialog labels, the
+      // `manual_debt` ledger entry label, the description label/hint, the
+      // date label, the success toast, the new-balance label and the
+      // required-description error in ar/fr/en — 8 keys (1664 -> 1672).
+      expect(_map('en').keys.length, 1672);
       expect(_map('ar').keys.length, _map('en').keys.length);
       expect(_map('fr').keys.length, _map('en').keys.length);
     });

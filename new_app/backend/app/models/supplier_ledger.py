@@ -6,10 +6,11 @@ Design principles (mirrors debt_ledger_entries, Phase 9):
 - Immutable append-only ledger entries.
 - suppliers.balance is a cached projection, rebuilt/reconciled from
   entries; the ledger is authoritative.
-- Entry types: purchase (payable incurred at receive), payment (payable
+- Entry types: purchase (payable incurred at receive), manual_debt
+  (payable added by the owner, no purchase involved), payment (payable
   reduced), purchase_cancel (payable reversed by a cancellation).
 - Amounts are always stored positive; the sign is derived from
-  entry_type (purchase +, payment -, purchase_cancel -).
+  entry_type (purchase +, manual_debt +, payment -, purchase_cancel -).
 """
 
 import uuid
@@ -19,6 +20,20 @@ from sqlalchemy import DateTime, ForeignKey, Index, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TimestampMixin, UUIDMixin, numeric_money
+
+#: Ledger direction per entry type.  Amounts are stored positive; the
+#: sign applied to the payable balance is derived from the type.
+#:
+#: ``manual_debt`` is an owner-recorded payable increase that is *not* a
+#: purchase: it never creates a purchase row, inventory movement, product
+#: cost or fiscal document, but it does increase what the supplier is
+#: owed, so the existing payment workflow can settle it.
+ENTRY_SIGN: dict[str, int] = {
+    "purchase": 1,
+    "manual_debt": 1,
+    "payment": -1,
+    "purchase_cancel": -1,
+}
 
 
 class SupplierLedgerEntry(Base, UUIDMixin, TimestampMixin):

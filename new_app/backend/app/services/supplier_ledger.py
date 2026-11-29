@@ -1,8 +1,15 @@
 """Supplier ledger service (Phase 11).
 
 Owns the only path that changes a supplier balance *besides* purchase
-receive/cancel: recording supplier payments. Every balance change is
-written together with an append-only ledger entry in one transaction.
+receive/cancel: recording supplier payments and manual debt entries.
+Every balance change is written together with an append-only ledger
+entry in one transaction.
+
+Manual debt (``manual_debt`` entry type) is a payable *increase* the
+owner records by hand — an opening/legacy balance, extra goods bought
+without an invoice, transport charges, ... — so it needs no purchase,
+stock movement, product cost or fiscal document, yet it is a real
+persisted ledger transaction that the payment workflow can settle.
 
 Conventions mirrored from DebtService (Phase 9):
 - Decimal arithmetic, quantized to NUMERIC(18,3) — never float math.
@@ -22,6 +29,7 @@ debt payments and legacy ``record_supplier_payment`` ("المبلغ أكبر م�
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from decimal import Decimal
 
 import structlog
@@ -35,10 +43,17 @@ from app.models.enums import AuditAction
 from app.models.supplier_ledger import SupplierLedgerEntry
 from app.repositories.party import SupplierRepository
 from app.repositories.purchase import SupplierLedgerEntryRepository
-from app.schemas.party import SupplierPaymentRequest, SupplierPaymentResponse
+from app.schemas.party import (
+    SupplierManualDebtRequest,
+    SupplierPaymentRequest,
+    SupplierPaymentResponse,
+)
 from app.services.base import BaseService
 
 logger = structlog.get_logger(__name__)
+
+#: NUMERIC(18,3) ceiling — a manual debt may never overflow the column.
+_MAX_MONEY = Decimal("999999999999.999")
 
 
 class SupplierLedgerService(BaseService):
@@ -92,25 +107,42 @@ class SupplierLedgerService(BaseService):
         Ledger append + balance update + audit row commit together or
         roll back together.
         """
-        crid = request.client_request_id
+        return self._idempotent(
+            supplier_id,
+            request.client_request_id,
+            lambda: self._record(supplier_id, request, actor_id=actor_id),
+        )
 
-        # Fast-path idempotency: the same command already succeeded.
-        if crid is not None:
-            existing = self.ledger.find_by_client_request_id(crid)
+    def _idempotent(
+        self,
+        supplier_id: uuid.UUID,
+        client_request_id: str | None,
+        execute: Callable[[], SupplierPaymentResponse],
+    ) -> SupplierPaymentResponse:
+        """Run a ledger command at most once per ``client_request_id``.
+
+        Fast path: the same command already succeeded -> replay it.  Slow
+        path: the unique column rejects a racing duplicate -> replay the
+        winner instead of posting the amount twice.
+        """
+        if client_request_id is not None:
+            existing = self.ledger.find_by_client_request_id(client_request_id)
             if existing is not None:
                 return self._replay(existing, expected_supplier_id=supplier_id)
 
         try:
-            return self._record(supplier_id, request, actor_id=actor_id)
+            return execute()
         except ConflictError:
             # Unique client_request_id race: another request won between
             # the fast-path check and our insert — return theirs.
-            if crid is not None:
-                winner = self.ledger.find_by_client_request_id(crid)
+            if client_request_id is not None:
+                winner = self.ledger.find_by_client_request_id(
+                    client_request_id
+                )
                 if winner is not None:
                     logger.info(
-                        "supplier_payment_idempotent_race_replay",
-                        client_request_id=crid,
+                        "supplier_ledger_command_idempotent_race_replay",
+                        client_request_id=client_request_id,
                         entry_id=str(winner.id),
                     )
                     return self._replay(
@@ -205,6 +237,131 @@ class SupplierLedgerService(BaseService):
             id=entry_id,
             supplier_id=supplier_id,
             entry_type="payment",
+            amount=amount,
+            balance=new_balance,
+            note=request.note,
+            client_request_id=request.client_request_id,
+            entry_date=saved.entry_date,
+            idempotent_replay=False,
+        )
+
+    # ── Manual debt ────────────────────────────────────────────────────
+
+    def add_manual_debt(
+        self,
+        supplier_id: uuid.UUID,
+        request: SupplierManualDebtRequest,
+        *,
+        actor_id: uuid.UUID | None,
+    ) -> SupplierPaymentResponse:
+        """Post a manual payable increase (no purchase, no stock).
+
+        Same atomic contract as a payment: ledger append + balance update
+        + audit row commit or roll back together, serialized per supplier
+        by a row lock and idempotent per ``client_request_id``.
+        """
+        return self._idempotent(
+            supplier_id,
+            request.client_request_id,
+            lambda: self._record_manual_debt(
+                supplier_id, request, actor_id=actor_id
+            ),
+        )
+
+    def _record_manual_debt(
+        self,
+        supplier_id: uuid.UUID,
+        request: SupplierManualDebtRequest,
+        *,
+        actor_id: uuid.UUID | None,
+    ) -> SupplierPaymentResponse:
+        with self.transaction() as tx:
+            # Row lock: concurrent manual debts/payments serialize.
+            supplier = self.suppliers.get_for_update(supplier_id)
+            if supplier is None:
+                raise NotFoundError(
+                    message="Supplier not found",
+                    details={"supplier_id": str(supplier_id)},
+                )
+            if supplier.archived_at is not None:
+                raise BusinessRuleError(
+                    message="Archived suppliers cannot receive manual debt",
+                    code="SUPPLIER_ARCHIVED",
+                    details={"supplier_id": str(supplier_id)},
+                )
+
+            balance = quantize_money(to_decimal(supplier.balance))
+            amount = quantize_money(to_decimal(request.amount))
+            if amount <= 0:
+                raise BusinessRuleError(
+                    message="Manual debt amount must be greater than zero",
+                    code="SUPPLIER_MANUAL_DEBT_AMOUNT_INVALID",
+                    details={"amount": str(amount)},
+                )
+            new_balance = quantize_money(balance + amount)
+            if new_balance > _MAX_MONEY:
+                raise BusinessRuleError(
+                    message=(
+                        "Manual debt would exceed the maximum payable "
+                        "balance"
+                    ),
+                    code="SUPPLIER_MANUAL_DEBT_EXCEEDS_LIMIT",
+                    details={
+                        "amount": str(amount),
+                        "balance": str(balance),
+                    },
+                )
+
+            entry = SupplierLedgerEntry(
+                supplier_id=supplier.id,
+                entry_type="manual_debt",
+                amount=amount,
+                note=request.note,
+                client_request_id=request.client_request_id,
+                user_id=actor_id,
+            )
+            if request.entry_date is not None:
+                # Back-dated transaction: the ledger orders by entry_date,
+                # so the running balance is recomputed from the real date.
+                entry.entry_date = request.entry_date
+            tx.add(entry)
+            supplier.balance = new_balance
+            tx.add(
+                AuditLog(
+                    user_id=actor_id,
+                    action=AuditAction.ADJUSTMENT.value,
+                    entity_type="supplier",
+                    entity_id=supplier.id,
+                    details=(
+                        f"manual supplier debt {amount} "
+                        f"({request.note!r}; "
+                        f"balance {balance} -> {new_balance})"
+                    ),
+                )
+            )
+            tx.flush()
+            entry_id = entry.id
+
+        # Re-read after commit so the server-side entry_date default is
+        # populated (payment/DebtService pattern).
+        saved = self.ledger.get_by_id(entry_id)
+        if saved is None:  # pragma: no cover — commit succeeded
+            raise ConflictError(
+                message="Manual debt committed but could not be re-read",
+                details={"entry_id": str(entry_id)},
+            )
+
+        logger.info(
+            "supplier_manual_debt_recorded",
+            supplier_id=str(supplier_id),
+            amount=str(amount),
+            balance_after=str(new_balance),
+            idempotent=bool(request.client_request_id),
+        )
+        return SupplierPaymentResponse(
+            id=entry_id,
+            supplier_id=supplier_id,
+            entry_type="manual_debt",
             amount=amount,
             balance=new_balance,
             note=request.note,

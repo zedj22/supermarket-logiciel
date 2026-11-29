@@ -38,7 +38,7 @@ from app.models.party import Customer, Supplier
 from app.models.purchase import Purchase
 from app.models.return_doc import Return, ReturnLine
 from app.models.sale import Sale, SaleLine
-from app.models.supplier_ledger import SupplierLedgerEntry
+from app.models.supplier_ledger import ENTRY_SIGN, SupplierLedgerEntry
 from app.models.user import User
 
 # ---------------------------------------------------------------------------
@@ -1385,12 +1385,13 @@ class ReportRepository:
                 func.coalesce(
                     func.sum(
                         case(
-                            (SupplierLedgerEntry.entry_type == "purchase", SupplierLedgerEntry.amount),
-                            (SupplierLedgerEntry.entry_type == "payment", -SupplierLedgerEntry.amount),
-                            (
-                                SupplierLedgerEntry.entry_type == "purchase_cancel",
-                                -SupplierLedgerEntry.amount,
-                            ),
+                            *[
+                                (
+                                    SupplierLedgerEntry.entry_type == entry_type,
+                                    SupplierLedgerEntry.amount * sign,
+                                )
+                                for entry_type, sign in ENTRY_SIGN.items()
+                            ],
                             else_=0,
                         )
                     ),

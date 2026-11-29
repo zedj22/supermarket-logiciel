@@ -67,7 +67,8 @@ class SupplierLedgerEntryModel {
   final String id;
   final String supplierId;
 
-  /// `purchase` (+) | `payment` (-) | `purchase_cancel` (-, capped).
+  /// `purchase` (+) | `manual_debt` (+) | `payment` (-) |
+  /// `purchase_cancel` (-, capped).
   final String entryType;
   final String amount;
   final String? note;
@@ -112,7 +113,9 @@ class SupplierLedgerEntryModel {
   }
 }
 
-/// POST /api/v1/suppliers/{id}/payments result.
+/// Result of a supplier ledger command:
+/// POST /api/v1/suppliers/{id}/payments (`payment`) and
+/// POST /api/v1/suppliers/{id}/manual-debt (`manual_debt`).
 class SupplierPaymentResult {
   final String id;
   final String supplierId;

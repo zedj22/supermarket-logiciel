@@ -4,11 +4,13 @@
 // "show archived" toggle. Right pane — selected supplier detail,
 // balance display, create/edit/archive actions (gated by
 // supplier_manage), and the paginated supplier payables ledger with a
-// payment action (supplier_manage, mirrors customer payments).
+// payment action (supplier_manage, mirrors customer payments) and a
+// manual-debt action (payable increase without a purchase).
 //
 // RBAC: viewing requires supplier_view (whole screen); mutations are
 // hidden without supplier_manage. Balance is display-only — it only
-// moves with ledger entries (purchase receipt, cancellation, payment).
+// moves with ledger entries (purchase receipt, cancellation, payment,
+// manual debt).
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -20,6 +22,7 @@ import '../../l10n/locale_provider.dart';
 import '../auth/permission_helpers.dart';
 import '../pos/pos_toast.dart';
 import 'supplier_form_dialog.dart';
+import 'supplier_manual_debt_dialog.dart';
 import 'supplier_models.dart';
 import 'suppliers_error.dart';
 import 'suppliers_providers.dart';
@@ -409,6 +412,23 @@ class _SupplierDetailPaneState extends ConsumerState<_SupplierDetailPane> {
     await _reloadAll();
   }
 
+  Future<void> _addManualDebt(SupplierModel supplier) async {
+    final result = await showSupplierManualDebtDialog(
+      context,
+      supplier: supplier,
+    );
+    if (result == null || !mounted) return;
+    final loc = ref.read(localeProvider).flutterLocale.languageCode;
+    showPosToast(
+      context,
+      message: AppStrings.t('manual_debt_success', loc),
+      detail: formatMoney(result.amount),
+      kind: PosToastKind.success,
+      key: const Key('supplier-manual-debt-success-toast'),
+    );
+    await _reloadAll();
+  }
+
   Future<void> _edit(SupplierModel supplier) async {
     await showSupplierFormDialog(context, supplier: supplier);
     if (!mounted) return;
@@ -581,6 +601,14 @@ class _SupplierDetailPaneState extends ConsumerState<_SupplierDetailPane> {
                   spacing: 8,
                   runSpacing: 8,
                   children: [
+                    OutlinedButton.icon(
+                      key: const Key('supplier-manual-debt-button'),
+                      onPressed: supplier.isArchived
+                          ? null
+                          : () => _addManualDebt(supplier),
+                      icon: const Icon(Icons.post_add_outlined),
+                      label: Text(AppStrings.t('add_manual_debt', loc)),
+                    ),
                     ElevatedButton.icon(
                       key: const Key('supplier-pay-button'),
                       onPressed: balanceMilli > 0 && !supplier.isArchived
@@ -634,6 +662,8 @@ class _SupplierLedgerSection extends ConsumerWidget {
     switch (entryType) {
       case 'purchase':
         return Icons.trending_up;
+      case 'manual_debt':
+        return Icons.post_add_outlined;
       case 'payment':
         return Icons.trending_down;
       default:
@@ -645,6 +675,7 @@ class _SupplierLedgerSection extends ConsumerWidget {
     final scheme = Theme.of(context).colorScheme;
     switch (entryType) {
       case 'purchase':
+      case 'manual_debt':
         return scheme.error;
       case 'payment':
         return scheme.primary;
@@ -696,7 +727,12 @@ class _SupplierLedgerSection extends ConsumerWidget {
           final entry = state.items[index];
           final typeLabel =
               AppStrings.t('supplier_entry_type_${entry.entryType}', loc);
-          final sign = entry.entryType == 'purchase' ? '+' : '-';
+          // Payable increases (purchase receipt, manual debt) show '+',
+          // payable decreases (payment, purchase cancellation) show '-'.
+          final sign = entry.entryType == 'purchase' ||
+                  entry.entryType == 'manual_debt'
+              ? '+'
+              : '-';
           final meta = <String>[
             if (entry.entryDate != null)
               bidiIsolateLtr(_timestampOf(entry.entryDate)),
