@@ -16,6 +16,7 @@ import '../../l10n/locale_provider.dart';
 import '../auth/auth_provider.dart';
 import 'audit_error.dart';
 import 'audit_models.dart';
+import '../../core/responsive/responsive.dart';
 
 Future<void> showAuditDetailDialog(
   BuildContext context, {
@@ -96,8 +97,8 @@ class _AuditDetailDialogState extends ConsumerState<AuditDetailDialog> {
         AppStrings.t('audit_detail_title', loc),
         key: const Key('audit-detail-title'),
       ),
-      content: SizedBox(
-        width: 760,
+      content: ResponsiveDialogBody(
+        maxWidth: 760,
         child: AnimatedSize(
           duration: animationDuration,
           child: _loading

@@ -19,6 +19,7 @@ import '../../l10n/locale_provider.dart';
 import '../clients/customer_models.dart';
 import 'expense_models.dart';
 import 'expenses_providers.dart';
+import '../../core/responsive/responsive.dart';
 
 /// Returns the cancelled expense, or null when the cashier backs out.
 Future<ExpenseItem?> showExpenseCancelDialog(
@@ -99,8 +100,8 @@ class _ExpenseCancelDialogState extends ConsumerState<ExpenseCancelDialog> {
         AppStrings.t('expense_cancel_title', loc),
         key: const Key('expense-cancel-title'),
       ),
-      content: SizedBox(
-        width: 460,
+      content: ResponsiveDialogBody(
+        maxWidth: 460,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,

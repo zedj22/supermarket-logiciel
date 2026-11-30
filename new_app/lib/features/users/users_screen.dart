@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/responsive/responsive.dart';
 import '../../core/strings.dart';
 import '../../core/widgets/adaptive_title_row.dart';
 import '../../l10n/locale_provider.dart';
@@ -68,7 +69,7 @@ class _UsersScreenState extends ConsumerState<UsersScreen> {
     }
 
     return Padding(
-      padding: const EdgeInsets.all(24),
+      padding: AppBreakpoints.pagePadding(context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -275,6 +276,7 @@ class _UsersScreenState extends ConsumerState<UsersScreen> {
                 ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
+                  isExpanded: true,
                   initialValue: selectedRole,
                   decoration: InputDecoration(
                     labelText: AppStrings.t('role', loc),

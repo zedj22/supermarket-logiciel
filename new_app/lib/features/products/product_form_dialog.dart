@@ -41,6 +41,7 @@ import 'products_providers.dart';
 import 'purchase_unit_form_dialog.dart';
 import 'selling_unit_form_dialog.dart';
 import 'variant_form_dialog.dart';
+import '../../core/responsive/responsive.dart';
 
 const List<String> kProductUnits = [
   'piece',
@@ -847,8 +848,8 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
     return AlertDialog(
       key: const Key('product-form-dialog'),
       title: Text(AppStrings.t(_isEdit ? 'edit_product' : 'add_product', loc)),
-      content: SizedBox(
-        width: 560,
+      content: ResponsiveDialogBody(
+        maxWidth: 560,
         child: LayoutBuilder(
           builder: (context, constraints) {
             final narrow = constraints.maxWidth < 480;
@@ -923,6 +924,7 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
                       children: [
                         DropdownButtonFormField<String>(
                           key: const Key('product-unit-field'),
+                          isExpanded: true,
                           focusNode: _unitFocus,
                           initialValue: _unit,
                           decoration: InputDecoration(
@@ -941,6 +943,7 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
                         ),
                         DropdownButtonFormField<String?>(
                           key: const Key('product-category-field'),
+                          isExpanded: true,
                           focusNode: _categoryFocus,
                           initialValue: _categoryId,
                           decoration: InputDecoration(
@@ -1113,6 +1116,7 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
                         // percentage (the API rejects anything outside it).
                         DropdownButtonFormField<int>(
                           key: const Key('product-vat-rate-field'),
+                          isExpanded: true,
                           focusNode: _vatFocus,
                           initialValue: _vatRate,
                           decoration: InputDecoration(

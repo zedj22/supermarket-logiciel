@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/search_field_state.dart';
+import '../../core/responsive/responsive.dart';
 import '../../core/strings.dart';
 import '../../l10n/locale_provider.dart';
 import '../facturation/facturation_models.dart';
@@ -117,7 +118,7 @@ class _InvoiceClientsScreenState extends ConsumerState<InvoiceClientsScreen> {
 
     return Padding(
       key: const Key('invoice-clients-screen'),
-      padding: const EdgeInsets.all(24),
+      padding: AppBreakpoints.pagePadding(context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

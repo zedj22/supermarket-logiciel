@@ -25,6 +25,7 @@ import 'pos_error_message.dart';
 import 'pos_toast.dart';
 import 'pdf_preview.dart';
 import 'print_document.dart';
+import '../../core/responsive/responsive.dart';
 
 /// Result of a confirmed print preview: the bytes to print + their paper.
 class PrintPreviewResult {
@@ -260,9 +261,9 @@ class _PrintPreviewDialogState extends ConsumerState<PrintPreviewDialog> {
     return AlertDialog(
       key: const Key('print-preview-dialog'),
       title: Text(AppStrings.t('print_dialog_title', loc)),
-      content: SizedBox(
-        width: 720,
-        height: 520,
+      content: ResponsiveDialogBody(
+        maxWidth: 720,
+        preferredHeight: 520,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [

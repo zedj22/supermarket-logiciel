@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/raw_scanner/raw_scanner_poc.dart';
+import '../../core/responsive/responsive.dart';
 import '../../core/strings.dart';
 import '../../l10n/locale_provider.dart';
 import '../../l10n/receipt_language_provider.dart';
@@ -48,10 +49,14 @@ class SettingsScreen extends ConsumerWidget {
     final themeState = ref.watch(themeProvider);
     final canManage = ref.watch(hasPermissionProvider(settingsManageScope));
     final canBackup = ref.watch(hasPermissionProvider(backupRestoreScope));
+    // Compact laptops: cards stack with a 12px gutter (16 on a roomy
+    // desktop) and the first card starts 16px under the title (24).
+    final gap = AppBreakpoints.pageGap(context, wide: 16, compact: 12);
+    final titleGap = AppBreakpoints.pageGap(context, wide: 24, compact: 16);
 
     return SingleChildScrollView(
       child: Padding(
-        padding: const EdgeInsets.all(24),
+        padding: AppBreakpoints.pagePadding(context),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -59,7 +64,7 @@ class SettingsScreen extends ConsumerWidget {
               AppStrings.t('settings', loc),
               style: theme.textTheme.headlineSmall,
             ),
-            const SizedBox(height: 24),
+            SizedBox(height: titleGap),
             Card(
               child: Padding(
                 padding: const EdgeInsets.all(16),
@@ -92,9 +97,9 @@ class SettingsScreen extends ConsumerWidget {
                 ),
               ),
             ),
-            const SizedBox(height: 16),
+            SizedBox(height: gap),
             const _ReceiptLanguageSection(),
-            const SizedBox(height: 16),
+            SizedBox(height: gap),
             Card(
               child: Padding(
                 padding: const EdgeInsets.all(16),
@@ -136,32 +141,32 @@ class SettingsScreen extends ConsumerWidget {
                 ),
               ),
             ),
-            const SizedBox(height: 16),
+            SizedBox(height: gap),
             const _ScanActionsSection(),
-            const SizedBox(height: 16),
+            SizedBox(height: gap),
             const _PosActionsSection(),
-            const SizedBox(height: 16),
+            SizedBox(height: gap),
             const _SellUnitPricingSection(),
             // Scanner diagnostics (ScanDiagnosticsSection) is intentionally
             // NOT rendered here for now — the implementation, its panel
             // widget and its tests remain in scan_diagnostics_panel.dart
             // so the surface can be re-added unchanged later.
             if (kRawScannerPocEnabled) ...[
-              const SizedBox(height: 16),
+              SizedBox(height: gap),
               const RawScannerPocSection(),
             ],
             if (canManage) ...[
-              const SizedBox(height: 16),
+              SizedBox(height: gap),
               const _StoreSettingsSection(),
-              const SizedBox(height: 16),
+              SizedBox(height: gap),
               const _CompanySettingsSection(),
-              const SizedBox(height: 16),
+              SizedBox(height: gap),
               const _LoyaltySettingsSection(),
-              const SizedBox(height: 16),
+              SizedBox(height: gap),
               const _StorageSection(),
             ],
             if (canBackup) ...[
-              const SizedBox(height: 16),
+              SizedBox(height: gap),
               const _BackupSection(),
             ],
           ],
@@ -512,7 +517,7 @@ class _StoreSettingsSectionState extends ConsumerState<_StoreSettingsSection> {
       }
       return Card(
         child: Padding(
-          padding: const EdgeInsets.all(24),
+          padding: AppBreakpoints.pagePadding(context),
           child: Center(
             key: const Key('settings-store-loading'),
             child: const CircularProgressIndicator(),
@@ -748,7 +753,7 @@ class _StoreSettingsSectionState extends ConsumerState<_StoreSettingsSection> {
   Widget _loadError(ThemeData theme, String loc, String? detail) {
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(24),
+        padding: AppBreakpoints.pagePadding(context),
         child: Column(
           key: const Key('settings-load-error'),
           children: [
@@ -1385,7 +1390,7 @@ class _LoyaltySettingsSectionState
       if (state.hasError) return _loadError(theme, loc, state.errorMessage);
       return Card(
         child: Padding(
-          padding: const EdgeInsets.all(24),
+          padding: AppBreakpoints.pagePadding(context),
           child: Center(
             key: const Key('settings-loyalty-loading'),
             child: const CircularProgressIndicator(),
@@ -1566,7 +1571,7 @@ class _LoyaltySettingsSectionState
   Widget _loadError(ThemeData theme, String loc, String? detail) {
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(24),
+        padding: AppBreakpoints.pagePadding(context),
         child: Column(
           key: const Key('settings-loyalty-load-error'),
           children: [

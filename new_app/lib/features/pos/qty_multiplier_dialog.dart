@@ -18,6 +18,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/strings.dart';
 import 'pos_quantity.dart';
+import '../../core/responsive/responsive.dart';
 
 /// Opens the quantity input dialog for one cart line.
 ///
@@ -128,8 +129,8 @@ class _QuantityInputDialogState extends State<QuantityInputDialog> {
         AppStrings.t('enter_quantity', loc),
         key: const Key('qty-multiplier-title'),
       ),
-      content: SizedBox(
-        width: 360,
+      content: ResponsiveDialogBody(
+        maxWidth: 360,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,

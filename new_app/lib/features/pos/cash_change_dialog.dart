@@ -25,6 +25,7 @@ import '../../core/number_format.dart';
 import '../../core/strings.dart';
 import '../../l10n/locale_provider.dart';
 import 'pos_providers.dart';
+import '../../core/responsive/responsive.dart';
 
 /// What the received amount currently means for this receipt.
 enum CashChangeStatus {
@@ -217,8 +218,8 @@ class _CashChangeDialogState extends ConsumerState<CashChangeDialog> {
     return AlertDialog(
       key: const Key('cash-change-dialog'),
       title: Text(AppStrings.t('cash_change', loc)),
-      content: SizedBox(
-        width: 360,
+      content: ResponsiveDialogBody(
+        maxWidth: 360,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,

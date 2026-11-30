@@ -1351,6 +1351,8 @@ class AppStrings {
     'nav_group_supply': 'التوريد',
     'nav_group_insights': 'التحليلات',
     'nav_group_administration': 'الإدارة',
+    'nav_collapse': 'تصغير القائمة الجانبية',
+    'nav_expand': 'توسيع القائمة الجانبية',
     // Dashboard KPI groups
     'kpi_group_today': 'ملخص اليوم',
     'kpi_group_inventory': 'المنتجات والمخزون',
@@ -3224,6 +3226,8 @@ class AppStrings {
     'nav_group_supply': 'Approvisionnement',
     'nav_group_insights': 'Analyses',
     'nav_group_administration': 'Administration',
+    'nav_collapse': 'Réduire le menu',
+    'nav_expand': 'Développer le menu',
     // Dashboard KPI groups
     'kpi_group_today': 'Aujourd’hui',
     'kpi_group_inventory': 'Produits & stock',
@@ -5107,6 +5111,8 @@ class AppStrings {
     'nav_group_supply': 'Supply',
     'nav_group_insights': 'Insights',
     'nav_group_administration': 'Administration',
+    'nav_collapse': 'Collapse menu',
+    'nav_expand': 'Expand menu',
     // Dashboard KPI groups
     'kpi_group_today': 'Today',
     'kpi_group_inventory': 'Products & stock',

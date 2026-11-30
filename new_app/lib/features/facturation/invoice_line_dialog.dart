@@ -24,6 +24,7 @@ import '../products/models.dart';
 import 'facturation_format.dart';
 import 'facturation_models.dart';
 import 'facturation_pickers.dart';
+import '../../core/responsive/responsive.dart';
 
 /// Returns the staged line, or null when the dialog was dismissed.
 Future<DraftInvoiceLine?> showInvoiceLineDialog(
@@ -440,8 +441,8 @@ class _InvoiceLineDialogState extends ConsumerState<InvoiceLineDialog> {
         AppStrings.t(_isEdit ? 'edit_line' : 'add_line', loc),
         key: const Key('invoice-line-title'),
       ),
-      content: SizedBox(
-        width: 560,
+      content: ResponsiveDialogBody(
+        maxWidth: 560,
         // The reference-price section grows the dialog — scroll instead
         // of overflowing on short windows / small devices.
         child: SingleChildScrollView(
@@ -660,6 +661,7 @@ class _InvoiceLineDialogState extends ConsumerState<InvoiceLineDialog> {
                   Expanded(
                     child: DropdownButtonFormField<int?>(
                       key: const Key('invoice-line-tva'),
+                      isExpanded: true,
                       initialValue: _tvaRate,
                       decoration: InputDecoration(
                         labelText: AppStrings.t('tva_rate', loc),

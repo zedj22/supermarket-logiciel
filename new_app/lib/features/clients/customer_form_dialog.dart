@@ -17,6 +17,7 @@ import '../pos/pos_toast.dart';
 import 'clients_error.dart';
 import 'clients_providers.dart';
 import 'customer_models.dart';
+import '../../core/responsive/responsive.dart';
 
 /// Opens the customer form. Returns the freshly created [CustomerModel]
 /// on a successful create (so the POS picker's quick-add can select it
@@ -160,8 +161,8 @@ class _CustomerFormDialogState extends ConsumerState<CustomerFormDialog> {
         AppStrings.t(_isEdit ? 'edit_client' : 'add_client', loc),
         key: const Key('client-form-title'),
       ),
-      content: SizedBox(
-        width: 420,
+      content: ResponsiveDialogBody(
+        maxWidth: 420,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [

@@ -25,6 +25,7 @@ import '../auth/permission_helpers.dart';
 import '../loyalty/loyalty_providers.dart';
 import 'pos_models.dart';
 import 'pos_providers.dart';
+import '../../core/responsive/responsive.dart';
 
 /// Display label for a reward percent: `20` → `"20"`, `12.5` → `"12.5"`.
 String _percentLabel(double value) {
@@ -201,8 +202,8 @@ class _PaymentDialogState extends ConsumerState<PaymentDialog> {
     return AlertDialog(
       key: const Key('payment-dialog'),
       title: Text(AppStrings.t('payment', loc)),
-      content: SizedBox(
-        width: width,
+      content: ResponsiveDialogBody(
+        maxWidth: width,
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,

@@ -18,6 +18,7 @@ import '../auth/permission_helpers.dart';
 import '../clients/customer_form_dialog.dart';
 import 'pos_models.dart';
 import 'pos_providers.dart';
+import '../../core/responsive/responsive.dart';
 
 Future<PosCustomer?> showCustomerPickerDialog(BuildContext context) {
   return showDialog<PosCustomer>(
@@ -90,9 +91,9 @@ class _CustomerPickerDialogState extends ConsumerState<CustomerPickerDialog> {
     return AlertDialog(
       key: const Key('customer-picker-dialog'),
       title: Text(AppStrings.t('select_customer', loc)),
-      content: SizedBox(
-        width: 440,
-        height: 380,
+      content: ResponsiveDialogBody(
+        maxWidth: 440,
+        preferredHeight: 380,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [

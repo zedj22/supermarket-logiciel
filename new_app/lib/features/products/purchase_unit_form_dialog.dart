@@ -200,6 +200,7 @@ class _PurchaseUnitFormDialogState
                   Expanded(
                     child: DropdownButtonFormField<String>(
                       key: const Key('purchase-unit-type-field'),
+                      isExpanded: true,
                       initialValue: _unitType,
                       decoration: InputDecoration(
                         labelText: AppStrings.t('unit', loc),

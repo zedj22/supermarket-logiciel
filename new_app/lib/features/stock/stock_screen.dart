@@ -14,6 +14,7 @@ import '../../core/barcode/barcode_normalizer.dart';
 import '../../core/scan_diagnostics.dart';
 import '../../core/colors.dart';
 import '../../core/numeric_text.dart';
+import '../../core/responsive/responsive.dart';
 import '../../core/number_format.dart';
 import '../../core/strings.dart';
 import '../../core/widgets/status_chip.dart';
@@ -396,15 +397,16 @@ class _StockScreenState extends ConsumerState<StockScreen>
     final canAdjust = ref.watch(hasPermissionProvider('inventory_adjust'));
     final state = ref.watch(inventoryProvider);
     final mode = stockLayoutModeFor(MediaQuery.sizeOf(context).width);
-    final gap = mode == StockLayoutMode.narrow ? 8.0 : 12.0;
+    // Compact laptop windows share the narrow layout's 12px page gutter and
+    // 8–10px block gap, so the stock table gets the reclaimed height.
+    final shortWindow = AppBreakpoints.isCompactHeight(context);
+    final dense = mode == StockLayoutMode.narrow || shortWindow;
+    final gap = mode == StockLayoutMode.narrow
+        ? 8.0
+        : (shortWindow ? 10.0 : 12.0);
 
     return Padding(
-      padding: EdgeInsets.fromLTRB(
-        16,
-        mode == StockLayoutMode.narrow ? 12 : 16,
-        16,
-        mode == StockLayoutMode.narrow ? 12 : 16,
-      ),
+      padding: EdgeInsets.fromLTRB(16, dense ? 12 : 16, 16, dense ? 12 : 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -743,6 +745,7 @@ class _StockScreenState extends ConsumerState<StockScreen>
 
     final statusFilter = DropdownButtonFormField<String>(
       key: const Key('stock-status-filter'),
+      isExpanded: true,
       initialValue: state.query.status,
       decoration: InputDecoration(
         labelText: AppStrings.t('status', loc),
@@ -799,7 +802,21 @@ class _StockScreenState extends ConsumerState<StockScreen>
         children: [
           Expanded(flex: 3, child: search),
           const SizedBox(width: 10),
-          SizedBox(width: 150, child: statusFilter),
+          // A fixed 150px slot made the dense outlined control's
+          // internal Row overflow by 51px in English / French, whose
+          // labels are longer than the Arabic ones. The control needs a
+          // BOUNDED width (an InputDecorator cannot sit in an unbounded
+          // Row slot), so it gets a range: it keeps its old ~150px look
+          // when the label is short, grows to 190px when the locale
+          // needs it, yields to the search field when the window is
+          // tight, and ellipsizes internally (`isExpanded`) as a last
+          // resort instead of overflowing.
+          Flexible(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 140, maxWidth: 190),
+              child: statusFilter,
+            ),
+          ),
           const SizedBox(width: 10),
           lowStockFilter,
           const SizedBox(width: 4),

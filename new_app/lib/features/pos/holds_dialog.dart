@@ -10,6 +10,7 @@ import 'pos_error_message.dart';
 import 'pos_models.dart';
 import 'pos_providers.dart';
 import 'pos_toast.dart';
+import '../../core/responsive/responsive.dart';
 
 /// Returns true when a hold was restored into the cart.
 Future<bool?> showHoldsDialog(BuildContext context) {
@@ -114,9 +115,9 @@ class _HoldsDialogState extends ConsumerState<HoldsDialog> {
     return AlertDialog(
       key: const Key('holds-dialog'),
       title: Text(AppStrings.t('held_sales', loc)),
-      content: SizedBox(
-        width: 480,
-        height: 360,
+      content: ResponsiveDialogBody(
+        maxWidth: 480,
+        preferredHeight: 360,
         child: state.loading
             ? const Center(child: CircularProgressIndicator())
             : state.error != null

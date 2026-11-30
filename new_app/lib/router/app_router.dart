@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../core/responsive/responsive.dart';
 import '../core/shortcuts.dart';
 import '../core/strings.dart';
 import '../core/widgets/logo_mark.dart';
@@ -458,12 +459,16 @@ class ScaffoldWithNav extends ConsumerWidget {
     // carries the operator alone — otherwise the actions eat the bar and
     // squeeze the wordmark to nothing on a short window.
     final headerCompact = MediaQuery.sizeOf(context).width < 760;
+    // Compact laptop windows (720/768 tall) get a 48px bar instead of 56:
+    // the eight pixels go to the page, and the title/actions still fit.
+    final shortWindow = AppBreakpoints.isCompactHeight(context);
 
     return AppShortcuts(
       child: Scaffold(
         appBar: AppBar(
           automaticallyImplyLeading: false,
-          titleSpacing: 16,
+          toolbarHeight: shortWindow ? 48 : kToolbarHeight,
+          titleSpacing: shortWindow ? 12 : 16,
           // Brand block: the drawn logo mark + the one wordmark Text the
           // shell has always shown (`app_name`, found exactly once). The
           // bar hands this Row only what the actions left over, so the

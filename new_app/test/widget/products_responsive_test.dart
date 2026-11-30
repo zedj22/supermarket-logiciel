@@ -382,8 +382,11 @@ void main() {
     tester.view.physicalSize = size;
     await tester.pumpAndSettle();
 
+    // Navigate by the destination's stable key: on a narrow window the
+    // navigation rail is in its compact (icon + tooltip) form, so the
+    // label is not a rendered Text but the destination is the same.
     await tester.tap(
-      find.text(AppStrings.t('products', locale?.name ?? 'ar')),
+      find.byKey(const Key('nav-item-/products')),
       warnIfMissed: false,
     );
     await tester.pumpAndSettle();

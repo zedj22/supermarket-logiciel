@@ -14,6 +14,7 @@ import '../../l10n/locale_provider.dart';
 import '../facturation/facturation_models.dart';
 import '../pos/pos_toast.dart';
 import 'invoice_clients_providers.dart';
+import '../../core/responsive/responsive.dart';
 
 Future<void> showInvoiceClientFormDialog(
   BuildContext context, {
@@ -164,8 +165,8 @@ class _InvoiceClientFormDialogState
         AppStrings.t(_isEdit ? 'edit_invoice_client' : 'add_invoice_client', loc),
         key: const Key('invoice-client-form-title'),
       ),
-      content: SizedBox(
-        width: 520,
+      content: ResponsiveDialogBody(
+        maxWidth: 520,
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,

@@ -24,6 +24,7 @@ import 'purchase_line_dialog.dart';
 import 'purchase_models.dart';
 import 'purchase_pickers.dart';
 import 'purchases_providers.dart';
+import '../../core/responsive/responsive.dart';
 
 Future<void> showPurchaseFormDialog(
   BuildContext context, {
@@ -356,9 +357,9 @@ class _PurchaseFormDialogState extends ConsumerState<PurchaseFormDialog> {
         AppStrings.t(_isEdit ? 'edit_purchase' : 'add_purchase', loc),
         key: const Key('purchase-form-title'),
       ),
-      content: SizedBox(
-        width: 760,
-        height: 560,
+      content: ResponsiveDialogBody(
+        maxWidth: 760,
+        preferredHeight: 560,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [

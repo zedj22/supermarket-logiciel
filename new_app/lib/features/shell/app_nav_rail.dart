@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/colors.dart';
+import '../../core/responsive/responsive.dart';
 import '../../core/strings.dart';
 import '../../theme/app_theme.dart';
 import 'nav_items.dart';
@@ -17,6 +18,15 @@ import 'nav_items.dart';
 /// Collapsing is a pure presentation affordance: a group opens by default,
 /// and the group containing the *current* page is always forced open so a
 /// destination is never hidden behind its own header while you are on it.
+///
+/// ## Width adaptation
+///
+/// The rail is 216px when the window can afford it and folds to a 76px
+/// icon-only column below [AppBreakpoints.navCompact] (or when the
+/// operator folds it by hand with the toggle at its top). Nothing is ever
+/// removed in compact mode: every destination keeps its key, its tap
+/// target and its label — the label moves into a tooltip, and the group
+/// kickers become thin rules so the grouping survives.
 class AppNavRail extends StatefulWidget {
   const AppNavRail({
     super.key,
@@ -39,6 +49,10 @@ class AppNavRail extends StatefulWidget {
   /// requires >75% of the window to stay with the page).
   static const double width = 216;
 
+  /// Folded width: the 38px destination box plus the rail's own margins.
+  /// Wide enough for a 24px icon with a comfortable hit target.
+  static const double compactWidth = 76;
+
   @override
   State<AppNavRail> createState() => _AppNavRailState();
 }
@@ -46,6 +60,11 @@ class AppNavRail extends StatefulWidget {
 class _AppNavRailState extends State<AppNavRail> {
   /// Title keys of the groups the user folded away.
   final Set<String> _collapsed = <String>{};
+
+  /// The operator's explicit choice for the compact/labelled rail. Null
+  /// means "follow the window": fold automatically on a narrow window and
+  /// unfold again when the window grows back.
+  bool? _manualCompact;
 
   bool _isActive(NavGroup group) =>
       group.items.any((item) => item.path == widget.location);
@@ -70,44 +89,126 @@ class _AppNavRailState extends State<AppNavRail> {
     final accent = theme.colorScheme.primary;
     final brightness = theme.brightness;
 
+    final autoCompact =
+        MediaQuery.sizeOf(context).width < AppBreakpoints.navCompact;
+    final compact = _manualCompact ?? autoCompact;
+
     return Material(
       color: theme.colorScheme.surface,
       child: SizedBox(
-        width: AppNavRail.width,
+        width: compact ? AppNavRail.compactWidth : AppNavRail.width,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            _RailToggle(
+              compact: compact,
+              label: AppStrings.t(
+                compact ? 'nav_expand' : 'nav_collapse',
+                loc,
+              ),
+              onTap: () => setState(() => _manualCompact = !compact),
+            ),
             Expanded(
               child: SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(vertical: 10),
+                padding: const EdgeInsets.only(bottom: 10),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    for (final group in widget.groups) ...[
-                      _GroupHeader(
-                        titleKey: group.titleKey,
-                        title: AppStrings.t(group.titleKey, loc),
-                        expanded: _isExpanded(group),
-                        onTap: () => _toggle(group),
-                      ),
-                      if (_isExpanded(group))
-                        for (final item in group.items)
-                          _DestinationTile(
-                            path: item.path,
-                            label: AppStrings.t(item.labelKey, loc),
-                            icon: item.icon,
-                            selectedIcon: item.selectedIcon,
-                            selected: item.path == widget.location,
-                            accent: accent,
-                            brightness: brightness,
-                            onTap: () => widget.onNavigate(item.path),
+                    for (var g = 0; g < widget.groups.length; g++) ...[
+                      if (compact)
+                        // Grouping survives the fold as a thin rule.
+                        if (g > 0)
+                          const Padding(
+                            padding: EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 6,
+                            ),
+                            child: Divider(height: 1),
                           ),
+                      if (!compact) ...[
+                        _GroupHeader(
+                          titleKey: widget.groups[g].titleKey,
+                          title: AppStrings.t(
+                            widget.groups[g].titleKey,
+                            loc,
+                          ),
+                          expanded: _isExpanded(widget.groups[g]),
+                          onTap: () => _toggle(widget.groups[g]),
+                        ),
+                        if (_isExpanded(widget.groups[g]))
+                          for (final item in widget.groups[g].items)
+                            _DestinationTile(
+                              path: item.path,
+                              label: AppStrings.t(item.labelKey, loc),
+                              icon: item.icon,
+                              selectedIcon: item.selectedIcon,
+                              selected: item.path == widget.location,
+                              accent: accent,
+                              brightness: brightness,
+                              onTap: () => widget.onNavigate(item.path),
+                            ),
+                      ] else
+                        // Folded: a group whose current page lives in it is
+                        // still open — the selected icon must never be
+                        // hidden behind another group's rule.
+                        for (final item in widget.groups[g].items)
+                          if (_isExpanded(widget.groups[g]) ||
+                              item.path == widget.location)
+                            _DestinationTile(
+                              path: item.path,
+                              label: AppStrings.t(item.labelKey, loc),
+                              icon: item.icon,
+                              selectedIcon: item.selectedIcon,
+                              selected: item.path == widget.location,
+                              accent: accent,
+                              brightness: brightness,
+                              compact: true,
+                              onTap: () => widget.onNavigate(item.path),
+                            ),
                     ],
                   ],
                 ),
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The fold / unfold control at the top of the rail. It sits above the
+/// destinations so it is always reachable without scrolling, and in
+/// compact mode it is the one wide element (centered icon).
+class _RailToggle extends StatelessWidget {
+  const _RailToggle({
+    required this.compact,
+    required this.label,
+    required this.onTap,
+  });
+
+  final bool compact;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 8, 8, 2),
+      child: Align(
+        alignment: AlignmentDirectional.centerEnd,
+        child: IconButton(
+          key: const Key('nav-rail-toggle'),
+          tooltip: label,
+          onPressed: onTap,
+          visualDensity: VisualDensity.compact,
+          iconSize: 20,
+          constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+          icon: Icon(
+            compact ? Icons.chevron_right : Icons.chevron_left,
+            color: theme.textTheme.bodySmall?.color,
+          ),
         ),
       ),
     );
@@ -172,6 +273,10 @@ class _GroupHeader extends StatelessWidget {
 
 /// One destination row: icon + label, accent wash and a leading accent
 /// bar when it is the page you are on.
+///
+/// In [compact] mode the label is not dropped: it moves into a tooltip on
+/// the same tap target, so every destination stays documented and
+/// reachable at any rail width.
 class _DestinationTile extends StatelessWidget {
   const _DestinationTile({
     required this.path,
@@ -182,6 +287,7 @@ class _DestinationTile extends StatelessWidget {
     required this.accent,
     required this.brightness,
     required this.onTap,
+    this.compact = false,
   });
 
   /// Route — the stable finder key (`nav-item-/pos`).
@@ -194,6 +300,9 @@ class _DestinationTile extends StatelessWidget {
   final Brightness brightness;
   final VoidCallback onTap;
 
+  /// Icon-only form (narrow window or folded by the operator).
+  final bool compact;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -203,6 +312,45 @@ class _DestinationTile extends StatelessWidget {
             color: accent,
           )
         : AppTheme.navItemLabel(theme);
+
+    final decoration = BoxDecoration(
+      color: selected ? AppColors.selectedFill(accent, brightness) : null,
+      borderRadius: BorderRadius.circular(8),
+      border: selected
+          ? BorderDirectional(
+              start: BorderSide(color: accent, width: 3),
+            )
+          : null,
+    );
+
+    final iconWidget = Icon(
+      selected ? selectedIcon : icon,
+      size: 20,
+      color: selected
+          ? accent
+          : theme.textTheme.bodySmall?.color ?? theme.colorScheme.onSurface,
+    );
+
+    if (compact) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        child: Tooltip(
+          message: label,
+          waitDuration: const Duration(milliseconds: 350),
+          child: InkWell(
+            key: Key('nav-item-$path'),
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(8),
+            child: Container(
+              height: 40,
+              decoration: decoration,
+              child: Center(child: iconWidget),
+            ),
+          ),
+        ),
+      );
+    }
+
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
       child: InkWell(
@@ -212,27 +360,10 @@ class _DestinationTile extends StatelessWidget {
         child: Container(
           height: 38,
           padding: const EdgeInsets.symmetric(horizontal: 10),
-          decoration: BoxDecoration(
-            color: selected
-                ? AppColors.selectedFill(accent, brightness)
-                : null,
-            borderRadius: BorderRadius.circular(8),
-            border: selected
-                ? BorderDirectional(
-                    start: BorderSide(color: accent, width: 3),
-                  )
-                : null,
-          ),
+          decoration: decoration,
           child: Row(
             children: [
-              Icon(
-                selected ? selectedIcon : icon,
-                size: 20,
-                color: selected
-                    ? accent
-                    : theme.textTheme.bodySmall?.color ??
-                        theme.colorScheme.onSurface,
-              ),
+              iconWidget,
               const SizedBox(width: 11),
               Expanded(
                 child: Text(

@@ -272,7 +272,11 @@ void main() {
       // The cash-change calculator added six keys in ar/fr/en (the button
       // title, received amount, receipt total, remaining due, the empty
       // state and the shortcuts-map description) — 1687.
-      expect(_map('en').keys.length, 1687);
+      // The working tree already carried two keys the baseline had not
+      // counted (1689, see the note above about the uncommitted POS /
+      // receipt work), and the responsive navigation rail added the fold /
+      // unfold tooltips `nav_collapse` + `nav_expand` in ar/fr/en — 1691.
+      expect(_map('en').keys.length, 1691);
       expect(_map('ar').keys.length, _map('en').keys.length);
       expect(_map('fr').keys.length, _map('en').keys.length);
     });

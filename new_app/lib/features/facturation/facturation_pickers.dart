@@ -18,6 +18,7 @@ import '../facturation/facturation_providers.dart' show kInvoiceClientsPath;
 import '../invoice_clients/invoice_clients_error.dart';
 import '../packs/pack_models.dart';
 import '../products/models.dart';
+import '../../core/responsive/responsive.dart';
 
 const Duration kFacturationPickerDebounce = Duration(milliseconds: 300);
 
@@ -115,8 +116,8 @@ class _InvoiceClientPickerState extends ConsumerState<InvoiceClientPicker> {
     return AlertDialog(
       key: const Key('invoice-client-picker'),
       title: Text(AppStrings.t('select_invoice_client', loc)),
-      content: SizedBox(
-        width: 460,
+      content: ResponsiveDialogBody(
+        maxWidth: 460,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -314,8 +315,8 @@ class _FacturationProductPickerState
     return AlertDialog(
       key: const Key('facturation-product-picker'),
       title: Text(AppStrings.t('select_product', loc)),
-      content: SizedBox(
-        width: 460,
+      content: ResponsiveDialogBody(
+        maxWidth: 460,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -486,8 +487,9 @@ class _FacturationVariantPickerState
     return AlertDialog(
       key: const Key('facturation-variant-picker'),
       title: Text(AppStrings.t('select_variant', loc)),
-      content: SizedBox(
-        width: 460,
+      content: ResponsiveDialogBody(
+        maxWidth: 460,
+        preferredHeight: 360,
         child: SizedBox(
           height: 300,
           child: _loading
@@ -619,8 +621,9 @@ class _FacturationSellingUnitPickerState
     return AlertDialog(
       key: const Key('facturation-selling-unit-picker'),
       title: Text(AppStrings.t('select_selling_unit', loc)),
-      content: SizedBox(
-        width: 460,
+      content: ResponsiveDialogBody(
+        maxWidth: 460,
+        preferredHeight: 360,
         child: SizedBox(
           height: 300,
           child: _loading
@@ -779,8 +782,8 @@ class _FacturationPackPickerState extends ConsumerState<FacturationPackPicker> {
     return AlertDialog(
       key: const Key('facturation-pack-picker'),
       title: Text(AppStrings.t('select_pack', loc)),
-      content: SizedBox(
-        width: 460,
+      content: ResponsiveDialogBody(
+        maxWidth: 460,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,

@@ -3093,10 +3093,13 @@ void main() {
       expect(sizeWide.width, greaterThanOrEqualTo(panelW.width * 0.85));
     });
 
+    // The 2-column grid is the SPACIOUS desktop contract (1600x900 and up).
+    // Compact laptop windows (<=768 tall) deliberately merge the four
+    // secondary actions into one row — see compact_layout_test.dart.
     testWidgets(
         'secondary actions are a 2-column grid of F7/F9/F10/F11 '
         'buttons height 36–40 (compact table)', (tester) async {
-      await _pumpApp(tester, dio: dio);
+      await _pumpApp(tester, dio: dio, size: const Size(1920, 1080));
       final actionKeys = <Key>[
         const Key('pos-discount-button'),
         const Key('pos-hold-button'),
@@ -6002,7 +6005,7 @@ void main() {
 
     testWidgets('secondary actions still 2-column height 36–40',
         (tester) async {
-      await _pumpApp(tester, dio: dio);
+      await _pumpApp(tester, dio: dio, size: const Size(1600, 900));
       final actionKeys = <Key>[
         const Key('pos-discount-button'),
         const Key('pos-hold-button'),

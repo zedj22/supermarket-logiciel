@@ -18,6 +18,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/keyboard.dart';
 import '../../core/strings.dart';
+import '../../core/responsive/responsive.dart';
 
 /// One selectable option card.
 class PosOptionCard {
@@ -331,8 +332,8 @@ class _PosOptionPickerDialogState extends State<PosOptionPickerDialog> {
     return AlertDialog(
       key: Key(widget.dialogKey),
       title: Text(widget.title, key: Key('${widget.dialogKey}-title')),
-      content: SizedBox(
-        width: width,
+      content: ResponsiveDialogBody(
+        maxWidth: width,
         child: Focus(
           focusNode: _focusNode,
           autofocus: true,

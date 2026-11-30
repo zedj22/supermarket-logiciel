@@ -12,6 +12,7 @@ import '../../core/number_format.dart';
 import '../../core/numeric_text.dart';
 import '../../core/strings.dart';
 import 'pos_models.dart';
+import '../../core/responsive/responsive.dart';
 
 class PriceOverrideDialog extends StatelessWidget {
   final List<PriceOverrideModel> overrides;
@@ -26,8 +27,8 @@ class PriceOverrideDialog extends StatelessWidget {
     return AlertDialog(
       key: const Key('price-override-dialog'),
       title: Text(AppStrings.t('price_override_dialog_title', loc)),
-      content: SizedBox(
-        width: 440,
+      content: ResponsiveDialogBody(
+        maxWidth: 440,
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,

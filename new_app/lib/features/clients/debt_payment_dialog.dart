@@ -14,6 +14,7 @@ import '../../core/strings.dart';
 import '../../l10n/locale_provider.dart';
 import 'clients_providers.dart';
 import 'customer_models.dart';
+import '../../core/responsive/responsive.dart';
 
 /// Returns the payment result, or null when the dialog was dismissed.
 Future<DebtPaymentResult?> showDebtPaymentDialog(
@@ -129,8 +130,8 @@ class _DebtPaymentDialogState extends ConsumerState<DebtPaymentDialog> {
         AppStrings.t('record_debt_payment', loc),
         key: const Key('debt-payment-title'),
       ),
-      content: SizedBox(
-        width: 420,
+      content: ResponsiveDialogBody(
+        maxWidth: 420,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,

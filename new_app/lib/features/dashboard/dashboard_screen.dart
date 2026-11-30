@@ -11,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/numeric_text.dart';
+import '../../core/responsive/responsive.dart';
 import '../../core/strings.dart';
 import '../../core/widgets/page_title.dart';
 import '../../core/widgets/section_header.dart';
@@ -82,10 +83,13 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
 
     final state = ref.watch(dashboardProvider);
     final data = state.data;
+    // Compact laptops: the KPI/period blocks breathe 8px between them
+    // instead of 12, so one more block clears the fold.
+    final gap = AppBreakpoints.pageGap(context);
 
     return Padding(
       key: const Key('dashboard-screen'),
-      padding: const EdgeInsets.all(24),
+      padding: AppBreakpoints.pagePadding(context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -122,9 +126,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
             key: const Key('dashboard-range'),
             style: theme.textTheme.bodySmall,
           ),
-          const SizedBox(height: 12),
+          SizedBox(height: gap),
           _buildPeriodBar(loc),
-          const SizedBox(height: 12),
+          SizedBox(height: gap),
           Expanded(child: _buildBody(theme, loc, state, data)),
         ],
       ),
@@ -331,7 +335,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
             ),
           ),
         ],
-        const SizedBox(height: 24),
+        SizedBox(height: AppBreakpoints.pageGap(context, wide: 24, compact: 16)),
       ],
     );
   }
@@ -346,7 +350,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
   /// grouping (and therefore the reading order) is new.
   Widget _kpiGroup(String loc, String groupKey, List<Widget> tiles) =>
       Padding(
-        padding: const EdgeInsets.only(top: 12),
+        padding: EdgeInsets.only(top: AppBreakpoints.pageGap(context)),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [

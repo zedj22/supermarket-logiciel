@@ -21,6 +21,7 @@ import '../../core/colors.dart';
 import '../../core/markup_percent.dart';
 import '../../core/number_format.dart';
 import '../../core/numeric_text.dart';
+import '../../core/responsive/responsive.dart';
 import '../../core/shortcuts.dart';
 import '../../core/strings.dart';
 import '../../core/widgets/table_header.dart';
@@ -306,9 +307,13 @@ class _ProductsScreenState extends ConsumerState<ProductsScreen> {
     // Full content width after nav rail + padding — never intrinsic-sized.
     final tight = productsLayoutModeFor(MediaQuery.sizeOf(context).width) ==
         ProductsLayoutMode.narrow;
-    final gap = tight ? 8.0 : 12.0;
+    // Compact laptop windows (720/768 tall) use the same tighter gutter as
+    // the narrow layout so the table claims the height, not the frame.
+    final shortWindow = AppBreakpoints.isCompactHeight(context);
+    final dense = tight || shortWindow;
+    final gap = tight ? 8.0 : (shortWindow ? 10.0 : 12.0);
     return Padding(
-      padding: EdgeInsets.fromLTRB(16, tight ? 12 : 16, 16, tight ? 12 : 16),
+      padding: EdgeInsets.fromLTRB(16, dense ? 12 : 16, 16, dense ? 12 : 16),
       child: LayoutBuilder(
         builder: (context, constraints) {
           final mode =

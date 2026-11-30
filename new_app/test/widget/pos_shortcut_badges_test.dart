@@ -158,6 +158,10 @@ Future<void> _pumpPos(
   AppLocale locale = AppLocale.en,
   TextDirection direction = TextDirection.ltr,
   Map<String, Object>? initialPrefs,
+  // The visible key chips are the SPACIOUS-desktop contract: a compact
+  // 440px cart merges the actions into one row, where the chip no longer
+  // fits beside four labels (it moves into the same button's tooltip).
+  Size size = const Size(1600, 900),
 }) async {
   SharedPreferences.setMockInitialValues(
     <String, Object>{
@@ -169,7 +173,7 @@ Future<void> _pumpPos(
     },
   );
   final prefs = await SharedPreferences.getInstance();
-  tester.view.physicalSize = const Size(1366, 768);
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
 
@@ -380,6 +384,39 @@ void main() {
         findsOneWidget,
         reason: 'the quick-add mirrors the Shift+F6 workspace combo',
       );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+        'compact window: ONE action row, and the same keys stay documented '
+        'in each button tooltip', (tester) async {
+      await _pumpPos(tester, dio: dio, size: const Size(1366, 768));
+
+      final expected = <Key, String>{
+        const Key('pos-discount-button'): PosShortcutKeys.invoiceDiscount,
+        const Key('pos-hold-button'): PosShortcutKeys.hold,
+        const Key('pos-holds-button'): PosShortcutKeys.holds,
+        const Key('pos-history-button'): PosShortcutKeys.history,
+      };
+      final rowCentres = <int>{};
+      for (final entry in expected.entries) {
+        final tooltip = tester.widget<Tooltip>(
+          find
+              .ancestor(of: find.byKey(entry.key), matching: find.byType(Tooltip))
+              .first,
+        );
+        expect(
+          tooltip.message,
+          contains(entry.value),
+          reason: '${entry.key} must keep ${entry.value} discoverable',
+        );
+        rowCentres.add(
+          tester.getCenter(find.byKey(entry.key)).dy.round(),
+        );
+      }
+      expect(rowCentres, hasLength(1),
+          reason: 'compact windows merge the secondary actions into one row');
+      expect(find.byKey(const Key('pos-pay-button')), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

@@ -13,6 +13,7 @@ import '../../core/strings.dart';
 import '../../l10n/locale_provider.dart';
 import 'pos_providers.dart';
 import 'sale_detail_dialog.dart';
+import '../../core/responsive/responsive.dart';
 
 Future<void> showSaleHistoryDialog(BuildContext context) {
   return showDialog<void>(
@@ -57,9 +58,9 @@ class _SaleHistoryDialogState extends ConsumerState<SaleHistoryDialog> {
     return AlertDialog(
       key: const Key('sale-history-dialog'),
       title: Text(AppStrings.t('sale_history', loc)),
-      content: SizedBox(
-        width: 520,
-        height: 400,
+      content: ResponsiveDialogBody(
+        maxWidth: 520,
+        preferredHeight: 400,
         child: state.loading
             ? const Center(child: CircularProgressIndicator())
             : state.error != null

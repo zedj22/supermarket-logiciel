@@ -33,6 +33,7 @@ import '../packs/pack_models.dart';
 import '../products/models.dart';
 import 'pack_picker_dialog.dart' show packComponentLabel;
 import 'pos_providers.dart';
+import '../../core/responsive/responsive.dart';
 
 /// What the cashier picked: exactly one of [product] / [pack] is set.
 ///
@@ -259,9 +260,9 @@ class _ProductPickerDialogState extends ConsumerState<ProductPickerDialog> {
         child: AlertDialog(
           key: const Key('product-picker-dialog'),
           title: Text(AppStrings.t('select_product', loc)),
-          content: SizedBox(
-            width: 520,
-            height: 420,
+          content: ResponsiveDialogBody(
+            maxWidth: 520,
+            preferredHeight: 420,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [

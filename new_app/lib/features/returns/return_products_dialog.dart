@@ -34,6 +34,7 @@ import '../../core/strings.dart';
 import '../../l10n/locale_provider.dart';
 import 'return_models.dart';
 import 'return_providers.dart';
+import '../../core/responsive/responsive.dart';
 
 /// Opens the multi-product independent return dialog.
 Future<ReturnCreateResult?> showReturnProductsDialog(
@@ -351,9 +352,9 @@ class _ReturnProductsDialogState extends ConsumerState<ReturnProductsDialog> {
         AppStrings.t('return_products', loc),
         key: const Key('return-products-title'),
       ),
-      content: SizedBox(
-        width: 640,
-        height: 560,
+      content: ResponsiveDialogBody(
+        maxWidth: 640,
+        preferredHeight: 560,
         child: SingleChildScrollView(
           key: const Key('return-products-body'),
           child: Column(

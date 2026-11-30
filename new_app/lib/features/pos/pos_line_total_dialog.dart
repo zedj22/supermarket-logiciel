@@ -13,6 +13,7 @@ import 'package:flutter/material.dart';
 import '../../core/number_format.dart';
 import '../../core/strings.dart';
 import 'pos_models.dart';
+import '../../core/responsive/responsive.dart';
 
 /// Parses a typed monetary amount, tolerating the grouping/spacing the app
 /// itself renders (`1 250,50` / `1,250.50`). Returns null when the text is
@@ -108,8 +109,8 @@ class _LineTotalDialogState extends State<_LineTotalDialog> {
     return AlertDialog(
       key: const Key('line-total-dialog'),
       title: Text(AppStrings.t('edit_line_total', loc)),
-      content: SizedBox(
-        width: 320,
+      content: ResponsiveDialogBody(
+        maxWidth: 320,
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -218,8 +219,8 @@ class _CustomItemDialogState extends State<_CustomItemDialog> {
     return AlertDialog(
       key: const Key('custom-item-dialog'),
       title: Text(AppStrings.t('add_custom_item', loc)),
-      content: SizedBox(
-        width: 320,
+      content: ResponsiveDialogBody(
+        maxWidth: 320,
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,

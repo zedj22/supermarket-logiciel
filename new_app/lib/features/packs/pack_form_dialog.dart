@@ -40,6 +40,7 @@ import '../products/models.dart';
 import '../products/products_providers.dart';
 import 'pack_models.dart';
 import 'packs_providers.dart';
+import '../../core/responsive/responsive.dart';
 
 Future<void> showPackFormDialog(
   BuildContext context, {
@@ -419,8 +420,8 @@ class _PackFormDialogState extends ConsumerState<PackFormDialog> {
         AppStrings.t(_isEdit ? 'edit_pack' : 'add_pack', loc),
         key: const Key('pack-form-title'),
       ),
-      content: SizedBox(
-        width: 560,
+      content: ResponsiveDialogBody(
+        maxWidth: 560,
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -906,8 +907,8 @@ class _PackProductPickerState extends ConsumerState<PackProductPicker> {
     return AlertDialog(
       key: const Key('pack-product-picker'),
       title: Text(AppStrings.t('select_pack_product', loc)),
-      content: SizedBox(
-        width: 460,
+      content: ResponsiveDialogBody(
+        maxWidth: 460,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,

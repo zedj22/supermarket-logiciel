@@ -26,6 +26,7 @@ import '../products/models.dart';
 import '../products/product_form_dialog.dart';
 import 'purchase_models.dart';
 import 'purchase_pickers.dart';
+import '../../core/responsive/responsive.dart';
 
 /// Returns the staged line, or null when the dialog was dismissed.
 Future<DraftLine?> showPurchaseLineDialog(
@@ -282,8 +283,8 @@ class _PurchaseLineDialogState extends ConsumerState<PurchaseLineDialog> {
         AppStrings.t(_isEdit ? 'edit_line' : 'add_line', loc),
         key: const Key('purchase-line-title'),
       ),
-      content: SizedBox(
-        width: 560,
+      content: ResponsiveDialogBody(
+        maxWidth: 560,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -328,6 +329,7 @@ class _PurchaseLineDialogState extends ConsumerState<PurchaseLineDialog> {
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String?>(
                   key: const Key('purchase-line-variant'),
+                  isExpanded: true,
                   initialValue: _variantId,
                   decoration: InputDecoration(
                     labelText: AppStrings.t('variant', loc),
@@ -357,6 +359,7 @@ class _PurchaseLineDialogState extends ConsumerState<PurchaseLineDialog> {
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String?>(
                   key: const Key('purchase-line-unit'),
+                  isExpanded: true,
                   initialValue: _unitId,
                   decoration: InputDecoration(
                     labelText: AppStrings.t('purchase_unit', loc),

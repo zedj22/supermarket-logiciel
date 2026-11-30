@@ -35,6 +35,7 @@ import '../products/models.dart';
 import '../products/products_providers.dart' show kSearchDebounce;
 import 'promotion_models.dart';
 import 'promotions_providers.dart';
+import '../../core/responsive/responsive.dart';
 
 /// Returns the saved promotion, or null when the manager backs out.
 Future<PromotionItem?> showPromotionFormDialog(
@@ -204,8 +205,8 @@ class _PromotionFormDialogState extends ConsumerState<PromotionFormDialog> {
         AppStrings.t(_isEdit ? 'edit_promotion' : 'add_promotion', loc),
         key: const Key('promotion-form-title'),
       ),
-      content: SizedBox(
-        width: 560,
+      content: ResponsiveDialogBody(
+        maxWidth: 560,
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -545,8 +546,8 @@ class _PromotionProductPickerState extends ConsumerState<PromotionProductPicker>
     return AlertDialog(
       key: const Key('promotion-product-picker'),
       title: Text(AppStrings.t('promotion_select_products', loc)),
-      content: SizedBox(
-        width: 480,
+      content: ResponsiveDialogBody(
+        maxWidth: 480,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,

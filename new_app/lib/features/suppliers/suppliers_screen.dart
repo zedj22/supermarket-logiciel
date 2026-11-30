@@ -17,6 +17,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/numeric_text.dart';
 import '../../core/search_field_state.dart';
+import '../../core/responsive/responsive.dart';
 import '../../core/strings.dart';
 import '../../l10n/locale_provider.dart';
 import '../auth/permission_helpers.dart';
@@ -97,7 +98,7 @@ class _SuppliersScreenState extends ConsumerState<SuppliersScreen> {
 
     return Padding(
       key: const Key('suppliers-screen'),
-      padding: const EdgeInsets.all(24),
+      padding: AppBreakpoints.pagePadding(context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

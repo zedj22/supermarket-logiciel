@@ -15,6 +15,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/numeric_text.dart';
 import '../../core/search_field_state.dart';
+import '../../core/responsive/responsive.dart';
 import '../../core/strings.dart';
 import '../../core/widgets/adaptive_title_row.dart';
 import '../../l10n/locale_provider.dart';
@@ -134,7 +135,7 @@ class _PromotionsScreenState extends ConsumerState<PromotionsScreen> {
 
     return Padding(
       key: const Key('promotions-screen'),
-      padding: const EdgeInsets.all(24),
+      padding: AppBreakpoints.pagePadding(context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

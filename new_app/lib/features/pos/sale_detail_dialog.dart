@@ -39,6 +39,7 @@ import 'pos_providers.dart';
 import 'pos_toast.dart';
 import 'print_preview_dialog.dart';
 import 'print_service.dart';
+import '../../core/responsive/responsive.dart';
 
 Future<void> showSaleDetailDialog(
   BuildContext context, {
@@ -395,9 +396,9 @@ class _SaleDetailDialogState extends ConsumerState<SaleDetailDialog> {
         sale?.invoiceNumber ?? widget.invoiceNumber ?? '',
         key: const Key('sale-detail-invoice'),
       ),
-      content: SizedBox(
-        width: 560,
-        height: 440,
+      content: ResponsiveDialogBody(
+        maxWidth: 560,
+        preferredHeight: 440,
         child: _loading
             ? const Center(child: CircularProgressIndicator())
             : _error != null

@@ -14,6 +14,7 @@ import '../../l10n/locale_provider.dart';
 import '../pos/pos_toast.dart';
 import 'return_models.dart';
 import 'return_providers.dart';
+import '../../core/responsive/responsive.dart';
 
 /// Loads the document from the API, then shows it.
 Future<void> showReturnDetailDialog(
@@ -104,9 +105,9 @@ class _ReturnDetailDialogState extends ConsumerState<ReturnDetailDialog> {
         doc?.returnNumber ?? '',
         key: const Key('return-detail-title'),
       ),
-      content: SizedBox(
-        width: 620,
-        height: 460,
+      content: ResponsiveDialogBody(
+        maxWidth: 620,
+        preferredHeight: 460,
         child: _loading
             ? const Center(
                 key: Key('return-detail-loading'),

@@ -14,6 +14,7 @@ import '../../core/strings.dart';
 import '../../l10n/locale_provider.dart';
 import '../packs/pack_models.dart';
 import '../packs/packs_providers.dart';
+import '../../core/responsive/responsive.dart';
 
 /// "Components: Sugar (2 Box) · Milk (3 L) +2" — built from the LIVE
 /// availability payload so the pinned selling unit (and its conversion) is
@@ -170,8 +171,8 @@ class _PackPickerDialogState extends ConsumerState<PackPickerDialog> {
         AppStrings.t('pack_picker_title', loc),
         key: const Key('pack-picker-title'),
       ),
-      content: SizedBox(
-        width: 520,
+      content: ResponsiveDialogBody(
+        maxWidth: 520,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,

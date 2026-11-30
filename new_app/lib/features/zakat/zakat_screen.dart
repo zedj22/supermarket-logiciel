@@ -1486,6 +1486,7 @@ class _PaymentDialogState extends State<_PaymentDialog> {
               const SizedBox(height: 12),
               DropdownButtonFormField<String>(
                 key: const Key('zakat-payment-method'),
+                isExpanded: true,
                 initialValue: _method,
                 decoration: InputDecoration(
                   labelText: AppStrings.t('zakat_payment_method', loc),

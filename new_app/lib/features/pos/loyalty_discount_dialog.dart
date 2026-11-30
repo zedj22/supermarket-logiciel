@@ -59,6 +59,7 @@ import '../loyalty/loyalty_models.dart';
 import '../loyalty/loyalty_providers.dart';
 import 'pos_models.dart';
 import 'pos_providers.dart';
+import '../../core/responsive/responsive.dart';
 
 /// Opens the Loyalty Discount dialog for the CURRENT cart + customer.
 Future<void> showLoyaltyDiscountDialog(BuildContext context) {
@@ -442,8 +443,8 @@ class _LoyaltyDiscountDialogState extends ConsumerState<LoyaltyDiscountDialog> {
           ),
         ],
       ),
-      content: SizedBox(
-        width: 400,
+      content: ResponsiveDialogBody(
+        maxWidth: 400,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,

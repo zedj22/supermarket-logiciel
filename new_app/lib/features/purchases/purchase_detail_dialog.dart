@@ -17,6 +17,7 @@ import 'purchase_form_dialog.dart';
 import 'purchase_models.dart';
 import 'purchases_error.dart';
 import 'purchases_providers.dart';
+import '../../core/responsive/responsive.dart';
 
 String _timestampOf(DateTime? value) {
   if (value == null) return '';
@@ -232,9 +233,9 @@ class _PurchaseDetailDialogState extends ConsumerState<PurchaseDetailDialog> {
         AppStrings.t('purchase_detail', loc),
         key: const Key('purchase-detail-title'),
       ),
-      content: SizedBox(
-        width: 820,
-        height: 560,
+      content: ResponsiveDialogBody(
+        maxWidth: 820,
+        preferredHeight: 560,
         child: detail.when(
           loading: () => const Center(
             key: Key('purchase-detail-loading'),

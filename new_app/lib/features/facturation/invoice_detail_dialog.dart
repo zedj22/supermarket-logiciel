@@ -22,6 +22,7 @@ import 'facturation_format.dart';
 import 'facturation_models.dart';
 import 'facturation_providers.dart';
 import 'invoice_form_dialog.dart';
+import '../../core/responsive/responsive.dart';
 
 String _timestampOf(DateTime? value) {
   if (value == null) return '';
@@ -150,8 +151,8 @@ class _InvoiceDetailDialogState extends ConsumerState<InvoiceDetailDialog> {
         AppStrings.t('document_details', loc),
         key: const Key('invoice-detail-title'),
       ),
-      content: SizedBox(
-        width: 760,
+      content: ResponsiveDialogBody(
+        maxWidth: 760,
         child: detail.when(
           loading: () => const SizedBox(
             height: 200,

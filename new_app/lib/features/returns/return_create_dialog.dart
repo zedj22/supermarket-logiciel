@@ -29,6 +29,7 @@ import '../../l10n/locale_provider.dart';
 import '../pos/pos_models.dart';
 import 'return_models.dart';
 import 'return_providers.dart';
+import '../../core/responsive/responsive.dart';
 
 /// Opens the LINKED return dialog for one invoice.
 Future<ReturnCreateResult?> showReturnCreateDialog(
@@ -242,9 +243,9 @@ class _ReturnCreateDialogState extends ConsumerState<ReturnCreateDialog> {
         AppStrings.t('return_mode_linked', loc),
         key: const Key('return-create-title'),
       ),
-      content: SizedBox(
-        width: 620,
-        height: 480,
+      content: ResponsiveDialogBody(
+        maxWidth: 620,
+        preferredHeight: 480,
         child: _loading
             ? const Center(
                 key: Key('return-create-loading'),

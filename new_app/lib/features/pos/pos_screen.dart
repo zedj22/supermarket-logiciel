@@ -59,6 +59,7 @@ import '../../core/keyboard.dart';
 import '../../core/sell_unit_pricing.dart';
 import '../../core/number_format.dart';
 import '../../core/numeric_text.dart';
+import '../../core/responsive/responsive.dart';
 import '../../core/scan_diagnostics.dart';
 import '../../core/search_field_state.dart';
 import '../../core/shortcut_badge.dart';
@@ -2681,6 +2682,10 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     final heldCount = ref.watch(holdsProvider).items.length;
     final layout = posLayoutModeFor(MediaQuery.sizeOf(context).width);
     final cartWidth = posCartWidthFor(MediaQuery.sizeOf(context).width);
+    // Compact laptop windows (720/768 tall): the same POS, with a tighter
+    // favorites strip, toolbar gutter and cart chrome so the line list —
+    // not the chrome — owns the height. Type sizes and keys are unchanged.
+    final compactWindow = AppBreakpoints.isCompactHeight(context);
 
     // Show notice toast once after hold restore etc.
     ref.listen(posCartProvider, (previous, next) {
@@ -2765,6 +2770,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
 
     final favoritesRow = _FavoritesRow(
       favorites: favorites.items,
+      compact: compactWindow,
       onTapFavorite: (f) async {
         // Resolve product by id then add
         final dio = ref.read(apiClientProvider).dio;
@@ -2853,7 +2859,12 @@ class _PosScreenState extends ConsumerState<PosScreen> {
       children: [
         if (layout == PosLayoutMode.wide) favoritesRow,
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+          padding: EdgeInsets.fromLTRB(
+            compactWindow ? 8 : 12,
+            compactWindow ? 8 : 12,
+            compactWindow ? 8 : 12,
+            compactWindow ? 2 : 4,
+          ),
           child: LayoutBuilder(
             builder: (context, toolbarConstraints) {
               // Phase 10 — packs / bundles picker (own dialog, own search).
@@ -3865,7 +3876,9 @@ class _ProductCatalog extends StatelessWidget {
           product.name,
           key: Key('pos-product-name-${product.id}'),
           textAlign: TextAlign.center,
-          maxLines: 3,
+          // Compact cards reserve room for two lines; a third would only
+          // ever be half-painted below the price row.
+          maxLines: AppBreakpoints.isCompactHeight(context) ? 2 : 3,
           overflow: TextOverflow.ellipsis,
           style: theme.textTheme.titleLarge?.copyWith(
             fontWeight: FontWeight.w700,
@@ -4328,6 +4341,9 @@ class _ProductCatalog extends StatelessWidget {
   Widget build(BuildContext context) {
     final loc = Localizations.localeOf(context).languageCode;
     final theme = Theme.of(context);
+    // Compact laptops: a tighter shelf gutter, so one more row of products
+    // fits without shrinking a single card or label.
+    final compact = AppBreakpoints.isCompactHeight(context);
 
     if (loading && products.isEmpty) {
       return const Center(child: CircularProgressIndicator());
@@ -4364,7 +4380,7 @@ class _ProductCatalog extends StatelessWidget {
         onNotification: _onScroll,
         child: ListView.separated(
           key: const Key('pos-product-list'),
-          padding: const EdgeInsets.symmetric(vertical: 4),
+          padding: EdgeInsets.symmetric(vertical: compact ? 2 : 4),
           itemCount: rowCount + footerCount,
           separatorBuilder: (_, index) =>
               index + 1 == rowCount && footerCount > 0
@@ -4382,16 +4398,28 @@ class _ProductCatalog extends StatelessWidget {
       );
     }
 
+    // The card owns fixed rows (favorite action, price, stock line) around
+    // its flexible name block, so its HEIGHT has to grow with the OS text
+    // scale — otherwise a 1.3x Windows display scale overflows the card at
+    // any column width. Width stays the shelf's decision.
+    // Compact laptops also get a slightly taller card (1.0 instead of
+    // 1.05): at 1366 the shelf fits four columns, and the fixed rows
+    // (action, price, stock) need that headroom for a two-line name —
+    // otherwise the last line is cut in half.
+    final textScale = MediaQuery.textScalerOf(context).scale(1.0);
+    final baseAspect = compact ? 0.90 : 1.05;
+    final cardAspect = baseAspect / (textScale > 1.0 ? textScale : 1.0);
+
     return NotificationListener<ScrollNotification>(
       onNotification: _onScroll,
       child: GridView.builder(
         key: const Key('pos-product-grid'),
-        padding: const EdgeInsets.all(12),
-        gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+        padding: EdgeInsets.all(compact ? 8 : 12),
+        gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
           maxCrossAxisExtent: 200,
-          mainAxisSpacing: 10,
-          crossAxisSpacing: 10,
-          childAspectRatio: 1.05,
+          mainAxisSpacing: compact ? 8 : 10,
+          crossAxisSpacing: compact ? 8 : 10,
+          childAspectRatio: cardAspect,
         ),
         itemCount: rowCount + footerCount,
         itemBuilder: (context, index) {
@@ -4411,7 +4439,15 @@ class _FavoritesRow extends StatelessWidget {
   final List<FavoriteModel> favorites;
   final void Function(FavoriteModel) onTapFavorite;
 
-  const _FavoritesRow({required this.favorites, required this.onTapFavorite});
+  /// Compact laptop windows: a 56px strip instead of 72. The chips keep
+  /// their label and tap target; only the gutter around them shrinks.
+  final bool compact;
+
+  const _FavoritesRow({
+    required this.favorites,
+    required this.onTapFavorite,
+    this.compact = false,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -4423,14 +4459,21 @@ class _FavoritesRow extends StatelessWidget {
     // reach the rest of it on a desktop POS.
     return HScrollView(
       key: const Key('pos-favorites-row'),
-      height: 72,
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      height: compact ? 56 : 72,
+      padding: EdgeInsets.symmetric(
+        horizontal: compact ? 8 : 12,
+        vertical: compact ? 4 : 8,
+      ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           for (var index = 0; index < favorites.length; index++) ...[
-            if (index > 0) const SizedBox(width: 8),
-            _FavoriteChip(favorite: favorites[index], onTap: onTapFavorite),
+            if (index > 0) SizedBox(width: compact ? 6 : 8),
+            _FavoriteChip(
+              favorite: favorites[index],
+              compact: compact,
+              onTap: onTapFavorite,
+            ),
           ],
         ],
       ),
@@ -4439,15 +4482,23 @@ class _FavoritesRow extends StatelessWidget {
 }
 
 class _FavoriteChip extends StatelessWidget {
-  const _FavoriteChip({required this.favorite, required this.onTap});
+  const _FavoriteChip({
+    required this.favorite,
+    required this.onTap,
+    this.compact = false,
+  });
 
   final FavoriteModel favorite;
   final void Function(FavoriteModel) onTap;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
     return ActionChip(
       key: Key('pos-favorite-${favorite.productId}'),
+      visualDensity: compact ? VisualDensity.compact : null,
+      materialTapTargetSize:
+          compact ? MaterialTapTargetSize.shrinkWrap : null,
       avatar: const Icon(Icons.star, size: 16),
       // Readability pass: with the 15px label style a long product name
       // must not size the chip freely — an uncapped chip grows past the
@@ -4455,7 +4506,7 @@ class _FavoriteChip extends StatelessWidget {
       // scroll. 240px keeps a readable, ellipsized name and guarantees the
       // whole chip fits the strip.
       label: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 240),
+        constraints: BoxConstraints(maxWidth: compact ? 200 : 240),
         child: Text(
           favorite.productName ?? favorite.productId,
           maxLines: 1,
@@ -4686,6 +4737,10 @@ class _CartPanel extends StatelessWidget {
     // Compact chrome under 700px so header+customer+actions+totals fit
     // alongside a scrollable line/empty region (UX FIX #8).
     final compact = mediaH < 700;
+    // Compact laptop windows (720/768 tall) — the fixed chrome gives back
+    // the band a whole action row used to occupy (see mergedActions).
+    final compactWindow = AppBreakpoints.isCompactHeight(context);
+    final denseChrome = short || compact || compactWindow;
     final unitCount = cart.lines.fold<double>(0, (sum, line) => sum + line.qty);
     final counts = cart.isEmpty
         ? AppStrings.t('cart_no_items', loc)
@@ -4704,7 +4759,7 @@ class _CartPanel extends StatelessWidget {
     final textUp = ts > 1.0 ? ts : 1.0;
     // The compact table compacts the chrome so the rows get the height:
     // header 50/56, customer row pinned at 44 (walk-in and selected alike).
-    final headerHeight = (short ? 50.0 : 56.0) * textUp;
+    final headerHeight = (denseChrome ? 50.0 : 56.0) * textUp;
     final customerHeight = 44.0 * textUp;
 
     return Container(
@@ -4718,7 +4773,12 @@ class _CartPanel extends StatelessWidget {
             height: headerHeight,
             child: Padding(
               key: const Key('pos-cart-header'),
-              padding: const EdgeInsetsDirectional.fromSTEB(10, 2, 8, 2),
+              padding: EdgeInsetsDirectional.fromSTEB(
+                compactWindow ? 8 : 10,
+                2,
+                compactWindow ? 4 : 8,
+                2,
+              ),
               child: Row(
                 children: [
                   Text('🛒', style: TextStyle(fontSize: compact ? 22 : 24)),
@@ -4732,7 +4792,7 @@ class _CartPanel extends StatelessWidget {
                           AppStrings.t('cart_title', loc),
                           key: const Key('pos-cart-title'),
                           style: theme.textTheme.titleLarge?.copyWith(
-                            fontSize: short ? 20.0 : 22.0,
+                            fontSize: denseChrome ? 20.0 : 22.0,
                             fontWeight: FontWeight.w700,
                             height: 1.1,
                           ),
@@ -4743,7 +4803,7 @@ class _CartPanel extends StatelessWidget {
                           counts,
                           key: const Key('pos-cart-counts'),
                           style: theme.textTheme.bodyMedium?.copyWith(
-                            fontSize: short ? 14.0 : 15.0,
+                            fontSize: denseChrome ? 14.0 : 15.0,
                             color: theme.colorScheme.onSurface.withValues(
                               alpha: 0.7,
                             ),
@@ -5018,6 +5078,11 @@ class _CartPanel extends StatelessWidget {
               final tailMax = maxH.isFinite
                   ? (maxH - topHeight > 0.0 ? maxH - topHeight : 0.0)
                   : double.infinity;
+              // Compact laptops always merge the secondary actions into ONE
+              // row (the freed ~44px band goes to the cart lines). The
+              // probe-driven compaction still owns the footer layout, so
+              // the stacked TOTAL of the spacious design is untouched.
+              final mergedActions = compactWindow || compaction >= 1;
               // Secondary actions — defined once, assembled as the 2×2
               // grid (compaction 0) or as ONE compact row (compaction
               // ≥ 1): the freed 44–52px band goes straight to the cart
@@ -5029,7 +5094,7 @@ class _CartPanel extends StatelessWidget {
                 icon: Icons.percent,
                 label: AppStrings.t('discount_shortcut', loc),
                 onPressed: onDiscount,
-                short: short || compact,
+                short: denseChrome,
                 accent: AppColors.warning,
                 shortcut: PosShortcutKeys.invoiceDiscount,
               );
@@ -5042,7 +5107,7 @@ class _CartPanel extends StatelessWidget {
                 // shelve the pending return (a hold is a SALE
                 // snapshot).
                 onPressed: (cart.isEmpty || cart.returnMode) ? null : onHold,
-                short: short || compact,
+                short: denseChrome,
                 accent: AppColors.actionHold,
                 shortcut: PosShortcutKeys.hold,
               );
@@ -5052,7 +5117,7 @@ class _CartPanel extends StatelessWidget {
                 icon: Icons.list_alt,
                 label: AppStrings.t('holds_shortcut', loc),
                 onPressed: onHolds,
-                short: short || compact,
+                short: denseChrome,
                 badgeCount: heldCount,
                 shortcut: PosShortcutKeys.holds,
               );
@@ -5062,7 +5127,7 @@ class _CartPanel extends StatelessWidget {
                 icon: Icons.history,
                 label: AppStrings.t('history_shortcut', loc),
                 onPressed: onHistory,
-                short: short || compact,
+                short: denseChrome,
                 accent: AppColors.actionHistory,
                 shortcut: PosShortcutKeys.history,
               );
@@ -5072,7 +5137,7 @@ class _CartPanel extends StatelessWidget {
                 icon: Icons.replay,
                 label: AppStrings.t('pos_return', loc),
                 onPressed: cart.isEmpty ? null : onReturn,
-                short: short || compact,
+                short: denseChrome,
                 accent: AppColors.actionReturn,
                 // The one solid chip: entering return
                 // mode must stay an unmissable red.
@@ -5104,7 +5169,7 @@ class _CartPanel extends StatelessWidget {
                     // re-runs this exact predicate (the watched `enabled`
                     // above only decides the painted disabled state).
                     onPressed: enabled ? onRedemption : null,
-                    short: short || compact,
+                    short: denseChrome,
                     accent: AppColors.success,
                     shortcut: PosShortcutKeys.useLoyaltyPoints,
                   );
@@ -5146,7 +5211,7 @@ class _CartPanel extends StatelessWidget {
                       padding: const EdgeInsets.fromLTRB(8, 2, 8, 2),
                       child: Column(
                         children: [
-                          if (compaction >= 1)
+                          if (mergedActions)
                             // One compact row: the four secondary actions
                             // share a band so the fixed tail yields its
                             // second row to the cart lines. The redemption
@@ -5192,7 +5257,7 @@ class _CartPanel extends StatelessWidget {
                           // permission); the whole row is withheld in return
                           // mode — that sale earns nothing.
                           if (!cart.returnMode &&
-                              (canReturn || compaction < 1)) ...[
+                              (canReturn || !mergedActions)) ...[
                             SizedBox(height: short ? 2 : 4),
                             Row(
                               children: [
@@ -5200,7 +5265,7 @@ class _CartPanel extends StatelessWidget {
                                   Expanded(child: returnAction),
                                   const SizedBox(width: 8),
                                 ],
-                                if (compaction < 1)
+                                if (!mergedActions)
                                   Expanded(child: loyaltyAction),
                               ],
                             ),
@@ -5446,7 +5511,12 @@ class _CartPanel extends StatelessWidget {
                       : BorderSide(color: accent),
                 ),
         );
-    return SizedBox(
+    // The key chip rides the label while there is room for it (the
+    // ShortcutBadgeLabel drops itself on a button too narrow to hold both).
+    // Compact windows merge the actions into one row, where the chip no
+    // longer fits next to four labels — the SAME binding stays documented
+    // in the tooltip, so no shortcut becomes undiscoverable.
+    final button = SizedBox(
       height: height,
       child: OutlinedButton.icon(
         key: key,
@@ -5470,6 +5540,11 @@ class _CartPanel extends StatelessWidget {
           ),
         ),
       ),
+    );
+    if (shortcut == null) return button;
+    return Tooltip(
+      message: '$label ($shortcut)',
+      child: button,
     );
   }
 }
@@ -5579,6 +5654,9 @@ class _PosTotalsPanelState extends ConsumerState<_PosTotalsPanel> {
               payHeight = 60.0;
             }
             final tightest = widget.compaction >= 1;
+            // Compact laptop windows tighten the rhythm (never the type):
+            // a few pixels handed to the line list, totals still dominant.
+            final shortWindow = AppBreakpoints.isCompactHeight(context);
             final subSize = tightest
                 ? 13.0
                 : mediaH < 700
@@ -5588,9 +5666,15 @@ class _PosTotalsPanelState extends ConsumerState<_PosTotalsPanel> {
             final payIconSize = mediaH < 560 ? 20.0 : 22.0;
             // Compaction ≥ 1 pins every rhythm knob to its tightest value
             // regardless of window.
-            final rowPad = tightest ? 1.0 : (mediaH < 560 ? 1.0 : 3.0);
-            final gapAfterTotal = tightest ? 2.0 : (mediaH < 560 ? 2.0 : 6.0);
-            final dividerH = tightest ? 4.0 : (mediaH < 560 ? 4.0 : 8.0);
+            final rowPad = tightest || shortWindow
+                ? 1.0
+                : (mediaH < 560 ? 1.0 : 3.0);
+            final gapAfterTotal = tightest || shortWindow
+                ? 2.0
+                : (mediaH < 560 ? 2.0 : 6.0);
+            final dividerH = tightest || shortWindow
+                ? 4.0
+                : (mediaH < 560 ? 4.0 : 8.0);
 
             // §4/§6: the label sits immediately ABOVE the dominant amount,
             // both right-aligned to the money edge — a stacked focal block.

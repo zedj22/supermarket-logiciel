@@ -36,6 +36,7 @@ import 'facturation_pickers.dart';
 import 'facturation_providers.dart';
 import 'invoice_line_dialog.dart';
 import 'invoice_preview_sheet.dart';
+import '../../core/responsive/responsive.dart';
 
 Future<void> showInvoiceFormDialog(
   BuildContext context, {
@@ -402,8 +403,8 @@ class _InvoiceFormDialogState extends ConsumerState<InvoiceFormDialog> {
         AppStrings.t(_isEdit ? 'edit_document' : 'new_document', loc),
         key: const Key('invoice-form-title'),
       ),
-      content: SizedBox(
-        width: 720,
+      content: ResponsiveDialogBody(
+        maxWidth: 720,
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,

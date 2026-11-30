@@ -15,6 +15,7 @@ import '../../core/strings.dart';
 import '../../l10n/locale_provider.dart';
 import 'pack_models.dart';
 import 'packs_providers.dart';
+import '../../core/responsive/responsive.dart';
 
 Future<void> showPackDetailDialog(
   BuildContext context, {
@@ -92,8 +93,8 @@ class _PackDetailDialogState extends ConsumerState<PackDetailDialog> {
         AppStrings.t('pack_detail_title', loc),
         key: const Key('pack-detail-title'),
       ),
-      content: SizedBox(
-        width: 560,
+      content: ResponsiveDialogBody(
+        maxWidth: 560,
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,

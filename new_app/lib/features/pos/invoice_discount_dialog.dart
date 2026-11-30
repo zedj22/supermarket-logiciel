@@ -17,6 +17,7 @@ import '../../core/numeric_text.dart';
 import '../../core/strings.dart';
 import '../../l10n/locale_provider.dart';
 import 'pos_providers.dart';
+import '../../core/responsive/responsive.dart';
 
 Future<String?> showInvoiceDiscountDialog(BuildContext context) {
   return showDialog<String>(
@@ -115,8 +116,8 @@ class _InvoiceDiscountDialogState extends ConsumerState<InvoiceDiscountDialog> {
     return AlertDialog(
       key: const Key('invoice-discount-dialog'),
       title: Text(AppStrings.t('invoice_discount', loc)),
-      content: SizedBox(
-        width: 360,
+      content: ResponsiveDialogBody(
+        maxWidth: 360,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,

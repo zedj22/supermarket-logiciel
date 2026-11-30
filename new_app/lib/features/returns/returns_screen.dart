@@ -12,6 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/number_format.dart';
 import '../../core/numeric_text.dart';
+import '../../core/responsive/responsive.dart';
 import '../../core/strings.dart';
 import '../../core/widgets/adaptive_title_row.dart';
 import '../../l10n/locale_provider.dart';
@@ -164,7 +165,7 @@ class _ReturnsScreenState extends ConsumerState<ReturnsScreen> {
 
     return Padding(
       key: const Key('returns-screen'),
-      padding: const EdgeInsets.all(24),
+      padding: AppBreakpoints.pagePadding(context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

@@ -19,6 +19,7 @@ import '../../l10n/locale_provider.dart';
 import '../clients/customer_models.dart';
 import 'expense_models.dart';
 import 'expenses_providers.dart';
+import '../../core/responsive/responsive.dart';
 
 /// Returns the created expense (with `idempotentReplay`), or null when the
 /// cashier backs out.
@@ -138,8 +139,8 @@ class _ExpenseFormDialogState extends ConsumerState<ExpenseFormDialog> {
         AppStrings.t('expense_add', loc),
         key: const Key('expense-form-title'),
       ),
-      content: SizedBox(
-        width: 520,
+      content: ResponsiveDialogBody(
+        maxWidth: 520,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,

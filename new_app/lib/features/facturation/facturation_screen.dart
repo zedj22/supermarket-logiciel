@@ -13,6 +13,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/responsive/responsive.dart';
 import '../../core/search_field_state.dart';
 import '../../core/strings.dart';
 import '../../core/widgets/table_header.dart';
@@ -103,7 +104,12 @@ class _FacturationScreenState extends ConsumerState<FacturationScreen> {
 
     return Padding(
       key: const Key('facturation-screen'),
-      padding: EdgeInsets.all(mode == FacturationLayoutMode.narrow ? 12 : 24),
+      padding: EdgeInsets.all(
+        mode == FacturationLayoutMode.narrow ||
+                AppBreakpoints.isCompactHeight(context)
+            ? 12
+            : 24,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

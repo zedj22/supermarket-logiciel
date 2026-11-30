@@ -14,6 +14,7 @@ import '../../l10n/locale_provider.dart';
 import '../pos/pos_models.dart';
 import 'loyalty_models.dart';
 import 'loyalty_providers.dart';
+import '../../core/responsive/responsive.dart';
 
 Future<void> showLoyaltyHistoryDialog(
   BuildContext context, {
@@ -165,9 +166,9 @@ class _LoyaltyHistoryDialogState extends ConsumerState<LoyaltyHistoryDialog> {
     return AlertDialog(
       key: const Key('loyalty-history-dialog'),
       title: Text(AppStrings.t('loyalty_history', loc)),
-      content: SizedBox(
-        width: 460,
-        height: 400,
+      content: ResponsiveDialogBody(
+        maxWidth: 460,
+        preferredHeight: 400,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
