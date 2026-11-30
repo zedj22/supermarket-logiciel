@@ -304,18 +304,8 @@ class TestSellingUnits:
         assert body["effective_price"] == "10.000"
 
     def test_create_box_unit(self, client, admin_headers):
+        """The product's ONE selling unit may be a custom box."""
         product = _create_product(client, admin_headers)
-        # base first
-        client.post(
-            f"/api/v1/products/{product['id']}/selling-units",
-            json={
-                "name": "Piece",
-                "multiplier": "1",
-                "selling_price": "10.000",
-                "is_base_unit": True,
-            },
-            headers=admin_headers,
-        )
         resp = client.post(
             f"/api/v1/products/{product['id']}/selling-units",
             json={
@@ -329,12 +319,98 @@ class TestSellingUnits:
         assert resp.status_code == 201, resp.text
         body = resp.json()
         assert body["multiplier"] == "24.000"
+        assert body["is_base_unit"] is False
         # Independent price — NOT 24 × 10
         assert body["selling_price"] == "220.000"
         assert body["effective_price"] == "220.000"
         # Availability from base stock 240
         assert body["available_base_qty"] == "240.000"
         assert body["available_selling_qty"] == "10.000"
+
+    def test_second_selling_unit_rejected(self, client, admin_headers):
+        """ONE selling unit per product — a second create is a 409."""
+        product = _create_product(client, admin_headers)
+        url = f"/api/v1/products/{product['id']}/selling-units"
+        first = client.post(
+            url,
+            json={"name": "Piece", "multiplier": "1", "is_base_unit": True},
+            headers=admin_headers,
+        )
+        assert first.status_code == 201, first.text
+
+        resp = client.post(
+            url,
+            json={"name": "Box", "multiplier": "24"},
+            headers=admin_headers,
+        )
+        assert resp.status_code == 409, resp.text
+        err = resp.json()["error"]
+        assert err["code"] == "SELLING_UNIT_LIMIT"
+        assert err["details"]["selling_unit_id"] == first.json()["id"]
+        assert err["details"]["active_selling_units"] == 1
+        # Still exactly one active unit.
+        listing = client.get(url, headers=admin_headers).json()
+        assert listing["total"] == 1
+
+    def test_delete_existing_allows_replacement(self, client, admin_headers):
+        """Deleting the unit (archive or permanent) re-enables create."""
+        product = _create_product(client, admin_headers)
+        url = f"/api/v1/products/{product['id']}/selling-units"
+        first = client.post(
+            url,
+            json={"name": "Box", "multiplier": "24"},
+            headers=admin_headers,
+        ).json()
+        assert (
+            client.delete(
+                f"{url}/{first['id']}?permanent=true", headers=admin_headers
+            ).status_code
+            == 204
+        )
+        replacement = client.post(
+            url,
+            json={"name": "Piece", "multiplier": "1", "is_base_unit": True},
+            headers=admin_headers,
+        )
+        assert replacement.status_code == 201, replacement.text
+        assert replacement.json()["name"] == "Piece"
+
+    def test_archive_then_replacement_allowed(self, client, admin_headers):
+        """An archived unit is history and never blocks a replacement."""
+        product = _create_product(client, admin_headers)
+        url = f"/api/v1/products/{product['id']}/selling-units"
+        first = client.post(
+            url, json={"name": "Box", "multiplier": "24"}, headers=admin_headers
+        ).json()
+        archived = client.delete(f"{url}/{first['id']}", headers=admin_headers)
+        assert archived.status_code == 200, archived.text
+        assert archived.json()["is_archived"] is True
+
+        replacement = client.post(
+            url, json={"name": "Carton", "multiplier": "12"}, headers=admin_headers
+        )
+        assert replacement.status_code == 201, replacement.text
+
+    def test_update_existing_unit_without_deletion(self, client, admin_headers):
+        """Editing the single unit stays possible (no delete required)."""
+        product = _create_product(client, admin_headers)
+        url = f"/api/v1/products/{product['id']}/selling-units"
+        created = client.post(
+            url,
+            json={"name": "Box", "multiplier": "24", "selling_price": "220"},
+            headers=admin_headers,
+        ).json()
+        resp = client.put(
+            f"{url}/{created['id']}",
+            json={"name": "Big Box", "multiplier": "30", "selling_price": "260"},
+            headers=admin_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["name"] == "Big Box"
+        assert body["multiplier"] == "30.000"
+        assert body["selling_price"] == "260.000"
+        assert client.get(url, headers=admin_headers).json()["total"] == 1
 
     def test_second_base_unit_rejected(self, client, admin_headers):
         product = _create_product(client, admin_headers)
@@ -414,10 +490,6 @@ class TestSellingUnits:
     def test_archive_non_base_unit(self, client, admin_headers):
         product = _create_product(client, admin_headers)
         url = f"/api/v1/products/{product['id']}/selling-units"
-        client.post(
-            url, json={"name": "Piece", "multiplier": "1", "is_base_unit": True},
-            headers=admin_headers,
-        )
         box = client.post(
             url, json={"name": "Box", "multiplier": "24"},
             headers=admin_headers,
@@ -442,20 +514,15 @@ class TestSellingUnits:
         product = _create_product(client, admin_headers)
         url = f"/api/v1/products/{product['id']}/selling-units"
         client.post(
-            url, json={"name": "Piece", "multiplier": "1", "is_base_unit": True},
-            headers=admin_headers,
-        )
-        client.post(
             url, json={"name": "Box", "multiplier": "24", "selling_price": "220"},
             headers=admin_headers,
         )
         resp = client.get(url, headers=admin_headers)
         assert resp.status_code == 200
         items = resp.json()["items"]
-        assert len(items) == 2
-        # base unit listed first
-        assert items[0]["is_base_unit"] is True
-        box = next(i for i in items if i["name"] == "Box")
+        assert len(items) == 1
+        box = items[0]
+        assert box["name"] == "Box"
         assert box["available_selling_qty"] == "10.000"
 
     def test_unknown_product_404(self, client, admin_headers):
@@ -569,11 +636,11 @@ class TestBarcodeLookup:
 
 
 class TestCreateWithChildren:
-    def test_create_with_staged_selling_units(self, client, admin_headers):
-        """POST /products with staged selling units → 201, children persisted.
+    def test_create_with_staged_selling_unit(self, client, admin_headers):
+        """POST /products with ONE staged selling unit → 201.
 
         TASK 5 XOR: a product is EITHER variant-based OR selling-unit
-        based — this test stages only selling units (+ purchase units).
+        based — this test stages only one selling unit (+ purchase units).
         """
         resp = client.post(
             "/api/v1/products",
@@ -590,11 +657,6 @@ class TestCreateWithChildren:
                         "multiplier": "1",
                         "is_base_unit": True,
                         "selling_price": None,
-                    },
-                    {
-                        "name": "Box",
-                        "multiplier": "12",
-                        "selling_price": "150.000",
                     },
                 ],
                 "purchase_units": [
@@ -614,19 +676,47 @@ class TestCreateWithChildren:
         sus = client.get(
             f"/api/v1/products/{pid}/selling-units", headers=admin_headers
         ).json()
-        assert sus["total"] == 2
-        base = next(s for s in sus["items"] if s["is_base_unit"])
+        assert sus["total"] == 1
+        base = sus["items"][0]
+        assert base["is_base_unit"] is True
         assert base["multiplier"] == "1.000"
         # Explicit null selling_price stays null in response.
         assert base["selling_price"] is None
-        box = next(s for s in sus["items"] if s["name"] == "Box")
-        assert box["selling_price"] == "150.000"
 
         pus = client.get(
             f"/api/v1/products/{pid}/purchase-units", headers=admin_headers
         ).json()
         assert pus["total"] == 1
         assert pus["items"][0]["is_default"] is True
+
+    def test_create_with_two_staged_selling_units_rejected(
+        self, client, admin_headers
+    ):
+        """ONE selling unit per product is enforced on the staged create too."""
+        resp = client.post(
+            "/api/v1/products",
+            json={
+                "name": "Two Units",
+                "barcode": "TWOSU01",
+                "price": "15.000",
+                "unit": "piece",
+                "selling_units": [
+                    {"name": "Piece", "multiplier": "1", "is_base_unit": True},
+                    {"name": "Box", "multiplier": "12"},
+                ],
+            },
+            headers=admin_headers,
+        )
+        assert resp.status_code == 409, resp.text
+        err = resp.json()["error"]
+        assert err["code"] == "SELLING_UNIT_LIMIT"
+        # Atomic: no product persisted.
+        check = client.get(
+            "/api/v1/products",
+            params={"search": "TWOSU01"},
+            headers=admin_headers,
+        ).json()
+        assert check["total"] == 0
 
     def test_create_with_staged_variants(self, client, admin_headers):
         """Staged variants only → 201 (TASK 5 XOR — no units staged)."""

@@ -1539,6 +1539,9 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
     final items = _isEdit ? state.items : _stagedSellingUnits;
     final pid = _isEdit ? widget.product!.id : null;
     final hasBase = items.any((u) => u.isBaseUnit && !u.isArchived);
+    // ONE selling unit per product. Archived rows are history: they never
+    // block a replacement, and deleting the active one re-enables Add.
+    final hasActiveUnit = items.any((u) => !u.isArchived);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -1552,7 +1555,7 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
               children: [
                 TextButton.icon(
                   key: const Key('add-selling-unit-button'),
-                  onPressed: lockedByVariants
+                  onPressed: (lockedByVariants || hasActiveUnit)
                       ? null
                       : () async {
                           final result = await showSellingUnitFormDialog(
@@ -1592,6 +1595,12 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
                   Text(
                     AppStrings.t('units_locked_by_variants', loc),
                     key: const Key('selling-units-locked-hint'),
+                    style: theme.textTheme.bodySmall,
+                  )
+                else if (hasActiveUnit)
+                  Text(
+                    AppStrings.t('selling_unit_limit_hint', loc),
+                    key: const Key('selling-units-limit-hint'),
                     style: theme.textTheme.bodySmall,
                   ),
               ],

@@ -56,6 +56,7 @@ import '../../core/barcode_scanner.dart';
 import '../../core/barcode/barcode_normalizer.dart';
 import '../../core/colors.dart';
 import '../../core/keyboard.dart';
+import '../../core/sell_unit_pricing.dart';
 import '../../core/number_format.dart';
 import '../../core/numeric_text.dart';
 import '../../core/scan_diagnostics.dart';
@@ -1470,14 +1471,17 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     // whenever a variant was chosen and flow down the variant-only path
     // (weighted variant → amount dialog with variant price/stock; anything
     // else → direct add qty 1 with variant price/stock).
-    if (units.isEmpty || variant != null) {
-      // Weight/length product with no selling-unit choice — the cashier
-      // must say HOW MUCH (kg/g/m or DA): show the entry dialog instead of
-      // silently adding qty 1 (non-weight units keep the direct add below;
-      // cancelling the dialog adds nothing).
-      if (isAmountEntryUnit(product.unit)) {
-        if (!mounted) return;
-        final qty = await showQuantityDialog(
+    // Weight/length products are sold by a MEASURED quantity: the cashier
+    // must say HOW MUCH (kg/g/m or DA) instead of silently adding qty 1.
+    // One helper keeps that dialog + add in one place for every caller
+    // below (no selling-unit choice, and Method 2 with nothing to price).
+    // [autoBundleQuantity] / [autoBundlePrice] attach the Method 2 plan.
+    Future<void> addMeasuredQuantity({
+      String? autoBundleQuantity,
+      String? autoBundlePrice,
+    }) async {
+      if (!mounted) return;
+      final qty = await showQuantityDialog(
           context,
           unit: SellingUnitModel(
             id: kSellingUnitBaseKey,
@@ -1495,32 +1499,46 @@ class _PosScreenState extends ConsumerState<PosScreen> {
           productUnit: product.unit,
           unitPrice: promoPrice ?? price,
         );
-        // Restore barcode/search focus after dialog closes (keyboard-first).
-        if (mounted) _searchFocusNode.requestFocus();
-        if (qty == null) return; // cancelled — never force a qty-1 line
-        _addCartLine(
-          productId: product.id,
-          variantId: variant?.id,
-          name: name,
-          variantName: variant?.name,
-          unitName: product.unit,
-          quantity: qty,
-          // Phase 18 — the promotion price replaces retail on this line;
-          // retailPrice below still stamps the ORIGINAL retail price.
-          unitPrice: promoPrice ?? price,
-          barcode: product.barcode,
-          productUnit: product.unit,
-          availableStock: stock,
-          baseUnitPrice: price,
-          // Phase 17 pricing — wholesale snapshot (see [_retailPriceOf]).
-          retailPrice: _retailPriceOf(product, price),
-          wholesalePrice: product.wholesalePrice,
-          wholesaleMinQty: product.wholesaleMinQty,
-          promotionPrice: promoPrice,
-          fromScan: fromScan,
-          scanCorrelationId: scanCorrelationId,
-          onError: qtyErrorHandler,
-        );
+      // Restore barcode/search focus after dialog closes (keyboard-first).
+      if (mounted) _searchFocusNode.requestFocus();
+      if (qty == null) return; // cancelled — never force a qty-1 line
+      _addCartLine(
+        productId: product.id,
+        variantId: variant?.id,
+        name: name,
+        variantName: variant?.name,
+        unitName: product.unit,
+        quantity: qty,
+        // Phase 18 — the promotion price replaces retail on this line;
+        // retailPrice below still stamps the ORIGINAL retail price.
+        unitPrice: promoPrice ?? price,
+        barcode: product.barcode,
+        productUnit: product.unit,
+        availableStock: stock,
+        baseUnitPrice: price,
+        // Phase 17 pricing — wholesale snapshot (see [_retailPriceOf]).
+        // A Method 2 line owns its price rule, so the tier plan (never
+        // wholesale/promotion) re-prices it.
+        retailPrice: autoBundleQuantity == null
+            ? _retailPriceOf(product, price)
+            : null,
+        wholesalePrice: product.wholesalePrice,
+        wholesaleMinQty: product.wholesaleMinQty,
+        promotionPrice: promoPrice,
+        autoBundleQuantity: autoBundleQuantity,
+        autoBundlePrice: autoBundlePrice,
+        fromScan: fromScan,
+        scanCorrelationId: scanCorrelationId,
+        onError: qtyErrorHandler,
+      );
+    }
+
+    if (units.isEmpty || variant != null) {
+      // No selling-unit choice — a weight/length product still asks HOW
+      // MUCH (cancelling the dialog adds nothing; non-weight units keep
+      // the direct add below).
+      if (isAmountEntryUnit(product.unit)) {
+        await addMeasuredQuantity();
         return;
       }
       // No selling-unit choice → direct add (qty 1, base unit, catalog price).
@@ -1561,17 +1579,25 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     // wholesale/promotion re-pricer can never fight the bundle for the
     // price — the bundle IS this line's price rule.
     //
-    // A product whose sell units hold no real discount resolves to null
-    // and simply adds one regular unit (safe fallback). Weight/length
-    // products are excluded: their add needs a measured quantity, so they
-    // keep the established amount dialog below.
-    if (!isAmountEntryUnit(product.unit) &&
-        ref.read(posSettingsProvider).sellUnitPricingMode ==
-            SellUnitPricingMode.automatic) {
+    // A priced BASE selling unit ("1 KG = 80") is a per-BASE-unit price, so
+    // weight/length products price the same way here: 5.8 KG = 5 × 80 +
+    // 0.8 × 100. A measured product ALWAYS asks HOW MUCH first — with or
+    // without a resolved plan — and the plan is applied to the entered
+    // quantity; the manual selling-unit picker is never opened in this
+    // mode and nothing is ever added at an implicit qty 1.
+    if (ref.read(posSettingsProvider).sellUnitPricingMode ==
+        SellUnitPricingMode.automatic) {
       final autoPlan = resolveAutoSellUnit(
         units,
         unitPrice: promoPrice ?? price,
       );
+      if (isAmountEntryUnit(product.unit)) {
+        await addMeasuredQuantity(
+          autoBundleQuantity: autoPlan?.bundleQuantity,
+          autoBundlePrice: autoPlan?.bundlePrice,
+        );
+        return;
+      }
       _addCartLine(
         productId: product.id,
         variantId: variant?.id,
@@ -1887,6 +1913,16 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     // product the cart already holds is checked against the merged qty.
     // Both outcomes share the same line key: a new line, or the existing
     // line the quantity was merged into.
+    // Method 2 — a new auto line starts at the tier price implied by the
+    // quantity it is created with (qty 1 of "1 KG = 80" charges 80, not
+    // 100). Later quantity changes re-derive it in CartLine.copyWith.
+    final autoPlan = autoBundleQuantity != null && autoBundlePrice != null
+        ? AutoSellUnitPricing(
+            bundleQuantity: autoBundleQuantity,
+            bundlePrice: autoBundlePrice,
+            unitPrice: unitPrice,
+          )
+        : null;
     final line = CartLine(
       productId: productId,
       packId: packId,
@@ -1897,6 +1933,8 @@ class _PosScreenState extends ConsumerState<PosScreen> {
       unitName: unitName,
       quantity: quantity,
       unitPrice: unitPrice,
+      lineDiscount:
+          autoPlan == null ? '0' : autoSellUnitDiscount(autoPlan, quantity),
       barcode: barcode,
       productUnit: productUnit,
       availableStock: availableStock,

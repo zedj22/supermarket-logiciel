@@ -214,20 +214,16 @@ def _product_with_units(
     quantity: str = "100.000",
     cost: str = "120.000",
     price: str = "250.000",
-) -> tuple[dict, dict, dict]:
-    """Product with Piece x1 (base) + Box x24 selling units."""
+) -> tuple[dict, dict]:
+    """Product with its ONE selling unit: Box x24."""
     product = _create_product(
         client, headers, quantity=quantity, cost=cost, price=price
-    )
-    base = _create_selling_unit(
-        client, headers, product["id"],
-        name="Piece", multiplier="1", is_base_unit=True,
     )
     box = _create_selling_unit(
         client, headers, product["id"],
         name="Box", multiplier="24", is_base_unit=False,
     )
-    return product, base, box
+    return product, box
 
 
 # ======================================================================
@@ -1348,7 +1344,7 @@ class TestPackComponentSellingUnits:
         self, client, admin_headers
     ):
         """No selling_unit_id -> quantity already means base units (legacy)."""
-        product, _, _ = _product_with_units(client, admin_headers)
+        product, _ = _product_with_units(client, admin_headers)
         resp = _post_pack(
             client, admin_headers, [product], quantities=["3.000"]
         )
@@ -1366,7 +1362,7 @@ class TestPackComponentSellingUnits:
         self, client, admin_headers
     ):
         """2 Box x24 -> 48 base pieces stored (not 2)."""
-        product, _, box = _product_with_units(client, admin_headers)
+        product, box = _product_with_units(client, admin_headers)
         resp = _pack_payload(
             client,
             admin_headers,
@@ -1392,7 +1388,7 @@ class TestPackComponentSellingUnits:
         self, client, admin_headers, db
     ):
         """POS regression: a pack with a Box component deducts BASE stock."""
-        product, _, box = _product_with_units(
+        product, box = _product_with_units(
             client, admin_headers, quantity="100.000"
         )
         pack = _create_pack_objects(
@@ -1446,7 +1442,7 @@ class TestPackComponentSellingUnits:
 
         stock 40 -> not saleable; 48 -> saleable; 100 -> saleable.
         """
-        product, _, box = _product_with_units(
+        product, box = _product_with_units(
             client, admin_headers, quantity=stock
         )
         pack = _create_pack_objects(
@@ -1485,7 +1481,7 @@ class TestPackComponentSellingUnits:
         self, client, admin_headers
     ):
         """3 packs x 2 Box = 6 Box = 144 base pieces."""
-        product, _, box = _product_with_units(
+        product, box = _product_with_units(
             client, admin_headers, quantity="144.000"
         )
         pack = _create_pack_objects(
@@ -1514,7 +1510,7 @@ class TestPackComponentSellingUnits:
         self, client, admin_headers
     ):
         """A component saved before the fix round keeps its base meaning."""
-        product, _, box = _product_with_units(client, admin_headers)
+        product, box = _product_with_units(client, admin_headers)
         # No selling_unit_id on the wire -> stored exactly like Phase 10 GA.
         pack = _create_pack_objects(
             client,
@@ -1570,11 +1566,7 @@ class TestPackComponentSellingUnits:
         self, client, admin_headers
     ):
         """Issue 3: switching a component to Carton round-trips."""
-        product, base, box = _product_with_units(client, admin_headers)
-        carton = _create_selling_unit(
-            client, admin_headers, product["id"],
-            name="Carton", multiplier="120",
-        )
+        product, box = _product_with_units(client, admin_headers)
         pack = _create_pack_objects(
             client,
             admin_headers,
@@ -1587,13 +1579,32 @@ class TestPackComponentSellingUnits:
             ],
         )
 
+        # Switching to the BASE form and back round-trips the selected unit
+        # (a product now has only ONE selling unit, so the switch target is
+        # the base form rather than a second custom unit).
+        cleared = client.put(
+            f"/api/v1/packs/{pack['id']}",
+            json={
+                "components": [
+                    {
+                        "product_id": product["id"],
+                        "selling_unit_id": None,
+                        "quantity": "1",
+                    }
+                ]
+            },
+            headers=admin_headers,
+        )
+        assert cleared.status_code == 200, cleared.text
+        assert cleared.json()["components"][0]["selling_unit_id"] is None
+
         resp = client.put(
             f"/api/v1/packs/{pack['id']}",
             json={
                 "components": [
                     {
                         "product_id": product["id"],
-                        "selling_unit_id": carton["id"],
+                        "selling_unit_id": box["id"],
                         "quantity": "1",
                     }
                 ]
@@ -1602,22 +1613,20 @@ class TestPackComponentSellingUnits:
         )
         assert resp.status_code == 200, resp.text
         component = resp.json()["components"][0]
-        assert component["selling_unit_id"] == carton["id"]
-        assert component["selling_unit_name"] == "Carton"
-        assert Decimal(component["selling_unit_multiplier"]) == Decimal("120")
-        assert Decimal(component["quantity"]) == Decimal("120.000")
+        assert component["selling_unit_id"] == box["id"]
+        assert component["selling_unit_name"] == "Box"
+        assert Decimal(component["selling_unit_multiplier"]) == Decimal("24")
+        assert Decimal(component["quantity"]) == Decimal("24.000")
         assert Decimal(component["unit_quantity"]) == Decimal("1.000")
-        # Base unit stays available as an option (identity preserved).
-        assert base["id"]
 
-        # ...and selecting the base unit explicitly stores multiplier 1.
+        # ...and the BASE form (no selling unit) stores multiplier 1.
         resp = client.put(
             f"/api/v1/packs/{pack['id']}",
             json={
                 "components": [
                     {
                         "product_id": product["id"],
-                        "selling_unit_id": base["id"],
+                        "selling_unit_id": None,
                         "quantity": "7",
                     }
                 ]
@@ -1626,12 +1635,12 @@ class TestPackComponentSellingUnits:
         )
         assert resp.status_code == 200, resp.text
         component = resp.json()["components"][0]
-        assert component["selling_unit_id"] == base["id"]
+        assert component["selling_unit_id"] is None
         assert Decimal(component["quantity"]) == Decimal("7.000")
         assert Decimal(component["unit_quantity"]) == Decimal("7.000")
 
     def test_archived_selling_unit_rejected(self, client, admin_headers):
-        product, _, box = _product_with_units(client, admin_headers)
+        product, box = _product_with_units(client, admin_headers)
         archived = client.delete(
             f"/api/v1/products/{product['id']}/selling-units/{box['id']}",
             headers=admin_headers,
@@ -1655,8 +1664,8 @@ class TestPackComponentSellingUnits:
     def test_selling_unit_of_another_product_rejected(
         self, client, admin_headers
     ):
-        product, _, _ = _product_with_units(client, admin_headers)
-        other, _, other_box = _product_with_units(client, admin_headers)
+        product, _ = _product_with_units(client, admin_headers)
+        other, other_box = _product_with_units(client, admin_headers)
 
         resp = _pack_payload(
             client,
@@ -1673,7 +1682,7 @@ class TestPackComponentSellingUnits:
         assert other["id"]
 
     def test_unknown_selling_unit_is_404(self, client, admin_headers):
-        product, _, _ = _product_with_units(client, admin_headers)
+        product, _ = _product_with_units(client, admin_headers)
         resp = _pack_payload(
             client,
             admin_headers,
@@ -1691,7 +1700,7 @@ class TestPackComponentSellingUnits:
         self, client, admin_headers
     ):
         """Issue 11: editing the catalog must not rewrite an existing pack."""
-        product, _, box = _product_with_units(
+        product, box = _product_with_units(
             client, admin_headers, quantity="1000.000"
         )
         pack = _create_pack_objects(
@@ -1970,7 +1979,7 @@ class TestPackProfitabilityBugfix:
         self, client, admin_headers
     ):
         """E: a catalog edit must not reprice an existing pack."""
-        product, _, box = _product_with_units(
+        product, box = _product_with_units(
             client, admin_headers, quantity="1000.000",
             cost="5.000", price="50.000",
         )

@@ -1182,12 +1182,21 @@ void main() {
         find.text(AppStrings.t('variants_locked_by_units', 'en')),
         findsOneWidget,
       );
-      // The units side is unaffected.
+      // ONE selling unit per product: the active unit also disables the
+      // selling-unit Add, with its own explanation (not the XOR hint).
       expect(
         buttonEnabled(tester, const Key('add-selling-unit-button')),
-        isTrue,
+        isFalse,
       );
       expect(find.byKey(const Key('selling-units-locked-hint')), findsNothing);
+      expect(
+        find.byKey(const Key('selling-units-limit-hint')),
+        findsOneWidget,
+      );
+      expect(
+        find.text(AppStrings.t('selling_unit_limit_hint', 'en')),
+        findsOneWidget,
+      );
     });
 
     testWidgets(
@@ -1320,9 +1329,14 @@ void main() {
 
       expect(buttonEnabled(tester, const Key('add-variant-button')), isFalse);
       expect(find.byKey(const Key('variants-locked-hint')), findsOneWidget);
+      // ONE selling unit per product: a second Add is disabled too.
       expect(
         buttonEnabled(tester, const Key('add-selling-unit-button')),
-        isTrue,
+        isFalse,
+      );
+      expect(
+        find.byKey(const Key('selling-units-limit-hint')),
+        findsOneWidget,
       );
 
       // Remove the staged unit → both enabled again.
@@ -1335,6 +1349,37 @@ void main() {
       await tester.pumpAndSettle();
       expect(buttonEnabled(tester, const Key('add-variant-button')), isTrue);
       expect(find.byKey(const Key('variants-locked-hint')), findsNothing);
+      expect(
+        buttonEnabled(tester, const Key('add-selling-unit-button')),
+        isTrue,
+      );
+      expect(find.byKey(const Key('selling-units-limit-hint')), findsNothing);
+    });
+
+    testWidgets(
+        'ONE selling unit: an archived row never blocks a replacement '
+        '(edit mode)', (tester) async {
+      final dio = MockDio();
+      await openEdit(
+        tester,
+        dio,
+        variants: [],
+        units: [archivedUnitJson()],
+      );
+      expect(
+        buttonEnabled(tester, const Key('add-selling-unit-button')),
+        isTrue,
+        reason: 'archived units are history and free the slot',
+      );
+      expect(find.byKey(const Key('selling-units-limit-hint')), findsNothing);
+    });
+
+    test('one-selling-unit strings exist in ar/fr/en', () {
+      for (final loc in ['ar', 'fr', 'en']) {
+        final value = AppStrings.t('selling_unit_limit_hint', loc);
+        expect(value, isNotEmpty, reason: 'missing key in $loc');
+        expect(value, isNot('selling_unit_limit_hint'));
+      }
     });
 
     test('XOR lock strings exist in ar/fr/en', () {

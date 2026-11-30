@@ -521,6 +521,8 @@ class AppStrings {
     'unit_type': 'نوع الوحدة',
     'multiplier_hint': 'عدد الوحدات الأساسية في وحدة البيع الواحدة',
     'selling_units_hint': 'شكل بيع واحد للمنتج (قطعة، علبة، كرتون…)',
+    'selling_unit_limit_hint':
+        'يمكن أن يحتوي المنتج على وحدة بيع واحدة فقط. احذف الوحدة الحالية قبل إضافة وحدة جديدة.',
     'variants_hint': 'أنواع المنتج (حجم، لون…) مع سعر أو مخزون خاص',
     'purchase_units': 'وحدات الشراء',
     'add_purchase_unit': 'إضافة وحدة شراء',
@@ -2369,6 +2371,9 @@ class AppStrings {
     'unit_type': "Type d'unité",
     'multiplier_hint': "Nombre d'unités de base par unité de vente",
     'selling_units_hint': 'Forme de vente du produit (pièce, boîte, carton…)',
+    'selling_unit_limit_hint':
+        "Chaque produit ne peut avoir qu'une seule unité de vente. "
+        "Supprimez l'unité actuelle avant d'en ajouter une nouvelle.",
     'variants_hint':
         'Variantes du produit (taille, couleur…) avec prix ou stock propre',
     'purchase_units': 'Unités d’achat',
@@ -4259,6 +4264,9 @@ class AppStrings {
     'unit_type': 'Unit type',
     'multiplier_hint': 'Base units per selling unit',
     'selling_units_hint': 'Selling form of the product (piece, box, carton…)',
+    'selling_unit_limit_hint':
+        'Each product can have only one selling unit. Delete the current '
+        'unit before adding a new one.',
     'variants_hint': 'Product variants (size, color…) with own price or stock',
     'purchase_units': 'Purchase Units',
     'add_purchase_unit': 'Add purchase unit',

@@ -59,6 +59,7 @@ const _expectedDiscounts = <String, String>{
 SellingUnitModel _unit({
   String id = 'su-box',
   String name = 'Box',
+  String unitType = 'box',
   String multiplier = '4',
   String? sellingPrice = '1900',
   bool isBaseUnit = false,
@@ -68,7 +69,7 @@ SellingUnitModel _unit({
       id: id,
       productId: 'p1',
       name: name,
-      unitType: 'box',
+      unitType: unitType,
       multiplier: multiplier,
       sellingPrice: sellingPrice,
       effectivePrice: sellingPrice ?? '500',
@@ -163,14 +164,34 @@ void main() {
       expect(autoSellUnitDiscount(noSaving, '8'), '0');
     });
 
-    test('a one-unit bundle is never a discount', () {
-      const single = AutoSellUnitPricing(
+    test('a one-unit selling unit is a per-base-unit tier price', () {
+      // "1 KG = 80" on a 100/KG product — the reported configuration.
+      const tier = AutoSellUnitPricing(
         bundleQuantity: '1',
-        bundlePrice: '400',
-        unitPrice: '500',
+        bundlePrice: '80',
+        unitPrice: '100',
       );
-      expect(autoSellUnitIsDiscounted(single), isFalse);
-      expect(autoSellUnitTotal(single, '5'), isNull);
+      expect(autoSellUnitIsDiscounted(tier), isTrue);
+      expect(autoSellUnitTotal(tier, '0.5'), '50');
+      expect(autoSellUnitTotal(tier, '1'), '80');
+      expect(autoSellUnitTotal(tier, '1.5'), '130');
+      expect(autoSellUnitTotal(tier, '2'), '160');
+      expect(autoSellUnitTotal(tier, '4'), '320');
+      expect(autoSellUnitTotal(tier, '5.8'), '480');
+      // The saving is expressed as the line discount (backend validates
+      // 0 <= line_discount <= unit_price × quantity).
+      expect(autoSellUnitDiscount(tier, '4'), '80');
+      expect(autoSellUnitDiscount(tier, '5.8'), '100');
+    });
+
+    test('a one-unit selling unit priced at or above the unit is ignored', () {
+      const noSaving = AutoSellUnitPricing(
+        bundleQuantity: '1',
+        bundlePrice: '100',
+        unitPrice: '100',
+      );
+      expect(autoSellUnitIsDiscounted(noSaving), isFalse);
+      expect(autoSellUnitTotal(noSaving, '5'), isNull);
     });
 
     test('unparsable configuration falls back safely', () {
@@ -197,10 +218,11 @@ void main() {
       expect(plan.unitPrice, '500');
     });
 
-    test('archived, base and non-discounting units are ignored', () {
+    test('archived, over-priced and unpriced units are ignored', () {
       final plan = resolveAutoSellUnit(
         [
           _unit(id: 'archived', isArchived: true),
+          // Priced ABOVE the regular unit: not a discount.
           _unit(id: 'base', isBaseUnit: true, multiplier: '1'),
           _unit(id: 'same-price', multiplier: '4', sellingPrice: '2000'),
           _unit(id: 'no-price', sellingPrice: null),
@@ -208,6 +230,39 @@ void main() {
         unitPrice: '500',
       );
       expect(plan, isNull, reason: 'no unit offers a real saving');
+    });
+
+    test('a priced BASE unit drives the tier ("1 KG = 80")', () {
+      final plan = resolveAutoSellUnit(
+        [
+          _unit(
+            id: 'su-kg',
+            name: '1 KG',
+            unitType: 'kg',
+            multiplier: '1',
+            sellingPrice: '80',
+            isBaseUnit: true,
+          ),
+        ],
+        unitPrice: '100',
+      );
+      expect(plan, isNotNull);
+      expect(plan!.bundleQuantity, '1');
+      expect(plan.bundlePrice, '80');
+      expect(plan.unitPrice, '100');
+      expect(autoSellUnitTotal(plan, '5.8'), '480');
+    });
+
+    test('the priced base unit wins over a custom bundle', () {
+      final plan = resolveAutoSellUnit(
+        [
+          _unit(id: 'su-kg', multiplier: '1', sellingPrice: '80', isBaseUnit: true),
+          _unit(id: 'box4', multiplier: '4', sellingPrice: '300'),
+        ],
+        unitPrice: '100',
+      );
+      expect(plan!.bundleQuantity, '1');
+      expect(plan.bundlePrice, '80');
     });
 
     test('the best saving wins regardless of list order', () {
@@ -224,6 +279,46 @@ void main() {
 
     test('a product without sell units resolves to null', () {
       expect(resolveAutoSellUnit(const [], unitPrice: '500'), isNull);
+    });
+  });
+
+  group('reported configuration: "1 KG = 80" on a 100/KG product', () {
+    const tier = AutoSellUnitPricing(
+      bundleQuantity: '1',
+      bundlePrice: '80',
+      unitPrice: '100',
+    );
+
+    CartLine kgLine(String quantity) => CartLine(
+          productId: 'p-kg',
+          name: 'kg',
+          productUnit: 'kg',
+          quantity: quantity,
+          unitPrice: '100',
+          lineDiscount: autoSellUnitDiscount(tier, quantity),
+          autoBundleQuantity: '1',
+          autoBundlePrice: '80',
+        );
+
+    test('the tier applies on creation and on every quantity change', () {
+      expect(kgLine('1').lineTotal, 80);
+      expect(kgLine('4').lineTotal, 320);
+      expect(kgLine('5.8').lineTotal, 480);
+      final edited = kgLine('1').copyWith(quantity: '5.8');
+      expect(edited.lineDiscount, '100');
+      expect(edited.lineTotal, 480);
+      expect(kgLine('0.5').lineTotal, 50);
+      expect(kgLine('1.5').lineTotal, 130);
+      expect(kgLine('2').lineTotal, 160);
+    });
+
+    test('the checkout payload agrees with the cart total', () {
+      final sale = kgLine('5.8').toSaleJson();
+      expect(sale['quantity'], '5.8');
+      expect(sale['unit_price'], '100');
+      expect(sale['line_discount'], '100');
+      // Backend: line_total = unit_price × quantity − line_discount.
+      expect(5.8 * 100 - double.parse(sale['line_discount'] as String), 480);
     });
   });
 

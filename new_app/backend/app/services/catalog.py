@@ -152,6 +152,10 @@ def _reference_count(db: Session, model: Any, column: Any, entity_id: uuid.UUID)
 VARIANTS_EXCLUSIVE_CODE = "PRODUCT_VARIANTS_EXCLUSIVE"
 VARIANTS_EXCLUSIVE_MESSAGE_KEY = "errors.productVariantsExclusive"
 
+# ONE selling unit per product (replacement requires deleting the current one).
+SELLING_UNIT_LIMIT_CODE = "SELLING_UNIT_LIMIT"
+SELLING_UNIT_LIMIT_MESSAGE_KEY = "errors.sellingUnitLimit"
+
 
 def _lock_product_row(db: Session, product_id: uuid.UUID) -> None:
     """Take the product row lock (SELECT … FOR UPDATE).
@@ -703,6 +707,22 @@ class ProductService(BaseService):
                 message="Duplicate selling unit barcode in staged children",
                 details={"field": "selling_units"},
             )
+        # ONE selling unit per product — enforced atomically with the
+        # product insert (no separate create request can race it).
+        if len(selling_units) > 1:
+            raise ConflictError(
+                message=(
+                    "A product can have only one selling unit. "
+                    "Delete the existing selling unit before adding "
+                    "a new one."
+                ),
+                details={
+                    "field": "selling_units",
+                    "selling_units": len(selling_units),
+                },
+                code=SELLING_UNIT_LIMIT_CODE,
+                message_key=SELLING_UNIT_LIMIT_MESSAGE_KEY,
+            )
         # At most one explicit base flag among staged units.
         explicit_bases = sum(1 for s in selling_units if s.is_base_unit)
         if explicit_bases > 1:
@@ -1125,21 +1145,11 @@ class SellingUnitService(BaseService):
             )
         self._ensure_barcode_available(request.barcode)
 
-        if request.is_base_unit:
-            if request.multiplier != 1:
-                raise ValidationError(
-                    message="Base unit multiplier must be 1",
-                    details={"multiplier": str(request.multiplier)},
-                )
-            existing_base = self.repo.get_base_unit(product_id)
-            if existing_base is not None:
-                raise ConflictError(
-                    message="Product already has a base selling unit",
-                    details={"product_id": str(product_id)},
-                )
-        elif request.multiplier == 1 and self.repo.get_base_unit(product_id) is None:
-            # First unit with multiplier 1 becomes the base unit implicitly.
-            request = request.model_copy(update={"is_base_unit": True})
+        if request.is_base_unit and request.multiplier != 1:
+            raise ValidationError(
+                message="Base unit multiplier must be 1",
+                details={"multiplier": str(request.multiplier)},
+            )
 
         with self.transaction():
             # TASK 5 XOR — lock the product row so a concurrent variant
@@ -1161,6 +1171,31 @@ class SellingUnitService(BaseService):
                     code=VARIANTS_EXCLUSIVE_CODE,
                     message_key=VARIANTS_EXCLUSIVE_MESSAGE_KEY,
                 )
+            # ONE selling unit per product — the count happens AFTER the
+            # product row lock, inside the transaction, so two concurrent
+            # creates are serialized: the loser re-counts the winner's
+            # committed unit and is rejected. Archived units are history
+            # and never block a replacement.
+            active_units = self.repo.list_for_product(product_id)
+            if active_units:
+                raise ConflictError(
+                    message=(
+                        "A product can have only one selling unit. "
+                        "Delete the existing selling unit before adding "
+                        "a new one."
+                    ),
+                    details={
+                        "product_id": str(product_id),
+                        "selling_unit_id": str(active_units[0].id),
+                        "active_selling_units": len(active_units),
+                    },
+                    code=SELLING_UNIT_LIMIT_CODE,
+                    message_key=SELLING_UNIT_LIMIT_MESSAGE_KEY,
+                )
+            is_base_unit = request.is_base_unit
+            if not is_base_unit and request.multiplier == 1:
+                # The single unit with multiplier 1 is the base unit.
+                is_base_unit = True
             unit = ProductSellingUnit(
                 product_id=product_id,
                 name=request.name,
@@ -1168,7 +1203,7 @@ class SellingUnitService(BaseService):
                 multiplier=request.multiplier,
                 barcode=request.barcode,
                 selling_price=request.selling_price,
-                is_base_unit=request.is_base_unit,
+                is_base_unit=is_base_unit,
             )
             self.repo.create(unit)
         logger.info(

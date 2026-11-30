@@ -608,9 +608,7 @@ class TestSellingUnitPermanentDelete:
 
     def test_default_behavior_still_archives(self, client, admin_headers):
         product = _create_product(client, admin_headers)
-        _create_selling_unit(
-            client, admin_headers, product["id"], name="Base", is_base_unit=True
-        )
+        # ONE selling unit per product; a custom (non-base) unit archives.
         unit = _create_selling_unit(client, admin_headers, product["id"])
         resp = client.delete(
             f"/api/v1/products/{product['id']}/selling-units/{unit['id']}",

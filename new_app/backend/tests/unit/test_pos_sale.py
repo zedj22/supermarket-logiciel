@@ -1404,7 +1404,7 @@ def _sale_detail(client, headers, sale_id) -> dict:
 
 
 def _box_product(client, headers, **overrides) -> tuple[dict, dict]:
-    """Product with a base unit + a 'Box' ×24 selling unit, sellable stock."""
+    """Product with its ONE selling unit ('Box' ×24) and sellable stock."""
     product = _create_product(
         client,
         headers,
@@ -1412,15 +1412,6 @@ def _box_product(client, headers, **overrides) -> tuple[dict, dict]:
         quantity=overrides.pop("quantity", "100.000"),
         price=overrides.pop("price", "60.000"),
         **overrides,
-    )
-    _create_selling_unit(
-        client,
-        headers,
-        product["id"],
-        name="Piece",
-        multiplier="1",
-        selling_price="60.000",
-        is_base_unit=True,
     )
     box = _create_selling_unit(
         client, headers, product["id"], name="Box", multiplier="24"
@@ -1550,6 +1541,46 @@ class TestSaleLineSnapshots:
         ][0]
         assert detail_line["selling_unit_name"] == "Box"
         assert float(detail_line["selling_unit_multiplier"]) == 24.0
+
+    def test_3b_second_selling_unit_rejected_keeps_sale_history(
+        self, client, admin_headers
+    ):
+        """The one-unit limit never rewrites an existing sale snapshot."""
+        p, box = _box_product(client, admin_headers)
+        sale = _post_sale(
+            client,
+            admin_headers,
+            _sale_payload(
+                p["id"],
+                items=[
+                    {
+                        "product_id": p["id"],
+                        "selling_unit_id": box["id"],
+                        "quantity": "2.000",
+                        "unit_price": "550.000",
+                    }
+                ],
+                paid="1100.000",
+            ),
+        )
+        assert sale.status_code == 201, sale.text
+        sale_id = sale.json()["id"]
+
+        attempt = client.post(
+            f"/api/v1/products/{p['id']}/selling-units",
+            json={"name": "Carton", "multiplier": "48"},
+            headers=admin_headers,
+        )
+        assert attempt.status_code == 409, attempt.text
+        assert attempt.json()["error"]["code"] == "SELLING_UNIT_LIMIT"
+
+        # The completed sale still reports its own snapshot, untouched.
+        line = _sale_detail(client, admin_headers, sale_id)["lines"][0]
+        assert line["selling_unit_name"] == "Box"
+        assert float(line["selling_unit_multiplier"]) == 24.0
+        assert float(line["quantity"]) == 2.0
+        assert float(line["unit_price"]) == 550.0
+        assert float(line["line_total"]) == 1100.0
 
     def test_4_variant_and_selling_unit_on_one_line(self, client, admin_headers, db):
         p, box = _box_product(client, admin_headers)

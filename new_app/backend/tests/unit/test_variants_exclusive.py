@@ -274,7 +274,8 @@ class TestHappyPaths:
         ).json()
         assert variants["total"] == 3
 
-    def test_multiple_units_accepted(self, client, admin_headers):
+    def test_second_unit_rejected(self, client, admin_headers):
+        """ONE selling unit per product (Module 31 rule)."""
         product = _create_product(client, admin_headers)
         _add_unit(
             client,
@@ -284,12 +285,18 @@ class TestHappyPaths:
             multiplier="1",
             is_base_unit=True,
         )
-        _add_unit(client, admin_headers, product["id"], name="Box")
+        resp = client.post(
+            f"/api/v1/products/{product['id']}/selling-units",
+            json={"name": "Box", "multiplier": "12"},
+            headers=admin_headers,
+        )
+        assert resp.status_code == 409, resp.text
+        assert resp.json()["error"]["code"] == "SELLING_UNIT_LIMIT"
         units = client.get(
             f"/api/v1/products/{product['id']}/selling-units",
             headers=admin_headers,
         ).json()
-        assert units["total"] == 2
+        assert units["total"] == 1
 
 
 class TestArchiveLifecycle:
@@ -314,9 +321,7 @@ class TestArchiveLifecycle:
     ):
         product = _create_product(client, admin_headers)
         u1 = _add_unit(client, admin_headers, product["id"], name="Box")
-        u2 = _add_unit(client, admin_headers, product["id"], name="Carton")
         _archive_unit(client, admin_headers, product["id"], u1["id"])
-        _archive_unit(client, admin_headers, product["id"], u2["id"])
 
         resp = client.post(
             f"/api/v1/products/{product['id']}/variants",
@@ -420,7 +425,6 @@ class TestStagedChildren:
                 "price": "10.000",
                 "selling_units": [
                     {"name": "Piece", "multiplier": "1", "is_base_unit": True},
-                    {"name": "Box", "multiplier": "12"},
                 ],
             },
             headers=admin_headers,

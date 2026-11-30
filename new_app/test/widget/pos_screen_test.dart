@@ -16284,6 +16284,135 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    /// A weighted product (KG/GRAM/M) whose ONE selling unit is the base
+    /// "1 unit = 80" tier on a 100/unit product.
+    MockDio weightedDio({
+      String productUnit = 'kg',
+      String productPrice = '100',
+      List<Map<String, dynamic>>? units,
+    }) {
+      final d = MockDio();
+      _mockDio(
+        d,
+        productPrice: productPrice,
+        productQuantity: '40',
+        productUnit: productUnit,
+        sellingUnits: units ??
+            [
+              _sellingUnitJson(
+                id: 'su-tier',
+                name: 'Unit',
+                sellingPrice: '80',
+                isBaseUnit: true,
+                multiplier: '1',
+                unitType: productUnit,
+                availableSelling: '40',
+                availableBase: '40',
+              ),
+            ],
+      );
+      return d;
+    }
+
+    Future<void> enterQuantity(WidgetTester tester, String quantity) async {
+      expect(find.byKey(const Key('quantity-dialog')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('quantity-mode-quantity')));
+      await tester.pump();
+      await tester.enterText(
+        find.byKey(const Key('quantity-input')),
+        quantity,
+      );
+      await tester.tap(find.byKey(const Key('quantity-submit')));
+      await tester.pumpAndSettle();
+    }
+
+    for (final unit in ['kg', 'gram', 'meter']) {
+      testWidgets(
+          'Method 2: $unit product OPENS the amount dialog '
+          '(never a qty-1 add)', (tester) async {
+        await _pumpApp(
+          tester,
+          dio: weightedDio(productUnit: unit),
+          initialPrefs: autoPrefs,
+        );
+        await tapCatalogProduct(tester);
+
+        expect(
+          find.byKey(const Key('quantity-dialog')),
+          findsOneWidget,
+          reason: 'a measured product must ask HOW MUCH first',
+        );
+        expect(find.byKey(const Key('selling-unit-picker')), findsNothing);
+        // Nothing entered yet → no cart line.
+        expect(containerOf(tester).read(posCartProvider).lines, isEmpty);
+
+        await enterQuantity(tester, '1.5');
+        final line = onlyLine(tester);
+        expect(line.quantity, '1.5');
+        expect(line.autoPriced, isTrue);
+        expect(line.lineTotal, 130);
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    // Reported KG tier table: 0.5→50, 1→80, 1.5→130, 2→160, 5.8→480.
+    const kgTierTable = <String, double>{
+      '0.5': 50,
+      '1': 80,
+      '1.5': 130,
+      '2': 160,
+      '5.8': 480,
+    };
+    for (final entry in kgTierTable.entries) {
+      testWidgets(
+          'Method 2: KG ${entry.key} → ${entry.value} after the dialog',
+          (tester) async {
+        await _pumpApp(
+          tester,
+          dio: weightedDio(),
+          initialPrefs: autoPrefs,
+        );
+        await tapCatalogProduct(tester);
+        await enterQuantity(tester, entry.key);
+        final line = onlyLine(tester);
+        expect(line.quantity, entry.key);
+        expect(line.lineTotal, entry.value, reason: '${entry.key} KG');
+        expect(line.unitPrice, '100', reason: 'regular price on the line');
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets('Method 2: cancelling the amount dialog adds nothing',
+        (tester) async {
+      await _pumpApp(
+        tester,
+        dio: weightedDio(),
+        initialPrefs: autoPrefs,
+      );
+      await tapCatalogProduct(tester);
+      expect(find.byKey(const Key('quantity-dialog')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('quantity-cancel')));
+      await tester.pumpAndSettle();
+      expect(containerOf(tester).read(posCartProvider).lines, isEmpty);
+    });
+
+    testWidgets(
+        'Method 2: weighted product WITHOUT a selling unit still asks the '
+        'quantity and keeps base pricing', (tester) async {
+      await _pumpApp(
+        tester,
+        dio: weightedDio(units: const []),
+        initialPrefs: autoPrefs,
+      );
+      await tapCatalogProduct(tester);
+      expect(find.byKey(const Key('quantity-dialog')), findsOneWidget);
+      await enterQuantity(tester, '2');
+      final line = onlyLine(tester);
+      expect(line.quantity, '2');
+      expect(line.autoPriced, isFalse);
+      expect(line.lineTotal, 200);
+    });
+
     testWidgets('Method 2: switching the mode mid-sale leaves lines untouched',
         (tester) async {
       await _pumpApp(tester, dio: bundleDio(), initialPrefs: autoPrefs);

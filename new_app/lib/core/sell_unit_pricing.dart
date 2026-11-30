@@ -58,11 +58,15 @@ class AutoSellUnitPricing {
   });
 }
 
-/// True when [plan] describes a real discount: a bundle must hold more than
-/// one unit and cost strictly less than that many regular units. Anything
-/// else (a sell unit priced at or above its components, a multiplier of 1,
-/// unparsable values) is NOT a discount and must never be applied — the
-/// caller falls back to plain regular pricing.
+/// True when [plan] describes a real per-unit price: the selling unit must
+/// hold at least one base unit and cost strictly less than that many regular
+/// units. Anything else (a sell unit priced at or above its components, a
+/// multiplier below 1, unparsable values) is NOT a discount and must never
+/// be applied — the caller falls back to plain regular pricing.
+///
+/// A multiplier of exactly 1 is VALID: it is the "1 KG = 80" shape, an
+/// explicit per-BASE-unit price (a 100/KG product sold at 80 per kg). It
+/// yields no saving below one unit and the full tier price from there on.
 bool autoSellUnitIsDiscounted(AutoSellUnitPricing plan) {
   final bundleQty = posScaled(plan.bundleQuantity);
   final bundlePrice = posScaled(plan.bundlePrice);
@@ -70,7 +74,7 @@ bool autoSellUnitIsDiscounted(AutoSellUnitPricing plan) {
   if (bundleQty == null || bundlePrice == null || unitPrice == null) {
     return false;
   }
-  if (bundleQty <= kPosQtyScale) return false;
+  if (bundleQty < kPosQtyScale) return false;
   if (bundlePrice <= 0 || unitPrice <= 0) return false;
   final regularForBundle = _scaleMul(bundleQty, unitPrice);
   return bundlePrice < regularForBundle;

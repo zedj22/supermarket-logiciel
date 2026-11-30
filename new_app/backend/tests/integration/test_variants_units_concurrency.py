@@ -218,6 +218,66 @@ async def _race_creates(product_id: uuid.UUID, token: str):
     return await asyncio.gather(create_variant(), create_unit())
 
 
+async def _race_two_units(product_id: uuid.UUID, token: str):
+    """Two selling-unit creates on the same product, in flight together."""
+
+    async def create(name: str) -> httpx.Response:
+        transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://test", timeout=30.0
+        ) as ac:
+            return await ac.post(
+                f"/api/v1/products/{product_id}/selling-units",
+                json={"name": name, "multiplier": "12"},
+                headers={"Authorization": f"Bearer {token}"},
+            )
+
+    return await asyncio.gather(create("Box"), create("Carton"))
+
+
+def test_concurrent_selling_unit_creates_allow_only_one(pg_env, monkeypatch):
+    """ONE selling unit per product, even under concurrent requests.
+
+    Both requests pass the pre-lock checks, then serialize on the product
+    row lock: the loser re-counts the winner's committed unit inside its
+    own transaction and is rejected with SELLING_UNIT_LIMIT.
+    """
+    SessionLocal = pg_env["sessionmaker"]
+    product_id = pg_env["product_id"]
+    token = pg_env["token"]
+
+    import threading
+
+    barrier = threading.Barrier(2, timeout=15)
+    original_lock = catalog_module._lock_product_row
+
+    def _sync_lock(db, lock_product_id):
+        barrier.wait()
+        original_lock(db, lock_product_id)
+
+    monkeypatch.setattr(catalog_module, "_lock_product_row", _sync_lock)
+
+    responses = asyncio.run(_race_two_units(product_id, token))
+    bodies = [f"{r.status_code}: {r.text}" for r in responses]
+
+    assert sorted(r.status_code for r in responses) == [201, 409], bodies
+    loser = next(r for r in responses if r.status_code == 409)
+    assert loser.json()["error"]["code"] == "SELLING_UNIT_LIMIT", bodies
+
+    db = SessionLocal()
+    try:
+        active_units = db.execute(
+            text(
+                "SELECT COUNT(*) FROM product_selling_units "
+                "WHERE product_id = CAST(:p AS uuid) AND archived_at IS NULL"
+            ),
+            {"p": str(product_id)},
+        ).scalar_one()
+        assert active_units == 1, bodies
+    finally:
+        db.close()
+
+
 def test_concurrent_variant_and_unit_create_serialize_on_postgresql(
     pg_env, monkeypatch
 ):
