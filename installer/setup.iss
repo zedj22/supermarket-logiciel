@@ -21,6 +21,12 @@
 #define MyAppName "Klick POS"
 #define MyAppVersion "1.0.0"
 #define MyAppPublisher "Klick POS"
+; F-09 single switch for the WinSW service account.  Change this ONE value
+; to "LocalSystem" and rebuild to fall back to the account every build before
+; F-09 actually ran as (the <serviceaccount> block is then removed, which is
+; WinSW's documented LocalSystem default).  Nothing else has to move: the ACL
+; scripts grant SYSTEM Full control as well as NetworkService Modify.
+#define ServiceAccountMode "NetworkService"
 
 #if Defined(REHEARSAL)
   #define ModeTag "REHEARSAL"
@@ -90,9 +96,20 @@ VersionInfoProductVersion={#MyAppVersion}
 [Files]
 Source: "{#STAGE_DIR}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 
+[Tasks]
+; F-08: the desktop client is never started by anything today (no Startup
+; entry, no Run key — verified on a real PC), so the operator has to find the
+; icon after every logon while the backend is already starting.  This task is
+; OPTIONAL and unchecked by default; it creates one shortcut in the shared
+; Startup folder, never a Run-key entry.
+Name: "autostart"; Description: "Start {#MyAppName} automatically when Windows starts (recommended on the till PC)"; GroupDescription: "Startup:"; Flags: unchecked
+
 [Icons]
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\app\supermarket_pos.exe"; WorkingDir: "{app}\app"
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\app\supermarket_pos.exe"; WorkingDir: "{app}\app"
+; Shared Startup folder (all users) — an admin install's per-user Startup
+; folder would belong to the installing account, not the cashier's.
+Name: "{commonstartup}\{#MyAppName}"; Filename: "{app}\app\supermarket_pos.exe"; WorkingDir: "{app}\app"; Tasks: autostart
 
 [UninstallDelete]
 ; The uninstall log only knows the [Files] entries.  Runtime-created
@@ -151,6 +168,9 @@ var
     config\pg_admin.env: the single case in which this product's own
     PostgreSQL is ever asked about. }
   PgStoredRejected: Boolean;
+  { Cached <depend> target (computed once: SCM/WMI queries are not free). }
+  PgDepResolved: string;
+  PgDepResolvedDone: Boolean;
 
 function DataRoot: string;
 begin
@@ -345,7 +365,13 @@ begin
     <DATA_DIR>\config\database.env (R4 §5 / R5 contract 3). }
   Result :=
     'APP_ENV=production' + #13#10 +
-    'DATABASE_URL=postgresql://app_user@127.0.0.1:{#PgPort}/' + DbName + #13#10 +
+    { F-07: connect_timeout bounds every connection attempt at 5 s.  Without
+      it a stopped/wedged postgres.exe parks the request in a connect that
+      never returns and the client can only time out.  It is a plain libpq
+      URI parameter, so the launcher's password substitution (which keeps the
+      query string) carries it through untouched. }
+    'DATABASE_URL=postgresql://app_user@127.0.0.1:{#PgPort}/' + DbName +
+        '?connect_timeout=5' + #13#10 +
     'LICENSE_ENFORCEMENT=on' + #13#10 +
     'TRIAL_DAYS=10' + #13#10 +
     'LICENSE_STATE_DIR=' + #13#10 +
@@ -502,46 +528,6 @@ begin
   RequireOk('firewall-udp', Rc);
 end;
 
-procedure ProductionServiceRegister;
-var
-  Rc: Integer;
-begin
-  { P6: never copy the XML verbatim — its paths are the template defaults.
-    Render it for THIS install (install dir + data root, validated XML)
-    so a non-default installation location still produces a working
-    service definition. }
-  Rc := RunExe('winsw-xml', 'powershell.exe',
-    '-NoProfile -ExecutionPolicy Bypass -File "' +
-    AppRoot + '\backend\winsw\render_service_xml.ps1" -OutFile "' +
-    AppRoot + '\SupermarketProBackend.xml" -InstallDir "' + AppRoot +
-    '" -DataDir "' + DataRoot + '"', AppRoot);
-  RequireOk('winsw-xml', Rc);
-
-  Rc := RunExe('acl', 'powershell.exe',
-    '-NoProfile -ExecutionPolicy Bypass -File "' +
-    AppRoot + '\backend\winsw\grant_data_dir_acl.ps1" -DataDir "' +
-    DataRoot + '" -InstallDir "' + AppRoot + '"', AppRoot);
-  RequireOk('acl', Rc);
-
-  { Re-register when upgrading over an existing install: stop and remove
-    are best-effort (fresh machine: no service yet), install/start must
-    succeed. }
-  RunExe('winsw-stop-pre', AppRoot + '\SupermarketProBackend.exe',
-    'stop', AppRoot);
-  RunExe('winsw-uninstall-pre', AppRoot + '\SupermarketProBackend.exe',
-    'uninstall', AppRoot);
-
-  Rc := RunExe('winsw-install', AppRoot + '\SupermarketProBackend.exe',
-    'install', AppRoot);
-  RequireOk('winsw-install', Rc);
-
-  Rc := RunExe('winsw-start', AppRoot + '\SupermarketProBackend.exe',
-    'start', AppRoot);
-  RequireOk('winsw-start', Rc);
-end;
-#endif
-
-#if Defined(PRODUCTION)
 { Locale-proof service existence: the exit code of `sc query`, never its
   text.  0 = the service exists (running OR stopped), 1060 = no such
   service.  French Windows localizes the state words, not the code. }
@@ -565,6 +551,136 @@ function OurPostgresServerPresent: Boolean;
 begin
   Result := ServiceExists('{#PgServiceName}') and
     DirExists(ExpandConstant('{#PgInstallDir}'));
+end;
+
+{ PID listening on Port, or '' — same locale-proof rule as PortOwner: a
+  listener is recognised by its FOREIGN address being the wildcard port 0,
+  never by netstat's (localized) state column. }
+function PortListenerPid(const Port: string): string;
+var
+  TmpFile, CmdLine, Line, Tail: string;
+  Lines: TArrayOfString;
+  I, Rc, P: Integer;
+begin
+  Result := '';
+  TmpFile := ExpandConstant('{tmp}\netstat-depend.txt');
+  if FileExists(TmpFile) then DeleteFile(TmpFile);
+  CmdLine := '/C netstat -ano -p tcp > "' + TmpFile + '" 2>NUL';
+  if not Exec(ExpandConstant('{cmd}'), CmdLine, '', SW_HIDE,
+      ewWaitUntilTerminated, Rc) then
+    exit;
+  if not LoadStringsFromFile(TmpFile, Lines) then
+    exit;
+  for I := 0 to GetArrayLength(Lines) - 1 do begin
+    Line := Lines[I];
+    if (Pos(':' + Port + ' ', Line) > 0) and (Pos(':0 ', Line) > 0) then begin
+      Tail := Trim(Line);
+      P := Length(Tail);
+      while (P > 0) and (Tail[P] <> ' ') do
+        P := P - 1;
+      Result := Trim(Copy(Tail, P + 1, Length(Tail) - P));
+      exit;
+    end;
+  end;
+end;
+
+{ Windows service that owns the PostgreSQL listener on Port, or '' when it
+  cannot be determined.  WMI's Win32_Service.ProcessId is an integer key, so
+  no localized service state/description text is ever parsed. }
+function PgServiceForPort(const Port: string): string;
+var
+  Pid: string;
+  Locator, Wmi, Rows: Variant;
+begin
+  Result := '';
+  Pid := PortListenerPid(Port);
+  if Pid = '' then
+    exit;
+  try
+    Locator := CreateOleObject('WbemScripting.SWbemLocator');
+    Wmi := Locator.ConnectServer('.', 'root\cimv2');
+    Rows := Wmi.ExecQuery(
+      'SELECT Name FROM Win32_Service WHERE ProcessId = ' + Pid);
+    if Rows.Count > 0 then
+      Result := Rows.Item(0).Name;
+  except
+    { WMI unavailable / access denied: no dependency rather than a guess. }
+    Result := '';
+  end;
+end;
+
+{ The <depend> value for this install: our own provisioned service when we
+  installed PostgreSQL, otherwise the service that owns the reused server
+  (detected by port + ImagePath/ProcessId, never by localized text).  Empty
+  means "no dependency" — the launcher's own bounded DB retry covers it. }
+function ResolvedPgService: string;
+begin
+  if PgDepResolvedDone then begin
+    Result := PgDepResolved;
+    exit;
+  end;
+  PgDepResolvedDone := True;
+  if OurPostgresServerPresent then
+    PgDepResolved := '{#PgServiceName}'
+  else
+    PgDepResolved := PgServiceForPort('{#PgPort}');
+  LogStep('winsw service dependency: "' + PgDepResolved + '"');
+  Result := PgDepResolved;
+end;
+
+procedure ProductionServiceRegister;
+var
+  Rc: Integer;
+  PgDep, AccountArg: string;
+begin
+  { P6: never copy the XML verbatim — its paths are the template defaults.
+    Render it for THIS install (install dir + data root, validated XML)
+    so a non-default installation location still produces a working
+    service definition.
+
+    QW-06/F-06: also pass the PostgreSQL service as -PgService so WinSW
+    writes a real <depend> — without it the backend and PG start
+    independently and a DB-backed endpoint can wait on a stopped server.
+
+    F-09: -ServiceAccount is the single account switch
+    ({#ServiceAccountMode}); the rendered XML is validated against it. }
+  PgDep := ResolvedPgService;
+  AccountArg := ' -ServiceAccount "{#ServiceAccountMode}"';
+  if PgDep <> '' then
+    AccountArg := AccountArg + ' -PgService "' + PgDep + '"';
+  Rc := RunExe('winsw-xml', 'powershell.exe',
+    '-NoProfile -ExecutionPolicy Bypass -File "' +
+    AppRoot + '\backend\winsw\render_service_xml.ps1" -OutFile "' +
+    AppRoot + '\SupermarketProBackend.xml" -InstallDir "' + AppRoot +
+    '" -DataDir "' + DataRoot + '"' + AccountArg, AppRoot);
+  RequireOk('winsw-xml', Rc);
+
+  Rc := RunExe('acl', 'powershell.exe',
+    '-NoProfile -ExecutionPolicy Bypass -File "' +
+    AppRoot + '\backend\winsw\grant_data_dir_acl.ps1" -DataDir "' +
+    DataRoot + '" -InstallDir "' + AppRoot + '"', AppRoot);
+  RequireOk('acl', Rc);
+
+  { Re-register when upgrading over an existing install: stop and remove
+    are best-effort (fresh machine: no service yet), install/start must
+    succeed.  An UPGRADE always re-renders and re-registers, so the new
+    start mode (no delayed auto-start, QW-05), the <depend> and the account
+    switch take effect on existing installs, not only on fresh ones.  The
+    stop is bounded by the wrapper's own <stoptimeout>30 sec</stoptimeout>:
+    WinSW Ctrl+C's python, waits for it, then terminates.  Data and config
+    are untouched (they live under the data root, outside the install tree). }
+  RunExe('winsw-stop-pre', AppRoot + '\SupermarketProBackend.exe',
+    'stop', AppRoot);
+  RunExe('winsw-uninstall-pre', AppRoot + '\SupermarketProBackend.exe',
+    'uninstall', AppRoot);
+
+  Rc := RunExe('winsw-install', AppRoot + '\SupermarketProBackend.exe',
+    'install', AppRoot);
+  RequireOk('winsw-install', Rc);
+
+  Rc := RunExe('winsw-start', AppRoot + '\SupermarketProBackend.exe',
+    'start', AppRoot);
+  RequireOk('winsw-start', Rc);
 end;
 #endif
 

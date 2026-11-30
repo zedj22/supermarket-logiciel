@@ -17,6 +17,8 @@
     * every `C:\Program Files\Supermarket Pro` replaced by -InstallDir
     * every `C:\ProgramData\SupermarketPro`  replaced by -DataDir
     * an optional <depend> on the PostgreSQL service (-PgService)
+    * the service account block for -ServiceAccount (NetworkService or
+      LocalSystem — the ONE switch that decides F-09's account)
     * a validated XML document (the script fails if parsing breaks)
 
   It only READS the template and WRITES -OutFile; it never edits the
@@ -35,7 +37,9 @@ param(
     [Parameter(Mandatory = $true)][string]$InstallDir,
     [Parameter(Mandatory = $true)][string]$DataDir,
     [string]$Template = '',
-    [string]$PgService = ''
+    [string]$PgService = '',
+    [ValidateSet('NetworkService', 'LocalSystem')]
+    [string]$ServiceAccount = 'NetworkService'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -74,6 +78,19 @@ if ($xml -eq $before -and ($install -ne $TEMPLATE_INSTALL -or $data -ne $TEMPLAT
     throw 'render_service_xml: no template path was substituted (template drifted from the expected defaults)'
 }
 
+# Service account (F-09).  WinSW 2.12.0 parses <domain> + <user>; the
+# template carries the NetworkService block, and LocalSystem is rendered by
+# REMOVING it — an absent <serviceaccount> is WinSW's documented
+# "run as LocalSystem" default and is the exact configuration every build
+# before F-09 was verified in.  One switch, no duplicated XML.
+$accountBlock = [regex]::Match($xml, '(?s)\s*<serviceaccount>.*?</serviceaccount>')
+if (-not $accountBlock.Success) {
+    throw 'render_service_xml: template has no <serviceaccount> block to render'
+}
+if ($ServiceAccount -eq 'LocalSystem') {
+    $xml = $xml.Remove($accountBlock.Index, $accountBlock.Length)
+}
+
 if ($PgService) {
     if ($xml -notmatch '</service>') { throw 'render_service_xml: template has no </service> element' }
     $xml = $xml.Replace('</service>', "  <depend>$PgService</depend>`r`n</service>")
@@ -97,6 +114,29 @@ if (-not $exe -or -not $exe.InnerText.StartsWith($install, [System.StringCompari
     throw "render_service_xml: <executable> does not live under $install"
 }
 
+# Verify the account that was actually rendered: a block WinSW cannot parse
+# is worse than no block at all (F-09 was silent).
+$account = $doc.SelectSingleNode('/service/serviceaccount')
+if ($ServiceAccount -eq 'LocalSystem') {
+    if ($account) { throw 'render_service_xml: LocalSystem was requested but a <serviceaccount> block survived' }
+}
+else {
+    if (-not $account) { throw 'render_service_xml: NetworkService was requested but the <serviceaccount> block is missing' }
+    $domain = $account.SelectSingleNode('domain')
+    $user = $account.SelectSingleNode('user')
+    if (-not $domain -or $domain.InnerText.Trim() -ne 'NT AUTHORITY') {
+        throw 'render_service_xml: <serviceaccount><domain> must be NT AUTHORITY'
+    }
+    if (-not $user -or $user.InnerText.Trim() -ne 'NetworkService') {
+        throw 'render_service_xml: <serviceaccount><user> must be NetworkService'
+    }
+    # v2 ignores <username>; a file carrying it would silently fall back to
+    # LocalSystem exactly like the F-09 build did.
+    if ($account.SelectSingleNode('username')) {
+        throw 'render_service_xml: <username> is a WinSW v3 element and would be ignored'
+    }
+}
+
 $parent = Split-Path -Parent $OutFile
 if (-not (Test-Path -LiteralPath $parent)) {
     New-Item -ItemType Directory -Force -Path $parent | Out-Null
@@ -107,5 +147,6 @@ if (-not (Test-Path -LiteralPath $parent)) {
 Write-Host "[winsw] rendered $OutFile"
 Write-Host "[winsw]   install=$install"
 Write-Host "[winsw]   data=$data"
+Write-Host "[winsw]   account=$ServiceAccount"
 if ($PgService) { Write-Host "[winsw]   depend=$PgService" }
 exit 0

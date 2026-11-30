@@ -10,6 +10,13 @@
     * local state / dumps             backups/, data/, logs/, *.sql, *.dump
     * developer trees                 .venv/, tests/, test/, tools/, __pycache__/, .git/
     * bytecode / logs / build junk    *.pyc, *.pyo, *.log, flutter logs
+
+  EXCEPTION (F-03/QW-02): `backend/app/**/__pycache__/*.pyc` and
+  `backend/migrations/**/__pycache__/*.pyc` are REQUIRED — stage_payload.ps1
+  precompiles them with the shipped 3.13 interpreter (unchecked-hash) because
+  the service runs with PYTHONDONTWRITEBYTECODE=1 and every start otherwise
+  recompiles the whole application (11.06 s measured).  Bytecode anywhere
+  else is still a violation, and at least one is required.
     * private key material            *.key, *.pem, *.p12, *.pfx, *.jks, *.der, *.crt
     * owner-only licence tooling      signing_keystore.json, issuance_log.jsonl
     * duplicate trees / stray dumps   new_app_upload*, tatus, *.zip of the app
@@ -104,6 +111,7 @@ function Test-IsFirstParty([string]$rel) {
 }
 
 $count = 0
+$bytecodeCount = 0
 foreach ($f in $entries) {
     $rel = [string]$f.path
     $relPosix = $rel.Replace('\', '/')
@@ -111,6 +119,13 @@ foreach ($f in $entries) {
     $count++
 
     if ($allowed -contains $relPosix) { continue }
+
+    # Shipped first-party bytecode (see the header): allowed in exactly these
+    # two trees, counted, and exempt from the __pycache__/*.pyc rules below.
+    if ($relPosix -match '^backend/(app|migrations)/(?:.+/)?__pycache__/[^/]+\.pyc$') {
+        $bytecodeCount++
+        continue
+    }
 
     # global name rules
     if ($globalForbiddenNames -contains $name) {
@@ -204,6 +219,13 @@ if ($wheels.Count -eq 0) {
     $violations.Add('required file missing from payload: backend/wheelhouse/*.whl')
 }
 
+# F-03/QW-02: the precompiled first-party bytecode must actually be there.
+if ($bytecodeCount -eq 0) {
+    $violations.Add(
+        'required file missing from payload: backend/app/**/__pycache__/*.pyc ' +
+        '(stage_payload.ps1 must run compileall)')
+}
+
 # Size sanity: an installer without the Flutter engine is a broken payload.
 $total = [long]$manifest.total_bytes
 if ($total -lt 150MB) {
@@ -227,5 +249,6 @@ if ($violations.Count -gt 0) {
 
 Write-Host ("[payload] OK: {0} files, {1:n1} MB, mode={2}, sha256-verified manifest" -f `
     $count, ($total / 1MB), $Mode)
+Write-Host ("[payload] first-party bytecode: {0} .pyc files" -f $bytecodeCount)
 Write-Host "PAYLOAD_OK"
 exit 0

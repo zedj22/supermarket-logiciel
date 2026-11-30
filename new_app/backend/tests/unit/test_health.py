@@ -40,6 +40,32 @@ def test_health_check(client):
     assert "timestamp" in data
 
 
+def test_readiness_is_503_when_the_database_is_unreachable(client, monkeypatch):
+    """F-07: "ready" means "can serve", and every endpoint needs PostgreSQL.
+
+    A process that is up but cannot reach the database must say so with 503 so
+    an installer self-check, a monitor or the diagnostics script can decide from
+    the status code alone; /health/live stays the 200-only process probe.
+    """
+    from sqlalchemy.orm import Session
+
+    def _boom(self, *args, **kwargs):
+        raise RuntimeError("connection refused")
+
+    monkeypatch.setattr(Session, "execute", _boom)
+
+    response = client.get("/api/v1/health/ready")
+    assert response.status_code == 503
+    data = response.json()
+    assert data["status"] == "not_ready"
+    assert data["database"] == "disconnected"
+
+    # Liveness is unaffected: the process itself is fine.
+    live = client.get("/api/v1/health/live")
+    assert live.status_code == 200
+    assert live.json()["status"] == "alive"
+
+
 def test_health_does_not_expose_secrets(client):
     """Verify health endpoint does not expose sensitive information."""
     response = client.get("/api/v1/health")

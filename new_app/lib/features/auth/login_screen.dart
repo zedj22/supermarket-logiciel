@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -13,6 +15,19 @@ import 'auth_provider.dart';
 import 'auth_models.dart';
 import 'pin_pad.dart';
 
+/// How often the login screen re-probes a LOCAL backend that is not listening
+/// yet (QW-01/F-02). Two seconds is fast enough that the operator never sees
+/// the error state during a normal service start, and cheap enough to run for
+/// three minutes (a request every 2 s, connection-refused fails instantly).
+const Duration kLocalServiceRetryInterval = Duration(seconds: 2);
+
+/// How long the login screen waits for the local service before it gives up
+/// and shows the normal error + Retry button. The measured cold boot was
+/// 3 m 57 s to service start (delayed auto-start) plus ~24 s to the listening
+/// socket, so 3 minutes covers the old delay with headroom; the service is
+/// plain Automatic now, which makes this a safety net rather than the norm.
+const Duration kLocalServiceWaitTimeout = Duration(seconds: 180);
+
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
 
@@ -25,6 +40,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   UserListItem? _selectedUser;
   bool _loadingUsers = true;
   String? _usersError;
+  /// True while the LOCAL backend is unreachable and the screen is polling for
+  /// it: the UI shows "Starting Klick POS service…" instead of an error.
+  bool _waitingForService = false;
+  /// Remaining part of the wait budget. Decremented by each scheduled retry so
+  /// the 180 s window is spent once, however long individual requests take —
+  /// and so it is measured in the same clock as the timers that drive it.
+  Duration _serviceWaitRemaining = kLocalServiceWaitTimeout;
+  Timer? _serviceRetryTimer;
   bool _showPinPad = false;
   String _pin = '';
   final FocusNode _loginFocusNode =
@@ -33,6 +56,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
   @override
   void dispose() {
+    _serviceRetryTimer?.cancel();
     _loginFocusNode.dispose();
     super.dispose();
   }
@@ -43,11 +67,30 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     _loadUsers();
   }
 
+  /// A connection failure against the machine this client runs on.
+  ///
+  /// Only loopback counts: on a single-PC install the one reason the local
+  /// service does not answer is that Windows is still starting it (F-02). A
+  /// remote LAN server keeps the previous behaviour — an unreachable shop
+  /// server is a network problem, and silently retrying it for three minutes
+  /// would hide it.
+  bool _isLocalBackendUnreachable(DioException e) {
+    if (!isConnectionError(e)) return false;
+    final host = e.requestOptions.uri.host;
+    return host == 'localhost' || host == '127.0.0.1' || host == '::1';
+  }
+
   Future<void> _loadUsers() async {
+    // An explicit load (first build, Retry) starts a fresh wait window.
+    _stopServiceWait();
     setState(() {
       _loadingUsers = true;
       _usersError = null;
     });
+    await _attemptLoadUsers();
+  }
+
+  Future<void> _attemptLoadUsers() async {
     try {
       final apiClient = ref.read(apiClientProvider);
       final response = await apiClient.dio.get('/api/v1/auth/login-users');
@@ -55,16 +98,92 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           .map((u) => UserListItem.fromJson(u as Map<String, dynamic>))
           .where((u) => u.isActive)
           .toList();
+      if (!mounted) return;
+      _stopServiceWait();
       setState(() {
         _users = items;
         _loadingUsers = false;
+        _usersError = null;
       });
     } on DioException catch (e) {
+      if (!mounted) return;
+      if (_isLocalBackendUnreachable(e)) {
+        _waitForLocalService();
+        return;
+      }
       setState(() {
         _loadingUsers = false;
+        _waitingForService = false;
         _usersError = _loadUsersErrorMessage(e);
       });
     }
+  }
+
+  /// Show the "starting the service" state and schedule the next probe.
+  ///
+  /// One absolute deadline, one timer: an attempt that takes longer than the
+  /// interval simply schedules the next one after it returns, and the budget is
+  /// never extended by activity. When the budget is spent the screen falls back
+  /// to the existing error + Retry, so an operator is never left on a spinner
+  /// that can never finish.
+  void _waitForLocalService() {
+    final loc = ref.read(localeProvider).flutterLocale.languageCode;
+
+    if (_serviceWaitRemaining <= Duration.zero) {
+      _serviceRetryTimer?.cancel();
+      _serviceRetryTimer = null;
+      _waitingForService = false;
+      _serviceWaitRemaining = kLocalServiceWaitTimeout;
+      setState(() {
+        _loadingUsers = false;
+        _usersError = AppStrings.t('network_error_retry', loc);
+      });
+      return;
+    }
+
+    setState(() {
+      _loadingUsers = true;
+      _waitingForService = true;
+      _usersError = null;
+    });
+    _serviceRetryTimer?.cancel();
+    final delay = _serviceWaitRemaining < kLocalServiceRetryInterval
+        ? _serviceWaitRemaining
+        : kLocalServiceRetryInterval;
+    _serviceWaitRemaining -= delay;
+    _serviceRetryTimer = Timer(delay, _retryWhileWaiting);
+  }
+
+  /// One automatic probe.
+  ///
+  /// The endpoint is re-resolved in parallel, not before the probe: the
+  /// launcher rewrites `supermarket_endpoint.json` when it starts, so a client
+  /// booted before the backend can hold a dead boot-time address (the same
+  /// reason Retry re-resolves, §23.3) — but that resolution touches the file
+  /// system, and it must never be able to stall the 2 s cadence. A failed or
+  /// slow lookup simply leaves the current address for this attempt.
+  void _retryWhileWaiting() {
+    if (!mounted || !_waitingForService) return;
+    unawaited(_refreshEndpointForRetry());
+    unawaited(_attemptLoadUsers());
+  }
+
+  Future<void> _refreshEndpointForRetry() async {
+    try {
+      final link = await readServerLink();
+      if (!link.isPaired) {
+        ref.read(apiClientProvider).setBaseUrl(await initialBaseUrl());
+      }
+    } catch (_) {
+      // Best-effort: the probe reports the real connection state.
+    }
+  }
+
+  void _stopServiceWait() {
+    _serviceRetryTimer?.cancel();
+    _serviceRetryTimer = null;
+    _serviceWaitRemaining = kLocalServiceWaitTimeout;
+    _waitingForService = false;
   }
 
   /// Retry must do more than re-issue the same request against an address
@@ -226,7 +345,25 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     style: theme.textTheme.headlineLarge,
                   ),
                   const SizedBox(height: 32),
-                  if (_loadingUsers) ...[
+                  if (_loadingUsers && _waitingForService) ...[
+                    // The local service is starting (QW-01/F-02): say so
+                    // instead of the misleading "connection error", and keep
+                    // probing until it answers or the window runs out.
+                    const CircularProgressIndicator(
+                      key: Key('login-service-wait-spinner'),
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      AppStrings.t('service_starting', loc),
+                      key: const Key('login-service-wait'),
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.onSurface.withValues(
+                          alpha: 0.6,
+                        ),
+                      ),
+                    ),
+                  ] else if (_loadingUsers) ...[
                     const CircularProgressIndicator(),
                     const SizedBox(height: 16),
                     Text(
@@ -244,6 +381,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     ),
                     const SizedBox(height: 16),
                     ElevatedButton(
+                      key: const Key('login-retry-button'),
                       onPressed: _loadUsersAfterRecovery,
                       child: Text(AppStrings.t('retry', loc)),
                     ),

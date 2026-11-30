@@ -73,6 +73,21 @@ $DataSubdirs = @('config', 'license', 'data', 'backups', 'logs', 'installers')
 #: Never touched: PostgreSQL owns these ACLs (initdb / pg_ctl set them).
 $SkippedSubdirs = @('postgres')
 
+#: Directories whose files are NOT re-ACLed file by file by app.core.acl.
+#: A file left behind by an install that ran the backend as LocalSystem can
+#: carry a PROTECTED DACL (the pre-R5 installer ran
+#: `icacls <data root> /inheritance:r /T`), and a new inheritable grant on the
+#: parent directory does NOT reach such a child.  Measured 2026-11-29 under
+#: S-1-5-20 with the NetworkService harness: after this script plus the
+#: installer's per-file pass, license\trial.state, license\hmac.key,
+#: backups\*.bak and data\server_id were still PermissionError for the
+#: service - i.e. the trial state could not be saved after the upgrade.
+#: Re-enabling inheritance (existing explicit ACEs are kept, the data root's
+#: grants are re-attached) repairs them.  `config` and `logs` are excluded on
+#: purpose: app.core.acl sets those files individually, with a read-only
+#: contract for the credentials.
+$InheritanceRepairDirs = @('license', 'backups', 'data', 'installers')
+
 function Resolve-AccountSid {
     param([string]$Name)
     if ($Name -match '^S-1-\d+(-\d+)+$') { return "*$Name" }
@@ -139,6 +154,22 @@ foreach ($name in $DataSubdirs) {
     Invoke-Icacls @($dir, '/grant', "${SID_SYSTEM}:(OI)(CI)F")
     Invoke-Icacls @($dir, '/grant', "${SID_ADMINISTRATORS}:(OI)(CI)F")
     Invoke-Icacls @($dir, '/grant', "${accountSid}:(OI)(CI)M")
+}
+
+# Upgrade repair: re-attach the data root's inheritable grants to files an
+# older install created with a protected DACL.  /inheritance:e keeps every
+# existing explicit ACE and adds the inherited ones; /C keeps one locked file
+# from stopping the install (reported, not fatal).
+foreach ($name in $InheritanceRepairDirs) {
+    $dir = Join-Path $resolvedData $name
+    if (-not (Test-Path -LiteralPath $dir)) { continue }
+    & icacls $dir /T /C /Q /inheritance:e | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning "icacls /inheritance:e on '$dir' reported exit $LASTEXITCODE (locked file?); files that were already inheriting are unaffected"
+    }
+    else {
+        Write-Host "Re-attached inherited grants : $dir"
+    }
 }
 
 # Installation tree: read + execute only, never write.  This one IS

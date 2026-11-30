@@ -4,8 +4,8 @@ The service is **not installed** by R2 (no installer phase yet), so these
 tests pin the contract the installer will consume:
 
 * absolute paths everywhere (the SCM may start the service from any CWD);
-* automatic, delayed start with a controlled failure/restart policy and
-  a graceful ``stoptimeout`` window;
+* automatic (NOT delayed) start with a controlled failure/restart policy
+  and a graceful ``stoptimeout`` window;
 * log redirection into ``<DATA_DIR>\\logs`` with size-based retention;
 * a documented low-privilege service account and **no** credentials in
   the XML;
@@ -28,12 +28,6 @@ WINSW_DIR = BACKEND_ROOT / "winsw"
 XML_PATH = WINSW_DIR / "SupermarketProBackend.xml"
 ACL_PATH = WINSW_DIR / "grant_data_dir_acl.ps1"
 README_PATH = WINSW_DIR / "README.md"
-
-#: Accounts the service may run as — never LocalSystem.
-ALLOWED_ACCOUNTS = {
-    r"NT AUTHORITY\NetworkService",
-    r"NT AUTHORITY\LocalService",
-}
 
 _ABSOLUTE = re.compile(r"^[A-Za-z]:\\")
 
@@ -119,9 +113,18 @@ def test_no_credentials_are_stored_in_the_xml(service_xml, xml_text):
 # ---------------------------------------------------------------------------
 
 
-def test_automatic_delayed_start(service_xml):
+def test_automatic_start_without_the_delayed_flag(service_xml, xml_text):
+    """QW-05 / F-01: delayed auto-start cost 3 m 57 s on a real boot.
+
+    ``sc qc`` reported ``AUTO_START (DELAYED)`` for this template, so the
+    backend could not be reachable for the first ~4 minutes of every boot.
+    The service must be plain Automatic: no ``<delayedAutoStart>`` element at
+    all (WinSW renders the SCM start type from it, and an explicit ``false``
+    would only reintroduce the flag as configuration).
+    """
     assert _text(service_xml, "startmode").lower() == "automatic"
-    assert _text(service_xml, "delayedAutoStart").lower() == "true"
+    assert service_xml.find("delayedAutoStart") is None
+    assert "delayedAutoStart" not in xml_text
 
 
 def test_graceful_stop_window(service_xml):
@@ -179,17 +182,38 @@ def test_log_redirection_is_under_the_data_root(service_xml):
     assert keep is not None and int(keep.text) > 0
 
 
-def test_low_privilege_service_account(service_xml):
+def test_service_account_uses_the_element_names_winsw_v2_parses(service_xml):
+    """F-09: ``<username>`` is a WinSW **v3** element.
+
+    The shipped wrapper is 2.12.0 and its XML schema string is
+    ``serviceaccount.domain.user.password.allowservicelogon``.  The previous
+    block said ``<username>NT AUTHORITY\\NetworkService</username>``, WinSW
+    dropped the unknown child without a word, ``HasServiceAccount()`` stayed
+    false and ``CreateService`` registered the service as LocalSystem —
+    ``sc qc`` showed ``SERVICE_START_NAME : LocalSystem`` on a real install.
+    """
     account = service_xml.find("serviceaccount")
-    assert account is not None
-    username = account.find("username")
-    assert username is not None
-    value = username.text.strip()
-    assert value in ALLOWED_ACCOUNTS, value
-    assert "system" not in value.lower()
+    assert account is not None, "the template must declare NetworkService"
+    domain = account.find("domain")
+    user = account.find("user")
+    assert domain is not None and domain.text.strip() == "NT AUTHORITY"
+    assert user is not None and user.text.strip() == "NetworkService"
+    # v3-only spelling: WinSW 2.12.0 ignores it, so it must never come back.
+    assert account.find("username") is None
+    # Built-in account: no password, and no LSA write at install time.
+    assert account.find("password") is None
+    assert account.find("allowservicelogon") is None
 
 
-def test_account_is_documented_in_the_readme():
+def test_service_account_switch_is_documented(xml_text):
+    """The LocalSystem fallback must stay a one-line, documented switch."""
+    assert "render_service_xml.ps1 -ServiceAccount" in xml_text
+    render = (WINSW_DIR / "render_service_xml.ps1").read_text(encoding="utf-8")
+    assert "ValidateSet('NetworkService', 'LocalSystem')" in render
+    assert "ServiceAccount" in render
+
+
+def test_account_decision_is_documented_in_the_readme():
     assert README_PATH.is_file(), "winsw/README.md is missing"
     readme = README_PATH.read_text(encoding="utf-8")
     assert "NetworkService" in readme

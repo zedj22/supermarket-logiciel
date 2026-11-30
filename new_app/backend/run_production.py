@@ -57,6 +57,7 @@ import os
 import signal
 import subprocess
 import sys
+import time
 import uuid
 from pathlib import Path
 from typing import Any
@@ -78,6 +79,18 @@ EXIT_CONFIG_INVALID = 4
 EXIT_PORT_IN_USE = 5
 
 APP_TARGET = "app.main:app"
+
+#: F-07: PostgreSQL is ordered with a real ``<depend>`` and was already up
+#: 3 m 35 s before the socket in the measured boot, but a service dependency
+#: only orders *start*, not *readiness* — and a reused/customer-owned server
+#: may be starting slowly.  The launcher therefore retries the first database
+#: connection with backoff for at most this long, logging every attempt.  It is
+#: deliberately bounded and non-fatal: an unreachable database must surface as
+#: ``/health/ready`` 503 (and in the log), never as a service that will not
+#: start and burns a WinSW restart.
+DB_WAIT_TIMEOUT_SECONDS = 120.0
+DB_WAIT_MAX_DELAY_SECONDS = 15.0
+DB_CONNECT_TIMEOUT_SECONDS = 5
 
 #: Descriptor file name shared with the Flutter client
 #: (``lib/features/devices/device_identity.dart``).
@@ -209,6 +222,52 @@ def build_runtime_report(
     }
 
 
+class _StartupPhases:
+    """Wall-clock marks for the pre-uvicorn phase (F-05).
+
+    The measured boot spent 12.97 s between the wrapper's first log line and
+    ``production_start`` with no internal breakdown at all, so a slow secrets
+    pass, a slow ``Settings`` import and a slow ACL pass were
+    indistinguishable.  Marks are recorded from the first line of ``main`` and
+    flushed through the application logger once it exists (before that there
+    is no logger to write to).
+    """
+
+    def __init__(self) -> None:
+        self._started = time.perf_counter()
+        self._last = self._started
+        self._pending: list[dict[str, object]] = []
+
+    def mark(self, phase: str) -> None:
+        now = time.perf_counter()
+        self._pending.append(
+            {"phase": phase, "ms": round((now - self._last) * 1000, 1)}
+        )
+        self._last = now
+
+    @property
+    def elapsed_ms(self) -> float:
+        return round((time.perf_counter() - self._started) * 1000, 1)
+
+    def flush(self, logger: Any) -> None:
+        """Log every mark recorded since the previous flush, then forget it.
+
+        ONE event carrying the whole breakdown, not one event per phase: the
+        log stays readable, and a supervisor that captures the wrapper's
+        stdout into a small pipe is not filled by startup chatter (WinSW
+        redirects it to a file, but a test harness or `sc start` console does
+        not drain it).
+        """
+        pending, self._pending = self._pending, []
+        if not pending:
+            return
+        logger.info(
+            "startup_phases",
+            phases={entry["phase"]: entry["ms"] for entry in pending},
+            elapsed_ms=self.elapsed_ms,
+        )
+
+
 def _prepare_environment(data_dir: Path) -> None:
     """Environment + CWD that must be in place before any app import."""
     os.environ["DATA_DIR"] = str(data_dir)
@@ -252,25 +311,166 @@ def _unreadable_hint(path: Path, exc: BaseException) -> str:
     )
 
 
-def _harden_config_acls(data_dir: Path) -> None:
+def _harden_config_acls(data_dir: Path) -> str:
     """Best-effort explicit DACLs for this install's config files.
 
     The installer applies them before the service starts; repeating the
     pass here covers files this process creates (first-run secrets) and
     reports anything still wrong.  Never fatal: without WRITE_DAC the
     installer's ACLs stand and the service keeps running.
+
+    QW-04: ``harden_data_dir`` rewrites every object with its own ``icacls``
+    spawn (13 on a normal install, 9-16 ms each).  When the DACLs already
+    match the contract — the overwhelmingly common case after the installer
+    ran — the whole pass is redundant, so the contract is checked in-process
+    first (``app.core.acl_state``, no process) and nothing is rewritten.  The
+    substitution happens *before* the ACL contract, never instead of it: any
+    doubt in the check returns to the normal ``icacls`` pass.
+
+    Returns the phase outcome for the startup log: ``skipped`` (nothing to
+    do), ``applied``, ``partial`` (some objects could not be rewritten; their
+    DACL is still the one the installer set) or ``failed``.
     """
     if os.name != "nt":
-        return
+        return "not_windows"
     try:
-        from app.core import acl
-
-        report = acl.harden_data_dir(data_dir)
+        from app.core import acl, acl_state
     except Exception as exc:  # noqa: BLE001 - diagnostics must never stop us
         print(f"warning: could not apply config ACLs: {exc}", file=sys.stderr)
-        return
-    for problem in report.problems:
+        return "failed"
+
+    try:
+        pending = acl_state.targets_needing_acl(data_dir)
+    except Exception as exc:  # noqa: BLE001 - a failed check means "no skip"
+        print(f"warning: could not read the current DACLs: {exc}", file=sys.stderr)
+        pending = None
+
+    if pending is not None and not pending:
+        return "skipped"
+
+    problems: list[str] = []
+    applied = 0
+    if pending is None:
+        # Verification impossible: fall back to the whole contract, exactly as
+        # the installer does it.
+        try:
+            report = acl.harden_data_dir(data_dir)
+        except Exception as exc:  # noqa: BLE001 - never fatal
+            print(f"warning: could not apply config ACLs: {exc}", file=sys.stderr)
+            return "failed"
+        problems = list(report.problems)
+        applied = len(report.applied)
+    else:
+        # Only the objects that really differ.  A file this process does not
+        # own (e.g. config\.env, set by the installer) is left alone: its DACL
+        # is the installer's contract and rewriting it is an access-denied
+        # warning on every boot, not a fix.
+        for path, spec in pending:
+            try:
+                acl.apply_spec(path, spec)
+            except Exception as exc:  # noqa: BLE001 - reported, never fatal
+                problems.append(f"{path}: {exc}")
+            else:
+                applied += 1
+
+    for problem in problems:
         print(f"warning: config ACL: {problem}", file=sys.stderr)
+    if problems:
+        return "partial" if applied else "failed"
+    return "applied"
+
+
+def _start_database_warmup(logger: Any) -> None:
+    """Run the bounded DB retry in the background, never before the socket.
+
+    The side effect that matters is PostgreSQL reaching "accepting
+    connections"; blocking the listener for two minutes to watch it would undo
+    the whole point of the earlier start (a client that cannot open a socket
+    shows the starting state, while a bound socket answers /health/ready with
+    503 and is diagnosable).  So the retry runs beside uvicorn: it logs every
+    attempt, gives up quietly after the budget, and dies with the process.
+    """
+    import threading
+
+    thread = threading.Thread(
+        target=_wait_for_database,
+        args=(logger,),
+        name="db-warmup",
+        daemon=True,
+    )
+    thread.start()
+
+
+def _wait_for_database(
+    logger: Any,
+    *,
+    timeout: float = DB_WAIT_TIMEOUT_SECONDS,
+    sleep=time.sleep,
+) -> bool:
+    """Retry the first database connection with backoff (<= ~120 s).
+
+    Logs one ``database_wait_retry`` line per attempt (never the DSN — it
+    carries the password) and ``database_ready`` on success.  Returns True
+    when a connection was established.  Non-fatal by contract: when the
+    database never answers the server still starts and ``/health/ready``
+    reports 503, which is diagnosable; refusing to start would only produce a
+    crash loop that says nothing about PostgreSQL.
+    """
+    url = (os.environ.get("DATABASE_URL") or "").strip()
+    if not url.lower().startswith(("postgres://", "postgresql://")):
+        logger.info("database_wait_skipped", reason="not_postgresql")
+        return False
+
+    deadline = time.monotonic() + timeout
+    started_all = time.monotonic()
+    delay = 1.0
+    attempts = 0
+    while True:
+        attempts += 1
+        started = time.perf_counter()
+        try:
+            import psycopg2
+
+            connection = psycopg2.connect(
+                url, connect_timeout=DB_CONNECT_TIMEOUT_SECONDS
+            )
+            try:
+                connection.close()
+            except Exception:  # noqa: BLE001 - the connect already proved it
+                pass
+            logger.info(
+                "database_ready",
+                attempts=attempts,
+                waited_ms=round((time.monotonic() - started_all) * 1000),
+            )
+            return True
+        except Exception as exc:  # noqa: BLE001 - any driver error retries
+            remaining = deadline - time.monotonic()
+            duration_ms = round((time.perf_counter() - started) * 1000, 1)
+            if remaining <= 0:
+                logger.warning(
+                    "database_unavailable",
+                    attempts=attempts,
+                    waited_ms=round(timeout * 1000),
+                    duration_ms=duration_ms,
+                    error_type=exc.__class__.__name__,
+                    error=str(exc),
+                    hint=(
+                        "the API starts anyway; /api/v1/health/ready reports "
+                        "503 until PostgreSQL accepts connections"
+                    ),
+                )
+                return False
+            wait = min(delay, remaining)
+            logger.warning(
+                "database_wait_retry",
+                attempt=attempts,
+                duration_ms=duration_ms,
+                error_type=exc.__class__.__name__,
+                retry_in_s=round(wait, 1),
+            )
+            sleep(wait)
+            delay = min(delay * 2, DB_WAIT_MAX_DELAY_SECONDS)
 
 
 def _database_url_with_password(base_url: str, password: str) -> str | None:
@@ -439,6 +639,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
+    # F-05: every phase below is timed; the marks are flushed through the
+    # application logger as soon as it exists, so "12.97 s before uvicorn"
+    # becomes a list of named durations instead of one unexplained number.
+    phases = _StartupPhases()
+    phases.mark("launcher_import")
+
     data_dir = resolve_data_dir()
     if data_dir is None:
         return EXIT_USAGE
@@ -460,6 +666,7 @@ def main(argv: list[str] | None = None) -> int:
             f"{_account_name()}: {exc}",
             EXIT_CONFIG_INVALID,
         )
+    phases.mark("env_file")
 
     _prepare_environment(data_dir)
 
@@ -479,6 +686,7 @@ def main(argv: list[str] | None = None) -> int:
         # (None when the file does not exist yet; SecretsError when it is
         # unusable — fail closed, the file is left untouched).
         database_password = load_database_password(data_dir)
+        phases.mark("secrets")
     except SecretsError as exc:
         cause = exc.__cause__ or exc.__context__
         message = str(exc)
@@ -495,6 +703,7 @@ def main(argv: list[str] | None = None) -> int:
     # application secrets, so env-over-dotenv precedence applies.
     database_url_source = _publish_database_url(env_file, database_password)
     database_env_path = database_env_file(data_dir)
+    phases.mark("database_url")
 
     try:
         from app.core.config import (
@@ -507,6 +716,7 @@ def main(argv: list[str] | None = None) -> int:
             f"configuration could not be loaded ({exc.__class__.__name__}): {exc}",
             EXIT_CONFIG_INVALID,
         )
+    phases.mark("settings_import")
 
     # C-2 (Phase 0-A): the production launcher pins the production trust
     # profile explicitly.  `Settings` already refuses `APP_ENV=production` with
@@ -567,12 +777,24 @@ def main(argv: list[str] | None = None) -> int:
 
     # Serving: make sure the files this process needs carry an explicit
     # DACL (the installer applied them before starting the service).
-    _harden_config_acls(data_dir)
+    acl_outcome = _harden_config_acls(data_dir)
+    phases.mark("acl")
 
     setup_logging(settings.LOG_LEVEL)
     import structlog
 
     logger = structlog.get_logger("run_production")
+
+    # The first flush happens now: everything up to here ran without a
+    # logger, exactly the stretch F-05 could not break down.
+    phases.mark("logging")
+    phases.flush(logger)
+    logger.info("acl_contract", outcome=acl_outcome)
+
+    # QW-07 / F-07: retry the first database connection with backoff, in the
+    # background so the port opens immediately.
+    _start_database_warmup(logger)
+    phases.mark("database_warmup")
 
     endpoint_result = _publish_local_endpoint(settings)
     for path in endpoint_result["written"]:
@@ -581,6 +803,8 @@ def main(argv: list[str] | None = None) -> int:
         logger.warning("local_endpoint_publish_warning", note=note)
     for path in endpoint_result["failed"]:
         logger.warning("local_endpoint_publish_failed", path=path)
+
+    phases.mark("endpoint_publish")
 
     logger.info(
         "production_start",
@@ -597,9 +821,11 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     install_signal_handlers()
+    phases.mark("signal_handlers")
 
     # P5 — refuse to start on a busy port with a typed failure.
     conflict = _probe_port(settings.HOST, int(settings.PORT))
+    phases.mark("port_probe")
     if conflict is not None and (
         getattr(conflict, "errno", None) not in (48, 98, 10048)
     ):
@@ -643,6 +869,9 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         import uvicorn
+
+        phases.mark("uvicorn_import")
+        phases.flush(logger)
 
         uvicorn.run(**uvicorn_kwargs)
     except KeyboardInterrupt:

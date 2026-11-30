@@ -266,6 +266,7 @@ class AppStrings {
     'network_error_retry': 'خطأ في الاتصال، يرجى المحاولة مجدداً',
     'service_unreachable':
         'خدمة البرنامج لا تعمل على هذا الجهاز. تأكد من تشغيل خدمة "Klick POS Backend" (services.msc) أو أعد تشغيل الجهاز ثم حاول مجدداً.',
+    'service_starting': 'جارٍ تشغيل خدمة Klick POS، يرجى الانتظار…',
     'api_error_retry': 'خطأ في الخادم، يرجى المحاولة مجدداً',
     'validation_error': 'خطأ في التحقق من البيانات',
     // Auth - User management
@@ -2106,6 +2107,8 @@ class AppStrings {
     'network_error_retry': 'Erreur réseau, veuillez réessayer',
     'service_unreachable':
         'Le service Klick POS ne répond pas sur cet ordinateur. Démarrez le service « Klick POS Backend » (services.msc) ou redémarrez le PC, puis réessayez.',
+    'service_starting':
+        'Démarrage du service Klick POS, veuillez patienter…',
     'api_error_retry': 'Erreur du serveur, veuillez réessayer',
     'validation_error': 'Erreur de validation',
     // Auth - User management
@@ -4002,6 +4005,7 @@ class AppStrings {
     'network_error_retry': 'Network error, please try again',
     'service_unreachable':
         'The Klick POS service is not running on this computer. Start the "Klick POS Backend" service (services.msc) or restart the PC, then try again.',
+    'service_starting': 'Starting Klick POS service, please wait…',
     'api_error_retry': 'Server error, please try again',
     'validation_error': 'Validation error',
     // Auth - User management

@@ -914,3 +914,123 @@ because no file they cover changed in this pass.
 * The build is unsigned; SmartScreen will still warn.
 * The obsolete `SupermarketPro-Setup.exe` and the accepted `f66dd177…` build
   remain side by side in `D:\R5Isolation\build`.
+
+
+## R8 — Startup-delay remediation (QW-01…QW-09 / F-01…F-13) + F-09 service account, rebuilt installer (2026-11-29)
+
+### 1. Deliverable
+
+| | |
+|---|---|
+| File | `D:\R5Isolation\build\KlickPOS-Setup.exe` |
+| Size | **529,621,942 bytes** (505.1 MiB) |
+| SHA-256 | **`be86c7d3c71898f9f68baac90b40c90113fff10dbb3754e24a98c8f3c59e04e9`** |
+| Signed | **No** — no certificate configured (`SUPERMARKET_SIGN_PFX` unset); SmartScreen will warn |
+| Version | **1.0.0** — unchanged |
+| Evidence | `D:\R5Isolation\build\build_evidence.log`, line `2026-11-29 14:00:23  mode=PRODUCTION exit=0 duration_ms=31774 bytes=529621942 sha256=be86c7d3…04e9 signed=false` |
+
+Supersedes the R7 `a601bab4…c14c10` (528,275,894 bytes). Staging:
+**3,091 files / 653.9 MB**, `STAGING_OK`, boundary OK (500 first-party files),
+offline install smoke OK, **241 precompiled `.pyc`**, `PAYLOAD_OK`,
+`RELEASE_OK`. The Flutter release build was re-run in full (no `-SkipFlutter`).
+
+### 2. What changed, and what was actually measured
+
+| Item | Change | Evidence (where it was measured) |
+|---|---|---|
+| QW-01 / F-01 | `setup.iss` no longer renders `<delayedAutoStart>`; `<startmode>Automatic</startmode>` | rendered XML asserted by executing `render_service_xml.ps1` (`test_startup_service_hardening.py`) |
+| QW-02 / F-03 | `stage_payload.ps1` runs `compileall --invalidation-mode unchecked-hash` with the shipped 3.13 interpreter; 241 `.pyc` staged and hash-verified | `import app.main`: **2268.8 → 2117.8 ms** (min of 3, installed 3.13.17 venv, warm disk) = **151 ms saved**; the field figure was 11.06 s **cold**, which was not re-measured |
+| QW-03 | **Deferred, deliberately** | `-X importtime` on the same tree: 1214 modules, 2153 ms total self. `reportlab` 120.6 + `openpyxl` 191.5 + `arabic_reshaper`/`bidi` 9.0 = **≈321 ms (15 %)** would need module-level imports moved into four service modules that tests patch by name — above the gain, below the risk bar for this pass |
+| QW-04 / F-05 | `app/core/acl_state.py` reads the DACL in-process (`GetNamedSecurityInfoW` + SDDL) and re-uses `acl.check_sddl`; the `icacls` pass now applies **only the objects that actually differ** | check **1.12 ms** for 5 objects (0.22 ms each, 50 runs) vs **53.6 ms** for one `apply_spec`; the launcher's `acl` phase went **100.2 → 56.8 ms** in the identity run (one genuine apply), and a start with nothing to do no longer spawns `icacls` at all |
+| QW-05 / F-02 | service re-rendered and re-registered on every install, upgrade included | `setup.iss` order asserted: `grant_data_dir_acl.ps1` and `winsw install` run after `winsw uninstall`, unconditionally |
+| QW-06 / F-06 | `-PgService` resolves the real service through WMI `Win32_Service WHERE ProcessId` (no localized text) and becomes a `<depend>` | renderer executed with `-PgService` → `<depend>postgresql-supermarketpro-18</depend>` |
+| QW-07 / F-07 | `connect_timeout=5` in the published DSN, `pool_timeout=10`, bounded DB retry (1→2→4…15 s, ≤120 s) that logs every attempt, in a **background thread** so the socket opens first; `/health/ready` is 503 until the DB answers | `test_database_env_handoff`, `test_health` (readiness 503), launcher tests |
+| QW-08 / F-05 | one `startup_phases` log event per flush; `acl_contract` outcome | identity run: 307 ms pre-uvicorn (`settings_import` 213, `acl` 57), served at 387 ms |
+| QW-09 | optional, **unchecked** Startup-folder task, no `Run` key | `[Tasks] autostart` present and unchecked by default; no `Run` entry written |
+| F-09 | NetworkService declared in the element names WinSW 2.12.0 parses (`<domain>` + `<user>`) | see §3 |
+| F-10 | `installer/collect_diagnostics.ps1` → staged as `Collect-KlickPosDiagnostics.ps1` | read-only; prints SCM/ACL/health/log-tail facts, no localized text |
+| F-11 | client wait state: 2 s retry, 180 s budget, `login-service-wait` | `login_service_wait_test.dart` + 4 existing widget suites: **33 passed** |
+
+Two defects were found **by running under the real identity**, not by review,
+and are fixed in this build:
+
+1. **The backend re-ACLed files it does not own.** `_harden_config_acls`
+   applied the whole contract on every start; as `NetworkService` it cannot
+   write the DACL of `config\.env` or `logs\` (owner: Administrators), so
+   every boot logged two `icacls … exit 5` warnings and `acl_contract: failed`.
+   It now applies only the objects whose DACL really differs.
+2. **Upgrade left LocalSystem-era files unusable.** After both upgrade ACL
+   steps, `license\trial.state`, `license\hmac.key`, `backups\*.bak` and
+   `data\server_id` were still `PermissionError` for `S-1-5-20` — the trial
+   state could not be saved after an upgrade. `grant_data_dir_acl.ps1` now
+   re-attaches inheritance (`icacls <dir> /T /C /Q /inheritance:e`) for
+   `license`, `backups`, `data`, `installers` — never `config`, `logs`,
+   `postgres` or the data root itself.
+
+A third, unrelated regression was fixed on the way: the new per-phase log
+lines filled the stdout pipe of the launcher test (which never drains it), so
+`test_graceful_shutdown_on_ctrl_break_exits_zero` stalled for 60 s. Phases are
+now one log event; the test passes in the suite (8.8 s for both files).
+
+### 3. F-09 — the account, exercised end to end
+
+Built and measured with throwaway backends (the same files the payload ships)
+started through a **scheduled task running as `NT AUTHORITY\NetworkService`**,
+against SQLite so no customer database was involved. Nothing was installed on
+this PC and no service was registered.
+
+| Check | Real result |
+|---|---|
+| `run_production.py --check` as `S-1-5-20` | **exit 0**, `app_env=production`, `data_dir`/`port`/`log_file` as configured |
+| short serve as `S-1-5-20` | `/health/live` **200**, `/health/ready` **200**, `trial_state_ready`, `Application startup complete` |
+| files the service created | `config\secrets.env` (362 B), `config\supermarket_endpoint.json`, `logs\backend.log`, `license\hmac.key`, `license\trial.state` — all owned by `NT AUTHORITY\NETWORK SERVICE` |
+| every runtime path, probed read **and** append as `S-1-5-20` | `config\.env`, `config\database.env`: read OK, append **denied by contract** (read-only credentials); `secrets.env`, `supermarket_endpoint.json`, `logs\backend.log`, `logs\install_steps.log`, `data\server_id`, `license\trial.state`, `license\hmac.key`, `backups\*.bak`, `backups\manifest.json`, `installers\*`: read **and** write **OK** |
+| DACL column (SDDL read in-process) | `.env`/`database.env` → `R` (FILE_GENERIC_READ); everything writable → `M`/`F` |
+| install tree (`C:\Program Files\Supermarket Pro`) | `backend\app\main.py`, `backend\app\core\__pycache__\acl.cpython-313.pyc`, `app\licensing\verification_keys.json`, `SupermarketProBackend.exe`, `winsw\grant_data_dir_acl.ps1`: **read OK**, never written |
+| `%TEMP%` of the identity | `C:\Windows\ServiceProfiles\NetworkService\…\Temp`: create/write/delete OK (`release_metadata.py` uses `tempfile`) |
+| upgrade path, before / after the script fix | before: 7/7 protected files `PermissionError`; after: every writable file read **and** write OK, credentials still read-only |
+
+Reverting the account change is **one line**: `#define ServiceAccountMode
+"LocalSystem"` in `installer/setup.iss` (the renderer then removes the whole
+`<serviceaccount>` block = WinSW's documented default, exactly what every
+pre-F-09 build ran as). No path, ACL or data change is needed on the way back,
+because both ACL scripts grant `S-1-5-18` Full control as well.
+
+One path in the brief cannot be granted, on purpose: the best-effort copy of
+`supermarket_endpoint.json` next to the app (`<install>\app\`) is **not
+writable** by `S-1-5-20` — the install tree is read-only by contract. That
+copy is best-effort by design (`run_production.py` logs
+`local_endpoint_publish_failed` and keeps serving); the descriptor the client
+actually reads is `<DATA_DIR>\config\supermarket_endpoint.json`, which the
+identity runs wrote successfully. Exports render in memory (no file), so there
+is no export directory to grant.
+
+Documented limits: if `config\secrets.env` exists but is corrupt, the service
+(read-only there by contract) exits 3 and an administrator must repair it; a
+PostgreSQL data directory is never re-ACLed by either script.
+
+### 4. Tests run
+
+| Suite | Result |
+|---|---|
+| `tests/unit` (whole tree) | **4011 passed, 1647 skipped, 22 failed** in 20 m 20 s; all 22 reproduced on a clean `HEAD` worktree (FastAPI `include_context` removal in `test_trial_lan_compat`/`test_phase16_devices`, PDF-layout tests, `test_config::test_settings_loads_defaults`, supplier-debt and setup-concurrency) — **no new failure** |
+| `test_startup_service_hardening`, `test_production_launcher` | **34 passed** (8.8 s) |
+| `test_health`, `test_database_env_handoff`, `test_service_winsw`, `test_installer_*`, `test_customer_package_boundary`, `test_data_paths` | passed (earlier in this pass) |
+| `flutter analyze --no-pub` | 3 issues, all pre-existing infos in files not touched (`sale_detail_dialog.dart`, `settings_screen.dart`) |
+| Flutter widget tests (`login_service_wait`, `login_screen`, `login_button`, `boot_reconnect`, `startup_splash`) | **33 passed** |
+| `stage_payload.ps1` → `verify_payload.ps1` | `STAGING_OK` + `PAYLOAD_OK` (3,091 files, 241 `.pyc`) |
+| `build_release.ps1 -IsolationRoot D:\R5Isolation -Mode Production` | **`RELEASE_OK`**, 529,621,942 bytes in 104.5 s |
+
+### 5. Not verified (acceptance is the operator's Windows Sandbox run)
+
+* The installer was **not executed** on this PC, by instruction. No service was
+  installed, so the `NetworkService` runs above used Task Scheduler, not the
+  SCM, and WinSW's own start/stop cycle was not exercised with the new account.
+* No real PostgreSQL was involved: the grace-period/`connect_timeout` paths were
+  unit-tested and compiled into the payload, and the identity runs used SQLite.
+* **No cold-boot measurement.** The bytecode saving (151 ms) was measured with
+  a warm disk; the field figure it targets (11.06 s) was cold. A reboot test on
+  the sandbox is the only honest confirmation of the end-to-end startup time.
+* QW-03 (lazy imports) was deferred with the numbers above; nothing was changed
+  for it.
+* The build is unsigned; SmartScreen will still warn.

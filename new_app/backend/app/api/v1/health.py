@@ -7,7 +7,7 @@ secrets, passwords, internal paths, or stack traces.
 from datetime import datetime, timezone
 
 import structlog
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response, status
 from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -78,10 +78,17 @@ async def liveness() -> LivenessResponse:
 
 
 @router.get("/health/ready", response_model=ReadinessResponse)
-async def readiness(db: Session = Depends(get_db)) -> ReadinessResponse:
-    """Readiness probe — indicates the application can serve requests.
+async def readiness(
+    response: Response, db: Session = Depends(get_db)
+) -> ReadinessResponse:
+    """Readiness probe — the application can serve requests only with a DB.
 
-    Checks database connectivity. Returns unhealthy if database is down.
+    F-07: readiness means "this API can answer", and every endpoint that
+    matters touches PostgreSQL.  A process that is up but cannot reach the
+    database is therefore **not ready**, and says so with HTTP 503 — an
+    installer self-check, a monitoring probe or the diagnostics script can
+    decide from the status code alone (`/health/live` remains the 200-only
+    "process is alive" probe).
 
     Returns:
         ReadinessResponse with status and database status.
@@ -93,9 +100,11 @@ async def readiness(db: Session = Depends(get_db)) -> ReadinessResponse:
         logger.error("readiness_check_db_failed", error=str(exc))
         db_status = "disconnected"
 
-    status = "ready" if db_status == "connected" else "not_ready"
+    ready = db_status == "connected"
+    if not ready:
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
 
     return ReadinessResponse(
-        status=status,
+        status="ready" if ready else "not_ready",
         database=db_status,
     )

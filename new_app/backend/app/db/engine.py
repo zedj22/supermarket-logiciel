@@ -21,6 +21,16 @@ from app.core.config import settings
 
 logger = structlog.get_logger(__name__)
 
+#: Seconds a request may wait for a pooled connection before failing loudly.
+#: Without it a stalled database queues every request behind a connect that
+#: never returns, and the desktop client can only time out (F-07).
+POOL_TIMEOUT_SECONDS = 10
+
+#: Seconds a single TCP connect/authentication attempt may take.  The
+#: installed DSN already carries ``?connect_timeout=5`` (setup.iss); this
+#: covers a hand-written ``DATABASE_URL`` that does not.
+CONNECT_TIMEOUT_SECONDS = 5
+
 
 def _log_sql_statement(statement: str) -> None:
     """Emit one development SQL statement (parameters deliberately absent)."""
@@ -54,12 +64,22 @@ def create_db_engine(database_url: str | None = None):
             echo=False,
         )
     else:
+        # F-07: a ``postgres.exe`` that is stopped, still starting or wedged
+        # must fail a request in seconds rather than park it in a connect that
+        # never completes.  The DSN from the installer already names a
+        # ``connect_timeout``; do not duplicate it there (libpq rejects the
+        # option twice in some builds), only supply the default when absent.
+        connect_args = {}
+        if "connect_timeout" not in url:
+            connect_args["connect_timeout"] = CONNECT_TIMEOUT_SECONDS
         engine = create_engine(
             url,
             pool_size=5,
             max_overflow=10,
             pool_pre_ping=True,
             pool_recycle=3600,
+            pool_timeout=POOL_TIMEOUT_SECONDS,
+            connect_args=connect_args,
             echo=False,
         )
 

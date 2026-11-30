@@ -42,11 +42,16 @@ C:\ProgramData\SupermarketPro.</description>
   <env name="APP_ENV" value="production"/>
   <env name="PYTHONDONTWRITEBYTECODE" value="1"/>
 
-  <!-- Start automatically after boot.  Delayed start gives PostgreSQL
-       (and the rest of the machine) a chance to come up first; the
-       backend itself never waits for the WAN. -->
+  <!-- Start as soon as the service controller can, i.e. plain Automatic.
+
+       Delayed start was measured on a real PC at 3 m 57 s between boot
+       and service start (STARTUP_DELAY_REPORT.md F-01) — a quarter of the
+       whole "connection error" window, during which nothing listens on
+       the port.  The backend needs no WAN and no database to *bind* its
+       socket: PostgreSQL is ordered with a real <depend> below and the
+       first DB connection is retried with backoff (run_production.py), so
+       the delayed start no longer buys anything. -->
   <startmode>Automatic</startmode>
-  <delayedAutoStart>true</delayedAutoStart>
 
   <!-- Graceful shutdown: WinSW first sends Ctrl+C, then waits up to 30 s
        for the process to exit on its own before terminating it.  The
@@ -77,29 +82,51 @@ C:\ProgramData\SupermarketPro.</description>
     <keepFiles>10</keepFiles>
   </log>
 
-  <!-- Dedicated low-privilege Windows account (explicitly documented,
-       no password stored in this file).  It receives Modify only on
-       C:\ProgramData\SupermarketPro via winsw\grant_data_dir_acl.ps1 and
-       read access to the installation tree — never LocalSystem.
+  <!-- Service account — in the element names WinSW 2.12.0 really parses.
 
-       NetworkService is a built-in account with a stable, well-known SID
-       (S-1-5-20): it needs no password, never expires, exists on every
-       Windows 10/11 install, and grant_data_dir_acl.ps1 resolves it by SID
-       so localized Windows names cannot break the grant.  A custom domain
-       or local account would require storing a credential (forbidden here)
-       or a gMSA (not available on a workgroup shop PC). -->
+       F-09 (STARTUP_DELAY_REPORT.md): this block used to read
+
+           <username>NT AUTHORITY\NetworkService</username>
+           <allowservicelogon>true</allowservicelogon>
+
+       and the service was still registered as LocalSystem
+       (`sc qc SupermarketProBackend` → SERVICE_START_NAME : LocalSystem).
+       Cause, read out of the shipped binary: WinSW 2.12.0's XML schema
+       string is `serviceaccount.domain.user.password.allowservicelogon` —
+       v2 parses <domain> + <user>, while <username> is a v3 element.  The
+       unknown child was dropped, HasServiceAccount() was false, and
+       CreateService() fell back to the LocalSystem default.  Silent, so no
+       error was ever reported at install time.
+
+       THE SINGLE SWITCH: render_service_xml.ps1 -ServiceAccount
+       (setup.iss passes {#ServiceAccountMode}).
+
+         NetworkService (shipped) → this block.
+         LocalSystem               → the element is removed, i.e. exactly the
+                                     WinSW default every earlier build ran
+                                     as.  Revert with one line in
+                                     setup.iss and a rebuild; no ACL, path or
+                                     data change is needed, because
+                                     grant_data_dir_acl.ps1 and acl.py
+                                     grant SYSTEM (S-1-5-18) Full as well.
+
+       A built-in account has no password, so the block declares none, and
+       allowservicelogon is left out too (NetworkService already holds
+       SeServiceLogonRight; adding it would run an LSA write at install for
+       no gain). -->
   <serviceaccount>
-    <username>NT AUTHORITY\NetworkService</username>
-    <allowservicelogon>true</allowservicelogon>
+    <domain>NT AUTHORITY</domain>
+    <user>NetworkService</user>
   </serviceaccount>
 
   <!-- PostgreSQL service dependency.
 
        Deliberately NOT hard-coded in this template: the PostgreSQL service
        name depends on what the installer found (a reused server may be any
-       major version, a dedicated install is `postgresql-x64-18`).
+       major version, a dedicated install is `postgresql-supermarketpro-18`).
        `render_service_xml.ps1 -PgService <name>` injects a real <depend>
-       into the rendered copy, and the installer calls it with the service
-       name returned by provisioning.  `delayedAutoStart` above still gives
-       PostgreSQL a head start when no dependency is injected. -->
+       into the rendered copy, and ProductionServiceRegister passes the name
+       it resolved (our own service, or the one whose ImagePath/port owns the
+       reused server).  With no <depend>, the launcher's own DB retry with
+       backoff (run_production.py) covers the ordering. -->
 </service>

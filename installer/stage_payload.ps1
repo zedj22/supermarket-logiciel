@@ -216,8 +216,37 @@ foreach ($strip in @('Doc', 'include', 'libs', (Join-Path 'Lib' 'test'))) {
 Write-Host '[stage] copying offline wheelhouse...'
 Copy-Tree $WHEELHOUSE (Join-Path $stageBackend 'wheelhouse')
 
+# ── F-03 / QW-02: precompiled first-party bytecode ─────────────────────────
+# The service runs with PYTHONDONTWRITEBYTECODE=1 (Program Files is read-only
+# by contract), so every start used to recompile 198 files / 2.27 MB in
+# memory: `import app.main` measured 11.06 s in the field.  The copy above
+# deliberately drops the repository's __pycache__ (it is 3.10 dev bytecode),
+# and this step generates bytecode with the SHIPPED 3.13 interpreter, in the
+# staged tree, before it is hashed and installed.
+#
+# `unchecked-hash` matters: timestamp bytecode is invalidated when Inno
+# Setup does not preserve the source mtime, and the service could never
+# rewrite it.  Hash-based pyc are used regardless of the file's timestamp.
+Write-Host '[stage] precompiling first-party bytecode (3.13, unchecked-hash)...'
+$compileTimer = [System.Diagnostics.Stopwatch]::StartNew()
+$stagePython = Join-Path $stageBackend 'python\python.exe'
+& $stagePython -m compileall -q --invalidation-mode unchecked-hash -j 0 `
+    (Join-Path $stageBackend 'app') (Join-Path $stageBackend 'migrations')
+if ($LASTEXITCODE -ne 0) { throw "compileall failed ($LASTEXITCODE)" }
+$compileTimer.Stop()
+$pycCount = @(Get-ChildItem -LiteralPath $stageBackend -Recurse -File -Filter '*.pyc' |
+    Where-Object { $_.FullName -notlike '*\python\*' }).Count
+if ($pycCount -eq 0) { throw 'compileall produced no bytecode' }
+Write-Host ("[stage] bytecode: {0} .pyc files in {1:n1}s" -f $pycCount, `
+    $compileTimer.Elapsed.TotalSeconds)
+
 Write-Host '[stage] staging WinSW wrapper + notices + PostgreSQL payloads...'
 Copy-One (Join-Path $VENDOR_DIR 'WinSW-x64-v2.12.0.exe') (Join-Path $OutDir 'SupermarketProBackend.exe')
+# Read-only support script shipped at the root of the install tree:
+# service states/start types, health/ready, last log lines, boot time and the
+# SCM event ids a technician needs during a support call.
+Copy-One (Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) 'collect_diagnostics.ps1') `
+    (Join-Path $OutDir 'Collect-KlickPosDiagnostics.ps1')
 Copy-One $NOTICES_SRC (Join-Path $stageVendor 'THIRD_PARTY_NOTICES.md')
 Copy-One $InnoLicenseFile (Join-Path $stageVendor 'innosetup-license.txt')
 $pgZipName = 'postgresql-18.6-5-windows-x64-binaries.zip'
@@ -283,6 +312,10 @@ foreach ($file in $firstParty) {
     if ($relPosix -in @('pyproject.toml', 'run_production.py', 'production.env.example',
                         'alembic.ini', 'requirements.lock.txt',
                         'installer_provision.py', 'installer_selfcheck.py')) { continue }
+    # F-03/QW-02: bytecode GENERATED above by compileall (never copied from the
+    # repository, which is why customer_package.json still forbids `*.pyc` /
+    # `__pycache__/` as *source* contents).  It is the shipped artefact now.
+    if ($relPosix -match '__pycache__/[^/]+\.pyc$') { continue }
     if (Test-Excluded $relPosix $manifest.must_exclude) {
         $violations += "must_exclude: backend/$relPosix"
     }
