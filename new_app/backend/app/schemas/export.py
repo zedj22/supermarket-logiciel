@@ -65,14 +65,15 @@ class ExportRequest(StrictBaseModel):
 
 
 class PrintRequest(StrictBaseModel):
-    """POST /api/v1/print — render sale / return as PDF bytes.
+    """POST /api/v1/print — render sale / return / purchase as PDF bytes.
 
-    ``purchase`` is intentionally NOT in the allowlist: purchase printing
-    is deferred out of Phase 15 (Step A scope), so an attempt is a
-    standard 422 VALIDATION_ERROR — never a render or a scope check.
+    All three documents share ONE renderer contract: the same ``paper``
+    (``80mm`` thermal / ``A4``), the same ``locale`` (ar/fr/en) and the
+    same PDF pipeline. The endpoint maps each type to its existing read
+    scope (see ``api/v1/print.py``).
     """
 
-    document_type: Literal["sale", "return"]
+    document_type: Literal["sale", "return", "purchase"]
     document_id: uuid.UUID
     paper: Literal["80mm", "A4"] = "80mm"
     locale: ExportLocale = "ar"

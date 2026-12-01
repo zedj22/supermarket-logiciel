@@ -4,12 +4,12 @@
 (80 mm receipt or A4). The permission is body-dependent and reuses
 existing scopes — no new scope was introduced:
 
-    sale   -> pos_sale
-    return -> pos_return
+    sale     -> pos_sale
+    return   -> pos_return
+    purchase -> purchase_view
 
-Purchase printing is deferred (Phase 15 Step A scope): ``document_type``
-is an allowlisted literal, so ``purchase`` is rejected with a 422
-VALIDATION_ERROR before any scope lookup or render.
+No new scope was introduced: printing a purchase is a read of a purchase
+invoice the user is already allowed to open.
 
 ``POST /api/v1/print/labels`` renders product price / barcode labels as
 one PDF batch (A4 sheet or 80 mm roll). It reuses the existing
@@ -38,6 +38,7 @@ router = APIRouter()
 _DOCUMENT_SCOPES = {
     "sale": PermissionScope.POS_SALE,
     "return": PermissionScope.POS_RETURN,
+    "purchase": PermissionScope.PURCHASE_VIEW,
 }
 
 
@@ -59,7 +60,7 @@ def _assert_scope(user: User, scope: PermissionScope) -> None:
 
 @router.post(
     "",
-    summary="Render a sale/return as PDF",
+    summary="Render a sale/return/purchase as PDF",
     tags=["print"],
     response_class=Response,
 )

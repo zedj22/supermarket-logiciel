@@ -10,7 +10,10 @@ JSON serialization emits decimal strings; Flutter parses money as strings
 - line_total      = quantity × unit_cost
 - subtotal        = Σ line_total
 - total           = subtotal − discount   (document discount only, no tax)
-- paid            = amount settled at receipt (cash/credit/partial)
+- paid            = amount settled at receipt (cash/credit/partial/overpaid)
+- remaining       = max(total − paid, 0)     (never negative)
+- overpayment     = max(paid − total, 0)     (informational only — never
+                                              posted to the supplier ledger)
 """
 
 from __future__ import annotations
@@ -34,6 +37,14 @@ class PurchaseLineRequest(StrictBaseModel):
     valuation: when present it asks the server to make that value the
     product's BASE catalog selling price once the document is received.
     NULL means "leave the catalog price untouched".
+
+    ``affects_inventory`` is the authoritative per-line stock switch.
+    TRUE (default, and the behaviour of every line created before the
+    column existed) makes receipt add the line's base quantity to stock
+    with its movement and PMP update. FALSE keeps the line in the invoice
+    — quantity, unit cost and line total still count in the totals, the
+    history and the payable — but receipt writes no stock movement and
+    changes no quantity, PMP, valuation or nominal cost.
     """
 
     product_id: uuid.UUID
@@ -42,6 +53,7 @@ class PurchaseLineRequest(StrictBaseModel):
     quantity: Decimal = Field(..., gt=0, le=QTY_MAX)
     unit_cost: Decimal = Field(..., ge=0, le=MONEY_MAX)
     selling_price: Decimal | None = Field(default=None, ge=0, le=MONEY_MAX)
+    affects_inventory: bool = True
 
 
 class PurchaseCreateRequest(StrictBaseModel):
@@ -58,12 +70,25 @@ class PurchaseCreateRequest(StrictBaseModel):
     ``supplier_id`` is OPTIONAL: omitting it (or sending null) records a
     purchase with no supplier — no placeholder row, no ledger payable.
     A supplied id must still reference an existing supplier.
+
+    ``paid`` may EXCEED ``total``. The invoice is settled with
+    ``min(paid, total)`` only: receipt books ``max(total - paid, 0)`` as
+    the payable (when enabled), and the excess is kept on the document for
+    display/audit WITHOUT posting any supplier advance, credit, payment or
+    other supplier ledger movement. ``remaining`` and ``overpayment`` are
+    derived, never stored.
+
+    ``registers_payable`` (default TRUE) is the explicit accounting choice
+    for the unpaid remainder: TRUE books it as a supplier payable at
+    receipt (the historical behaviour), FALSE registers no payable at all
+    while keeping the document's total/paid/remaining unchanged.
     """
 
     supplier_id: uuid.UUID | None = None
     lines: list[PurchaseLineRequest] = Field(..., min_length=1)
     discount: Decimal = Field(default=Decimal("0"), ge=0, le=MONEY_MAX)
     paid: Decimal = Field(default=Decimal("0"), ge=0, le=MONEY_MAX)
+    registers_payable: bool = True
     note: str | None = Field(default=None, max_length=2000)
     device_id: str | None = Field(default=None, max_length=100)
     client_request_id: str | None = Field(default=None, max_length=100)
@@ -96,6 +121,9 @@ class PurchaseUpdateRequest(StrictBaseModel):
     lines: list[PurchaseLineRequest] | None = Field(default=None, min_length=1)
     discount: Decimal | None = Field(default=None, ge=0, le=MONEY_MAX)
     paid: Decimal | None = Field(default=None, ge=0, le=MONEY_MAX)
+    # Absent = leave the accounting choice untouched; TRUE/FALSE replaces it.
+    # A draft may carry either value (nothing is posted before receipt).
+    registers_payable: bool | None = None
     note: str | None = Field(default=None, max_length=2000)
     device_id: str | None = Field(default=None, max_length=100)
 
@@ -119,6 +147,8 @@ class PurchaseLineResponse(StrictBaseModel):
     line_total: Decimal
     # Base catalog selling price requested with this line (NULL = none).
     selling_price: Decimal | None = None
+    # FALSE = financial-only line (recorded on the invoice, never stocked).
+    affects_inventory: bool = True
 
 
 class PurchaseResponse(StrictBaseModel):
@@ -136,6 +166,13 @@ class PurchaseResponse(StrictBaseModel):
     discount: Decimal
     total: Decimal
     paid: Decimal
+    # Derived (never stored): the unpaid balance and the excess paid over
+    # the total. Exactly one of them is non-zero at a time.
+    remaining: Decimal = Decimal("0")
+    overpayment: Decimal = Decimal("0")
+    # TRUE = the unpaid remainder was (or will be) booked as a supplier
+    # payable; FALSE = explicitly no payable for this document.
+    registers_payable: bool = True
     note: str | None = None
     device_id: str | None = None
     client_request_id: str | None = None
@@ -189,6 +226,10 @@ class PurchaseHistoryItem(StrictBaseModel):
     # purchase was entered without touching the catalog price, or when the
     # row predates the column — never invented).
     selling_price: Decimal | None = None
+    # FALSE = the line was recorded financially only (no stock movement at
+    # receipt). Rows that predate the column report TRUE: that is exactly
+    # what they did.
+    affects_inventory: bool = True
 
 
 class PurchaseHistoryResponse(StrictBaseModel):

@@ -914,7 +914,9 @@ def test_line_validation_errors(client, admin_headers, db):
     )
     assert discount_too_big[0] == 422
 
-    paid_too_big = _create_purchase(
+    # paid > total is NOT a validation error: the excess is an overpayment
+    # (supplier advance) booked at receipt, so the document is accepted.
+    paid_over_total = _create_purchase(
         client,
         admin_headers,
         _purchase_payload(
@@ -923,7 +925,11 @@ def test_line_validation_errors(client, admin_headers, db):
             paid="999",
         ),
     )
-    assert paid_too_big[0] == 422
+    assert paid_over_total[0] == 201, paid_over_total[1]
+    assert paid_over_total[1]["paid"] == "999.000"
+    assert paid_over_total[1]["total"] == "10.000"
+    assert paid_over_total[1]["remaining"] == "0.000"
+    assert paid_over_total[1]["overpayment"] == "989.000"
 
 
 def test_fractional_package_quantity_rejected_at_draft_time(

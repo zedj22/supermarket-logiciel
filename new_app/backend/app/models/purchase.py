@@ -13,7 +13,16 @@ Design principles:
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Numeric, String, Text, func
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Numeric,
+    String,
+    Text,
+    func,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import (
@@ -61,6 +70,17 @@ class Purchase(DocumentModel):
     discount: Mapped[float] = numeric_money(default=0, server_default="0")
     total: Mapped[float] = numeric_money()
     paid: Mapped[float] = numeric_money(default=0, server_default="0")
+    # Explicit accounting choice (migration 0044): TRUE (default, and the
+    # behaviour of every document created before the column existed) books
+    # the unpaid remainder as a supplier payable at receipt. FALSE keeps
+    # the invoice financially complete — total, paid and remaining stay
+    # exactly as entered — but registers NO supplier payable for it.
+    registers_payable: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=True,
+        server_default=text("true"),
+    )
     note: Mapped[str | None] = mapped_column(Text)
     device_id: Mapped[str | None] = mapped_column(String(100))
     purchase_date: Mapped[datetime] = mapped_column(
@@ -133,6 +153,18 @@ class PurchaseLine(Base, UUIDMixin, TimestampMixin):
     # "the operator did not touch the price" — the catalog is left alone.
     selling_price: Mapped[float | None] = mapped_column(
         Numeric(18, 3), nullable=True
+    )
+    # Per-line inventory switch (migration 0043). FALSE records the line
+    # FINANCIALLY only: its quantity, unit cost and line total stay in the
+    # invoice and the history, but receipt adds no stock, writes no stock
+    # movement, changes no PMP/valuation/packaging and rewrites no nominal
+    # cost — and cancellation reverses nothing for it. TRUE is the column
+    # default, so every line that predates 0043 keeps its old behaviour.
+    affects_inventory: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=True,
+        server_default=text("true"),
     )
 
     # Relationships

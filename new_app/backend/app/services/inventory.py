@@ -1005,6 +1005,15 @@ class InventoryService(BaseService):
 
         for plan in plans:
             line: PurchaseLine = plan["line"]
+            if not line.affects_inventory:
+                # Financial-only line (migration 0043): the invoice keeps its
+                # quantity, unit cost and line total — they are already in
+                # the header totals and the payable — but NOTHING reaches
+                # stock. No PURCHASE movement, no quantity change, no PMP
+                # update, no packaging change, no nominal-cost rewrite. This
+                # skip IS the enforcement: no other code path adds stock for
+                # a purchase line.
+                continue
             product: Product = plan["product"]
             qty_doc: Decimal = plan["qty_doc"]
             base_qty: Decimal = plan["base_qty"]
@@ -1139,6 +1148,15 @@ class InventoryService(BaseService):
 
         for plan in plans:
             line: PurchaseLine = plan["line"]
+            if not line.affects_inventory:
+                # Financial-only line (migration 0043): the invoice keeps its
+                # quantity, unit cost and line total — they are already in
+                # the header totals and the payable — but NOTHING reaches
+                # stock. No PURCHASE movement, no quantity change, no PMP
+                # update, no packaging change, no nominal-cost rewrite. This
+                # skip IS the enforcement: no other code path adds stock for
+                # a purchase line.
+                continue
             product: Product = plan["product"]
             qty_doc: Decimal = plan["qty_doc"]
             base_qty: Decimal = plan["base_qty"]

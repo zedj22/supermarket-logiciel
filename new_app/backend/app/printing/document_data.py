@@ -111,6 +111,8 @@ class HeaderBlock:
     device_id: str | None = None
     source_invoice: str | None = None
     supplier_name: str | None = None
+    #: Supplier phone from the supplier master (purchase documents only).
+    supplier_phone: str | None = None
 
 
 @dataclass
@@ -143,6 +145,9 @@ class LineItem:
     base_qty: str | None = None
     line_discount: str | None = None
     show_money: bool = True
+    #: Purchase lines only: TRUE = the line was added to stock at receipt,
+    #: FALSE = financial-only (invoice + payable, no stock movement).
+    affects_inventory: bool = True
 
 
 @dataclass
@@ -161,6 +166,13 @@ class TotalsBlock:
     amount_due: str | None = None
     loyalty_points_earned: str | None = None
     loyalty_cashback_earned: str | None = None
+    # Purchase settlement rows (None on every other document).
+    #: ``max(total − paid, 0)`` — never a negative amount.
+    remaining: str | None = None
+    #: ``max(paid − total, 0)`` — the supplier advance / credit.
+    overpayment: str | None = None
+    #: Localized paid status (unpaid / partially paid / fully paid / overpaid).
+    payment_status: str | None = None
 
 
 @dataclass
@@ -233,6 +245,8 @@ class DocumentNames:
 
     customer: str | None = None
     cashier: str | None = None
+    #: Supplier phone from the supplier master (purchases only).
+    supplier_phone: str | None = None
 
 
 def _line_kind(line) -> LineKind:  # noqa: ANN001 - sale/return line schema
@@ -517,6 +531,25 @@ def build_return_document(
     )
 
 
+def purchase_paid_status(paid: object, total: object) -> str:
+    """`unpaid` | `partial` | `paid` | `overpaid` for a purchase header.
+
+    Derived from the same two amounts the invoice stores — nothing else:
+    no cash movement and no payment row exists for a purchase. A total of
+    zero with a positive payment is an overpayment (the whole amount is an
+    advance), never a division.
+    """
+    paid_amount = _dec(paid)
+    total_amount = _dec(total)
+    if paid_amount <= 0:
+        return "unpaid"
+    if paid_amount > total_amount:
+        return "overpaid"
+    if paid_amount == total_amount:
+        return "paid"
+    return "partial"
+
+
 def build_purchase_document(
     purchase: PurchaseResponse,
     *,
@@ -524,6 +557,14 @@ def build_purchase_document(
     names: DocumentNames | None = None,
     generated_at: datetime | None = None,
 ) -> DocumentData:
+    """Internal purchase invoice (A4 or 80mm).
+
+    Everything printed is a document fact: the invoice total, the amount
+    actually paid, the remaining payable and the overpayment (supplier
+    advance). The unpaid remainder is NEVER shown as a negative amount.
+    A line's stock effect is stated per line, and a supplier-less invoice
+    prints the localized "No supplier" label instead of inventing a party.
+    """
     names = names or DocumentNames()
     lines = [
         LineItem(
@@ -541,32 +582,53 @@ def build_purchase_document(
             line_discount=None,
             line_total=format_money(line.line_total),
             show_money=True,
+            affects_inventory=bool(
+                getattr(line, "affects_inventory", True)
+            ),
         )
         for line in purchase.lines
     ]
 
     discount = _dec(purchase.discount)
+    paid = _dec(purchase.paid)
+    total = _dec(purchase.total)
+    remaining = total - paid
+    if remaining < 0:
+        remaining = Decimal("0")
+    overpayment = paid - total
+    if overpayment < 0:
+        overpayment = Decimal("0")
+    status = purchase_paid_status(paid, total)
     totals = TotalsBlock(
         subtotal=format_money(purchase.subtotal),
         total=format_money(purchase.total),
         invoice_discount=format_money(discount) if discount != 0 else None,
         paid=format_money(purchase.paid),
+        remaining=format_money(remaining),
+        overpayment=format_money(overpayment) if overpayment != 0 else None,
+        payment_status=label(f"paid_status_{status}", locale),
     )
 
+    supplier_name = _present(purchase.supplier_name) or label(
+        "no_supplier", locale
+    )
     header = HeaderBlock(
         document_number=purchase.invoice_number,
         document_title=label("doc_purchase", locale),
         occurred_at=format_datetime(purchase.purchase_date),
+        occurred_date=format_date(purchase.purchase_date),
+        occurred_time=format_time(purchase.purchase_date),
         status_label=_status_label(purchase.status, locale),
         device_id=purchase.device_id,
-        supplier_name=purchase.supplier_name,
+        supplier_name=supplier_name,
+        supplier_phone=_present(names.supplier_phone),
     )
 
     return DocumentData(
         store=_store_block(None),
         header=header,
         customer=None,
-        supplier=PartyBlock(label_key="supplier", name=purchase.supplier_name),
+        supplier=PartyBlock(label_key="supplier", name=supplier_name),
         cashier_name=names.cashier,
         lines=lines,
         totals=totals,

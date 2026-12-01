@@ -255,6 +255,13 @@ class _PurchaseHistoryDialogState
                 label: Text(AppStrings.t('recorded_selling_price', loc)),
                 numeric: true,
               ),
+              // Same flag the invoice carries: a line can be recorded on the
+              // document without having posted any stock movement.
+              DataColumn(
+                label: Text(
+                  AppStrings.t('purchase_history_affects_inventory', loc),
+                ),
+              ),
               DataColumn(label: Text(AppStrings.t('status', loc))),
             ],
             rows: [
@@ -309,6 +316,14 @@ class _PurchaseHistoryDialogState
                         entry.sellingPrice == null
                             ? '—'
                             : formatMoney(entry.sellingPrice!),
+                      ),
+                    ),
+                    DataCell(
+                      Text(
+                        AppStrings.t(
+                          entry.affectsInventory ? 'yes' : 'no',
+                          loc,
+                        ),
                       ),
                     ),
                     DataCell(

@@ -67,10 +67,15 @@ Future<ProductModel?> showProductFormDialog(
   BuildContext context, {
   ProductModel? product,
   String? barcode,
+  bool purchaseMode = false,
 }) {
   return showDialog<ProductModel>(
     context: context,
-    builder: (_) => ProductFormDialog(product: product, barcode: barcode),
+    builder: (_) => ProductFormDialog(
+      product: product,
+      barcode: barcode,
+      purchaseMode: purchaseMode,
+    ),
   );
 }
 
@@ -118,7 +123,19 @@ class ProductFormDialog extends ConsumerStatefulWidget {
   /// Create-mode barcode prefill — ignored when [product] is set.
   final String? barcode;
 
-  const ProductFormDialog({super.key, this.product, this.barcode});
+  /// Purchase quick-create mode (create only). Selling price, cost and
+  /// quantity may then be left empty: they are entered on the purchase
+  /// line instead. Every OTHER rule (name, barcodes, units, wholesale
+  /// pairing, expiry, image) is unchanged, and the normal catalog form
+  /// keeps its existing validations entirely.
+  final bool purchaseMode;
+
+  const ProductFormDialog({
+    super.key,
+    this.product,
+    this.barcode,
+    this.purchaseMode = false,
+  });
 
   @override
   ConsumerState<ProductFormDialog> createState() => _ProductFormDialogState();
@@ -558,8 +575,15 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
         extras.toSet().length != extras.length) {
       return AppStrings.t('barcode_invalid', loc);
     }
-    final price = num.tryParse(_price.text.trim());
-    if (price == null || price < 0) return '${AppStrings.t('price', loc)} ≥ 0';
+    // Purchase quick-create allows an empty selling price (the invoice line
+    // supplies it). Any value that IS entered must still be a valid amount.
+    final priceText = _price.text.trim();
+    if (!widget.purchaseMode || priceText.isNotEmpty) {
+      final price = num.tryParse(priceText);
+      if (price == null || price < 0) {
+        return '${AppStrings.t('price', loc)} ≥ 0';
+      }
+    }
     for (final pair in [
       ('cost', _cost.text),
       ('quantity', _quantity.text),
@@ -624,7 +648,11 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
         'barcodes': List<String>.of(_extraBarcodeValues),
       if (nonEmpty(_sku) != null) 'sku': nonEmpty(_sku),
       'unit': _unit,
-      'price': _price.text.trim(),
+      // Purchase mode omits an untouched price entirely: the API then keeps
+      // the catalog's "not configured" value (0) instead of a guessed price.
+      if (!widget.purchaseMode || _price.text.trim().isNotEmpty)
+        'price': _price.text.trim(),
+      if (widget.purchaseMode) 'create_mode': 'purchase',
       'cost': _cost.text.trim().isEmpty ? '0' : _cost.text.trim(),
       // Phase 17 pricing. Sent on create AND edit: null clears the field
       // (wholesale off / TVA 0), a value sets it. Omitting them on edit
@@ -635,7 +663,10 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
       // Stock is not a product field on edit (see the header comment):
       // including it would be dropped by the backend and report a false
       // success. Create still seeds the initial quantity atomically.
-      if (!_isEdit)
+      // Purchase mode: an empty quantity is simply not sent (the column
+      // defaults to 0). Catalog mode keeps sending the explicit zero.
+      if (!_isEdit &&
+          (!widget.purchaseMode || _quantity.text.trim().isNotEmpty))
         'quantity': _quantity.text.trim().isEmpty ? '0' : _quantity.text.trim(),
       'low_stock_threshold': _threshold.text.trim().isEmpty
           ? '5'
@@ -882,6 +913,24 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    if (widget.purchaseMode) ...[
+                      Container(
+                        key: const Key('product-purchase-mode-hint'),
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: theme.colorScheme.tertiary.withValues(
+                            alpha: 0.12,
+                          ),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          AppStrings.t('product_purchase_mode_hint', loc),
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
                     _sectionHeader(
                       theme,
                       AppStrings.t('product_information', loc),

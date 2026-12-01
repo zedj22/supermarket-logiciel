@@ -23,6 +23,7 @@ import '../../core/strings.dart';
 import '../../core/widgets/table_header.dart';
 import '../../l10n/locale_provider.dart';
 import '../auth/permission_helpers.dart';
+import 'bulk_purchase_dialog.dart';
 import 'purchase_detail_dialog.dart';
 import 'purchase_form_dialog.dart';
 import 'purchase_models.dart';
@@ -117,6 +118,15 @@ class _PurchasesScreenState extends ConsumerState<PurchasesScreen> {
     await showPurchaseFormDialog(context);
     // The notifier refreshes on success; a dismissed dialog changes
     // nothing — but re-sync anyway in case a lifecycle action ran.
+    if (!mounted) return;
+    ref.read(purchasesProvider.notifier).refresh();
+  }
+
+  /// Bulk purchase for products that already exist in the catalog: one
+  /// invoice, several products, per-line control over whether the quantity
+  /// reaches inventory.
+  Future<void> _addExistingProducts() async {
+    await showBulkPurchaseDialog(context);
     if (!mounted) return;
     ref.read(purchasesProvider.notifier).refresh();
   }
@@ -255,6 +265,18 @@ class _PurchasesScreenState extends ConsumerState<PurchasesScreen> {
                   onPressed: _add,
                   icon: const Icon(Icons.add),
                   label: Text(AppStrings.t('add_purchase', loc)),
+                ),
+              // Catalog-first products often have no supplier and no
+              // invoice at all; this builds one purchase for a whole
+              // selection of them.
+              if (canCreate)
+                OutlinedButton.icon(
+                  key: const Key('purchases-bulk-button'),
+                  onPressed: _addExistingProducts,
+                  icon: const Icon(Icons.playlist_add),
+                  label: Text(
+                    AppStrings.t('create_purchase_existing_products', loc),
+                  ),
                 ),
             ],
           ),

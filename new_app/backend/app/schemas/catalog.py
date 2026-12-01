@@ -13,7 +13,7 @@ from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 
 from app.models.enums import ProductUnit
 from app.schemas.common import StrictBaseModel
@@ -203,7 +203,13 @@ class ProductCreateRequest(StrictBaseModel):
         default=ProductUnit.PIECE.value,
         max_length=20,
     )
-    price: Decimal = Field(..., ge=0, max_digits=18, decimal_places=3)
+    # ``price`` is REQUIRED in the normal catalog flow and OPTIONAL only in
+    # the purchase quick-create mode (see ``create_mode``): a product being
+    # created from inside a purchase invoice has its selling price decided
+    # by the invoice, so demanding one there would force an invented number.
+    price: Decimal | None = Field(
+        default=None, ge=0, max_digits=18, decimal_places=3
+    )
     cost: Decimal = Field(default=Decimal("0"), ge=0, max_digits=18, decimal_places=3)
     quantity: Decimal = Field(
         default=Decimal("0"), ge=0, max_digits=18, decimal_places=3
@@ -235,6 +241,19 @@ class ProductCreateRequest(StrictBaseModel):
     barcodes: list[str] = Field(
         default_factory=list, max_length=PRODUCT_BARCODE_MAX_COUNT
     )
+    # SCOPED creation mode. ``catalog`` (default) keeps every existing rule
+    # — price required, quantity normalised. ``purchase`` is only used by
+    # the purchase workflow, where cost/selling price/quantity are entered
+    # on the invoice line instead: those fields may then be omitted. The
+    # stored values are the explicit "not configured" zeros; nothing is
+    # guessed, and all non-price validation still applies.
+    create_mode: Literal["catalog", "purchase"] = "catalog"
+
+    @model_validator(mode="after")
+    def price_required_outside_purchase(self) -> "ProductCreateRequest":
+        if self.price is None and self.create_mode != "purchase":
+            raise ValueError("price is required")
+        return self
 
     @field_validator("name")
     @classmethod

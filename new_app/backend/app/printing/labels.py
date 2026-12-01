@@ -292,6 +292,33 @@ LABELS: dict[str, tuple[str, str, str]] = {
     "no_data": ("لا توجد بيانات", "Aucune donnée", "No data"),
     "page": ("صفحة", "Page", "Page"),
     "supplier": ("المورد", "Fournisseur", "Supplier"),
+    # ---- purchase settlement / stock effect (purchase documents) ----
+    "no_supplier": ("بدون مورد", "Sans fournisseur", "No supplier"),
+    "remaining": ("المبلغ المتبقي", "Reste à payer", "Remaining payable"),
+    "overpayment": (
+        "دفعة مقدمة للمورد",
+        "Avance au fournisseur",
+        "Supplier advance",
+    ),
+    "payment_status": ("حالة الدفع", "Statut du paiement", "Payment status"),
+    "paid_status_unpaid": ("غير مدفوعة", "Non payée", "Unpaid"),
+    "paid_status_partial": (
+        "مدفوعة جزئيًا",
+        "Partiellement payée",
+        "Partially paid",
+    ),
+    "paid_status_paid": ("مدفوعة بالكامل", "Payée intégralement", "Fully paid"),
+    "paid_status_overpaid": (
+        "مدفوعة بأكثر من قيمتها",
+        "Payée en excédent",
+        "Overpaid",
+    ),
+    "financial_only": (
+        "بدون تأثير على المخزون",
+        "Sans effet sur le stock",
+        "Financial only",
+    ),
+    "affects_inventory": ("يؤثر على المخزون", "Affecte le stock", "Affects inventory"),
     # ---- facturation documents (Phase 7 — factura_simple pdf_invoice) ----
     # Doc titles: legacy `_titles` (French only) localized for SP; the code
     # (FAC / DEV / PRO / BC / BL) is printed separately and never translated.

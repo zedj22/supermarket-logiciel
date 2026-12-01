@@ -158,6 +158,7 @@ def _purchase(
     supplier_id=None,
     receive=True,
     paid=None,
+    discount=None,
     client_request_id=None,
 ):
     line = {
@@ -174,6 +175,8 @@ def _purchase(
     }
     if supplier_id is not None:
         payload["supplier_id"] = supplier_id
+    if discount is not None:
+        payload["discount"] = discount
     if client_request_id is not None:
         payload["client_request_id"] = client_request_id
     resp = client.post("/api/v1/purchases", json=payload, headers=headers)
@@ -471,7 +474,9 @@ def test_cancelled_purchase_does_not_change_catalog(client, admin_headers, db):
 
 def test_failed_save_does_not_change_catalog(client, admin_headers, db):
     product = _create_product(client, admin_headers, price="150.000")
-    # paid > total is rejected before anything is written.
+    # A discount above the subtotal is still rejected before anything is
+    # written (an overpayment is NOT a rejection any more — it is a supplier
+    # advance booked at receipt).
     resp = _purchase(
         client,
         admin_headers,
@@ -479,7 +484,7 @@ def test_failed_save_does_not_change_catalog(client, admin_headers, db):
         quantity="1",
         unit_cost="10",
         selling_price="300",
-        paid="11",
+        discount="999",
     )
     assert resp.status_code in (400, 422), resp.text
     assert _price(db, product["id"]) == Decimal("150.000")

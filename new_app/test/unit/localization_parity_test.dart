@@ -289,7 +289,20 @@ void main() {
       // `operation_failed`, `duplicate_product`, `check_entered_data`,
       // `unexpected_error`, `item_not_found`, `dismiss_notification`) —
       // 1712 → 1720.
-      expect(_map('en').keys.length, 1720);
+      // The working tree also carried the uncommitted bulk-purchase UX keys
+      // (the two global controls, the picker Select All, the history
+      // inventory column and `yes`/`no`) plus other pending work the
+      // baseline had not counted — 23 keys. The optional supplier payment
+      // on bulk purchases then added eight shared sentences (payment
+      // section title, paid-to-supplier label and hint, the three payment
+      // statuses, the over-total error and the supplier-less note) — 1751.
+      // The purchase payable / overpayment / quick-create pass added six
+      // shared sentences (overpaid status, supplier advance, the payable
+      // checkbox and its hint, the new-product action and the purchase-mode
+      // hint) — 1751 → 1757.
+      // The bulk-purchase supplier quick-add / per-line profit pass added
+      // one shared sentence (`bulk_purchase_profit`) — 1758 → 1759.
+      expect(_map('en').keys.length, 1759);
       expect(_map('ar').keys.length, _map('en').keys.length);
       expect(_map('fr').keys.length, _map('en').keys.length);
     });

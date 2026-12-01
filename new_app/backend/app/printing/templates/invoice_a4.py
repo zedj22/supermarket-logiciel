@@ -67,6 +67,10 @@ def _items_table(data: DocumentData) -> Flowable | None:
         name = line.name
         if line.kind == "pack_component":
             name = f"└ {name}"
+        # Purchase lines only: a financial-only line never touched stock and
+        # the invoice says so instead of looking like a stocked purchase.
+        if not line.affects_inventory:
+            name = f"{name} [{label('financial_only', locale)}]"
         cells = [
             _p(str(index), 9.5, rtl, align="center"),
             _p(name, 9.5, rtl),
@@ -145,6 +149,8 @@ def _meta_table(data: DocumentData) -> Flowable:
         rows.append((label("col_invoice", locale), data.header.source_invoice))
     if data.header.supplier_name:
         rows.append((label("supplier", locale), data.header.supplier_name))
+    if data.header.supplier_phone:
+        rows.append((label("phone", locale), data.header.supplier_phone))
     if data.customer is not None and data.customer.name:
         rows.append((label(data.customer.label_key, locale), data.customer.name))
     if data.cashier_name:
@@ -195,6 +201,9 @@ def _totals_block(data: DocumentData) -> Flowable | None:
         (label("amount_due", locale), t.amount_due),
         (label("total", locale), t.total),
         (label("amount_paid", locale), t.paid),
+        (label("remaining", locale), t.remaining),
+        (label("overpayment", locale), t.overpayment),
+        (label("payment_status", locale), t.payment_status),
         (label("change", locale), t.change),
         (label("debt", locale), t.debt),
         (label("payment_method", locale), t.payment_method),

@@ -49,6 +49,10 @@ class PurchaseLineModel {
   /// operator did not touch the catalog price). Display only.
   final String? sellingPrice;
 
+  /// Server-stored per-line stock switch. False = the line is on the
+  /// invoice (and in its total) but posted nothing to inventory.
+  final bool affectsInventory;
+
   const PurchaseLineModel({
     required this.id,
     required this.productId,
@@ -65,6 +69,7 @@ class PurchaseLineModel {
     this.baseQtyEquivalent,
     required this.lineTotal,
     this.sellingPrice,
+    this.affectsInventory = true,
   });
 
   factory PurchaseLineModel.fromJson(Map<String, dynamic> json) {
@@ -84,6 +89,8 @@ class PurchaseLineModel {
       baseQtyEquivalent: json['base_qty_equivalent']?.toString(),
       lineTotal: '${json['line_total'] ?? 0}',
       sellingPrice: json['selling_price']?.toString(),
+      // Absent on older servers/payloads: those lines always affected stock.
+      affectsInventory: json['affects_inventory'] as bool? ?? true,
     );
   }
 }
@@ -104,6 +111,10 @@ class PurchaseModel {
   final String discount;
   final String total;
   final String paid;
+
+  /// TRUE = the unpaid remainder is (or will be) booked as a supplier
+  /// payable at receipt (the historical behaviour).
+  final bool registersPayable;
   final String? note;
   final String? deviceId;
   final String? clientRequestId;
@@ -126,6 +137,7 @@ class PurchaseModel {
     required this.discount,
     required this.total,
     required this.paid,
+    this.registersPayable = true,
     this.note,
     this.deviceId,
     this.clientRequestId,
@@ -155,6 +167,9 @@ class PurchaseModel {
       discount: '${json['discount'] ?? 0}',
       total: '${json['total'] ?? 0}',
       paid: '${json['paid'] ?? 0}',
+      // Absent on older servers/payloads: those documents always booked
+      // their payable, which is exactly what TRUE means here.
+      registersPayable: json['registers_payable'] as bool? ?? true,
       note: json['note'] as String?,
       deviceId: json['device_id'] as String?,
       clientRequestId: json['client_request_id'] as String?,
@@ -183,6 +198,18 @@ class PurchaseModel {
   }
 
   String get unpaid => milliToMoney(unpaidMilli);
+
+  /// Display-only overpayment (`paid - total`, clamped at 0).
+  ///
+  /// Informational only: the excess settles this invoice up to its total
+  /// and is never posted as a supplier advance, credit or payment.
+  int get overpaymentMilli {
+    final t = moneyToMilli(total) ?? 0;
+    final p = moneyToMilli(paid) ?? 0;
+    return p > t ? p - t : 0;
+  }
+
+  String get overpayment => milliToMoney(overpaymentMilli);
 }
 
 /// Local draft line staged inside the purchase editor dialog.
@@ -207,6 +234,11 @@ class DraftLine {
   /// Never part of the purchase totals.
   final String? sellingPrice;
 
+  /// Whether this line's quantity reaches inventory at receipt. False =
+  /// financial-only (invoice totals + history, no stock movement, no PMP).
+  /// Defaults to true so every existing flow keeps its behaviour.
+  final bool affectsInventory;
+
   const DraftLine({
     required this.productId,
     required this.productName,
@@ -218,6 +250,7 @@ class DraftLine {
     required this.quantity,
     required this.unitCost,
     this.sellingPrice,
+    this.affectsInventory = true,
   });
 
   DraftLine copyWith({
@@ -231,6 +264,7 @@ class DraftLine {
     String? quantity,
     String? unitCost,
     String? sellingPrice,
+    bool? affectsInventory,
     bool clearSellingPrice = false,
     bool clearVariant = false,
     bool clearPurchaseUnit = false,
@@ -249,6 +283,7 @@ class DraftLine {
       unitCost: unitCost ?? this.unitCost,
       sellingPrice:
           clearSellingPrice ? null : (sellingPrice ?? this.sellingPrice),
+      affectsInventory: affectsInventory ?? this.affectsInventory,
     );
   }
 
@@ -287,6 +322,10 @@ class DraftLine {
       // rewrites the BASE catalog price on receipt and leaves it alone
       // otherwise. It never participates in the purchase valuation.
       if (price.isNotEmpty) 'selling_price': price,
+      // Sent only when the line is EXCLUDED from stock, so every existing
+      // payload stays byte-identical and the server's default (true)
+      // applies. The backend enforces the value at posting time.
+      if (!affectsInventory) 'affects_inventory': false,
     };
   }
 }
@@ -396,6 +435,11 @@ class PurchaseHistoryEntry {
 
   /// Base catalog selling price recorded with the line, if any.
   final String? sellingPrice;
+
+  /// Whether that line actually reached inventory at receipt. False =
+  /// recorded financially only; the history shows it so an operator can
+  /// tell two identical invoices with different stock effects apart.
+  final bool affectsInventory;
   final DateTime? purchaseDate;
   final DateTime? receivedAt;
 
@@ -417,6 +461,7 @@ class PurchaseHistoryEntry {
     required this.lineTotal,
     this.baseUnitCost,
     this.sellingPrice,
+    this.affectsInventory = true,
     this.purchaseDate,
     this.receivedAt,
   });
@@ -440,6 +485,8 @@ class PurchaseHistoryEntry {
       lineTotal: '${json['line_total'] ?? 0}',
       baseUnitCost: json['base_unit_cost']?.toString(),
       sellingPrice: json['selling_price']?.toString(),
+      // Rows that predate the column affected stock: absent means true.
+      affectsInventory: json['affects_inventory'] as bool? ?? true,
       purchaseDate: DateTime.tryParse('${json['purchase_date'] ?? ''}'),
       receivedAt: DateTime.tryParse('${json['received_at'] ?? ''}'),
     );

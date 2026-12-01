@@ -121,6 +121,7 @@ class PurchaseRepository(BaseRepository[Purchase]):
                 PurchaseLine.line_total.label("line_total"),
                 PurchaseLine.base_qty_equivalent.label("base_qty_equivalent"),
                 PurchaseLine.selling_price.label("line_selling_price"),
+                PurchaseLine.affects_inventory.label("affects_inventory"),
                 Purchase.invoice_number.label("invoice_number"),
                 Purchase.status.label("purchase_status"),
                 Purchase.purchase_date.label("purchase_date"),
@@ -253,6 +254,22 @@ class SupplierLedgerEntryRepository(BaseRepository[SupplierLedgerEntry]):
             .all()
         )
         return list(rows), total
+
+    def advance_posted_for_purchase(self, purchase_id: uuid.UUID) -> Decimal:
+        """Advance credit a purchase booked when overpayments were still
+        credited (legacy rows only).
+
+        Receipt no longer posts ``advance`` entries, so for every document
+        received under the current rule this is 0. Cancellation uses it to
+        reverse EXACTLY what an older receipt posted.
+        """
+        total = self.db.scalar(
+            select(func.coalesce(func.sum(self.model.amount), 0)).where(
+                self.model.reference_purchase_id == purchase_id,
+                self.model.entry_type == "advance",
+            )
+        )
+        return to_decimal(total or 0)
 
     def find_by_client_request_id(
         self, client_request_id: str

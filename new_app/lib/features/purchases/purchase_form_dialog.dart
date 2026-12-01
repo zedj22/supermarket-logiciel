@@ -28,6 +28,7 @@ import 'purchase_models.dart';
 import 'purchase_pickers.dart';
 import 'purchases_providers.dart';
 import '../../core/responsive/responsive.dart';
+import '../pos/print_preview_dialog.dart';
 
 Future<void> showPurchaseFormDialog(
   BuildContext context, {
@@ -174,9 +175,9 @@ class _PurchaseFormDialogState extends ConsumerState<PurchaseFormDialog> {
     if ((_discountMilli ?? 0) > _subtotalMilli) {
       return AppStrings.t('discount_exceeds_subtotal', loc);
     }
-    if ((_paidMilli ?? 0) > _totalMilli) {
-      return AppStrings.t('paid_exceeds_total', loc);
-    }
+    // No paid > total check: an excess is an overpayment (supplier advance)
+    // booked at receipt, exactly like the bulk purchase dialog. The live
+    // remaining amount is already clamped at zero.
     return null;
   }
 
@@ -237,9 +238,14 @@ class _PurchaseFormDialogState extends ConsumerState<PurchaseFormDialog> {
         );
         return;
       }
+      // The Navigator's own context outlives this dialog, so the toast's
+      // print action can open the shared preview afterwards.
+      if (!context.mounted) return;
+      final rootContext = Navigator.of(context).context;
+      final purchaseId = purchase?.id;
       Navigator.pop(context);
       showPosToast(
-        context,
+        rootContext,
         message: AppStrings.t(
           receive ? 'purchase_received' : 'purchase_draft_saved',
           loc,
@@ -247,6 +253,18 @@ class _PurchaseFormDialogState extends ConsumerState<PurchaseFormDialog> {
         detail: purchase?.invoiceNumber,
         kind: PosToastKind.success,
         key: const Key('purchase-form-success-toast'),
+        // Printing stays an explicit action — never automatic.
+        actionLabel: purchaseId == null ? null : AppStrings.t('print', loc),
+        actionKey: const Key('purchase-form-print-action'),
+        onAction: purchaseId == null
+            ? null
+            : () => showPrintPreviewDialog(
+                rootContext,
+                documentType: 'purchase',
+                documentId: purchaseId,
+                initialPaper: 'A4',
+                papers: const ['A4', '80mm'],
+              ),
       );
       return;
     }

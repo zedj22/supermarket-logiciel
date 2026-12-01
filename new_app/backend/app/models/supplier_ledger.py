@@ -8,9 +8,13 @@ Design principles (mirrors debt_ledger_entries, Phase 9):
   entries; the ledger is authoritative.
 - Entry types: purchase (payable incurred at receive), manual_debt
   (payable added by the owner, no purchase involved), payment (payable
-  reduced), purchase_cancel (payable reversed by a cancellation).
+  reduced), purchase_cancel (payable reversed by a cancellation),
+  advance (LEGACY: an overpayment credited before receipts stopped
+  creating supplier credit) and advance_cancel (that legacy advance
+  returned by a cancellation). Current receipts never post either type.
 - Amounts are always stored positive; the sign is derived from
-  entry_type (purchase +, manual_debt +, payment -, purchase_cancel -).
+  entry_type (purchase +, manual_debt +, payment -, purchase_cancel -,
+  advance -, advance_cancel +).
 """
 
 import uuid
@@ -33,6 +37,13 @@ ENTRY_SIGN: dict[str, int] = {
     "manual_debt": 1,
     "payment": -1,
     "purchase_cancel": -1,
+    # LEGACY only: overpayments received before the current rule were
+    # booked as a CREDIT (negative payable). Current receipts never create
+    # one; the type stays so old rows keep reconciling.
+    "advance": -1,
+    # Cancelling a purchase that carried an advance gives it back: the
+    # credit is removed again (symmetric reversal, never a silent erase).
+    "advance_cancel": 1,
 }
 
 

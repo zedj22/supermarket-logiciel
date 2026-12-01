@@ -249,6 +249,7 @@ class PurchaseService(BaseService):
                     discount=float(totals["discount"]),
                     total=float(totals["total"]),
                     paid=float(totals["paid"]),
+                    registers_payable=request.registers_payable,
                     note=request.note,
                     device_id=device_id,
                     client_request_id=crid,
@@ -376,16 +377,20 @@ class PurchaseService(BaseService):
                 if request.paid is not None
                 else quantize_money(to_decimal(purchase.paid))
             )
-            if paid > total:
-                raise ValidationError(
-                    message="Paid amount cannot exceed the total",
-                    details={"paid": str(paid), "total": str(total)},
-                )
+            # Overpaying a draft is allowed: `paid > total` is not an
+            # inconsistency. The draft stores the entered amount, and
+            # `_post_receive` settles this invoice with min(paid, total)
+            # only — the excess is informational and posts nothing.
+            # Nothing is posted before reception.
 
             purchase.subtotal = float(subtotal)
             purchase.discount = float(discount)
             purchase.total = float(total)
             purchase.paid = float(paid)
+            if "registers_payable" in updates:
+                purchase.registers_payable = bool(
+                    updates["registers_payable"]
+                )
             if "note" in updates:
                 purchase.note = request.note
             if "device_id" in updates:
@@ -508,12 +513,26 @@ class PurchaseService(BaseService):
         )
         self._assert_totals(purchase)
 
-        unpaid = quantize_money(
-            to_decimal(purchase.total) - to_decimal(purchase.paid)
-        )
+        total = quantize_money(to_decimal(purchase.total))
+        paid = quantize_money(to_decimal(purchase.paid))
+        # Three SEPARATE concepts, never conflated:
+        #   * `paid`              — the full amount entered, kept on the
+        #                           document for display and audit;
+        #   * `allocated_payment` — what settles THIS invoice, capped at its
+        #                           total: min(paid, total);
+        #   * `excess`            — paid - allocated_payment: INFORMATIONAL
+        #                           only, never money moved anywhere.
+        # The supplier ledger and the cached supplier balance are driven
+        # ONLY by this invoice's own payable below, so an excess can never
+        # create credit, reduce existing credit, offset another balance or
+        # post any supplier ledger row.
+        allocated_payment = min(paid, total)
+        excess = quantize_money(paid - allocated_payment)
+        unpaid = quantize_money(total - allocated_payment)
         # Supplier payables only exist when the purchase has a supplier.
         # A no-supplier purchase still receives stock; its unpaid remainder
-        # is simply not attributed to any supplier ledger account.
+        # is simply not attributed to any supplier ledger account (and an
+        # overpayment stays on the document with no invented advance account).
         supplier = None
         if purchase.supplier_id is not None:
             supplier = self.suppliers.get_for_update(purchase.supplier_id)
@@ -528,20 +547,35 @@ class PurchaseService(BaseService):
             user_id=actor_id,
             device_id=purchase.device_id,
         )
+        # Financial-only lines stay in the invoice (they are part of the
+        # subtotal/total and of the payable) but post nothing to stock. The
+        # count is recorded so the audit trail states exactly what was
+        # stocked and what was only costed.
+        financial_only = sum(
+            1 for ln in purchase.lines if not ln.affects_inventory
+        )
 
-        if supplier is not None and unpaid > 0:
-            balance = quantize_money(to_decimal(supplier.balance))
+        # Only what this document actually owes is booked. `registers_payable
+        # = FALSE` is an explicit accounting choice: total/paid/remaining
+        # stay on the invoice, the supplier ledger is left untouched.
+        payable = unpaid if purchase.registers_payable else Decimal("0")
+        if supplier is not None and payable > 0:
             self.db.add(
                 SupplierLedgerEntry(
                     supplier_id=supplier.id,
                     entry_type="purchase",
-                    amount=unpaid,
+                    amount=payable,
                     reference_purchase_id=purchase.id,
                     note=f"Purchase {purchase.invoice_number}",
                     user_id=actor_id,
                 )
             )
-            supplier.balance = float(quantize_money(balance + unpaid))
+        # An overpayment posts NOTHING: no advance / credit entry, no
+        # negative balance and no discount of the invoice total. `excess`
+        # only annotates the audit trail.
+        if supplier is not None and payable > 0:
+            balance = quantize_money(to_decimal(supplier.balance))
+            supplier.balance = float(quantize_money(balance + payable))
 
         purchase.status = PurchaseStatus.RECEIVED.value
         purchase.received_at = datetime.now(timezone.utc)
@@ -555,7 +589,15 @@ class PurchaseService(BaseService):
             actor_id=actor_id,
             details=(
                 f"received {purchase.invoice_number}: "
-                f"{len(summaries)} lines, payable +{unpaid}"
+                f"{len(summaries)} stock lines, "
+                f"{financial_only} financial-only lines, "
+                f"payable +{payable}"
+                + ("" if purchase.registers_payable else " (not registered)")
+                + (
+                    f", excess {excess} not credited"
+                    if excess > 0
+                    else ""
+                )
             ),
         )
         self.db.flush()
@@ -587,17 +629,36 @@ class PurchaseService(BaseService):
             user_id=actor_id,
             device_id=purchase.device_id,
         )
+        # Only stock-affecting lines were ever posted, so only those are
+        # reversed; the financial-only ones never touched inventory.
+        financial_only = sum(
+            1 for ln in purchase.lines if not ln.affects_inventory
+        )
 
         # Payable reversal capped at the current balance (§13): pooled
         # balance may already have been settled by later payments —
         # the shortfall is explicit in the note, never a silent clamp.
-        unpaid = quantize_money(
-            to_decimal(purchase.total) - to_decimal(purchase.paid)
+        total = quantize_money(to_decimal(purchase.total))
+        paid = quantize_money(to_decimal(purchase.paid))
+        unpaid = quantize_money(max(total - paid, Decimal("0")))
+        # Receipt no longer posts an advance for an overpayment, but a legacy
+        # document received before that rule may still carry one. Reverse
+        # EXACTLY what the ledger holds, so old rows stay reconcilable.
+        legacy_advance = quantize_money(
+            self.ledger.advance_posted_for_purchase(purchase.id)
         )
+        # Reversal is EXACTLY what receipt posted: a payable had been booked
+        # only when the document registers one. Anything else is never
+        # touched.
         reverse = Decimal("0")
         if supplier is not None:
             balance = quantize_money(to_decimal(supplier.balance))
-            reverse = min(unpaid, balance)
+            if purchase.registers_payable:
+                # Never a negative reversal: a supplier already in credit
+                # (negative balance) owes nothing for this invoice.
+                reverse = max(
+                    Decimal("0"), min(unpaid, balance)
+                )
             if reverse > 0:
                 note = f"Purchase {purchase.invoice_number} cancelled"
                 shortfall = quantize_money(unpaid - reverse)
@@ -616,7 +677,27 @@ class PurchaseService(BaseService):
                         user_id=actor_id,
                     )
                 )
-                supplier.balance = float(quantize_money(balance - reverse))
+            if legacy_advance > 0:
+                # Symmetric reversal of a legacy advance: the credit given to
+                # the supplier by that older invoice is removed again (never
+                # silently erased — it stays visible as its own ledger pair).
+                self.db.add(
+                    SupplierLedgerEntry(
+                        supplier_id=supplier.id,
+                        entry_type="advance_cancel",
+                        amount=legacy_advance,
+                        reference_purchase_id=purchase.id,
+                        note=(
+                            f"Overpayment on purchase "
+                            f"{purchase.invoice_number} cancelled"
+                        ),
+                        user_id=actor_id,
+                    )
+                )
+            if reverse > 0 or legacy_advance > 0:
+                supplier.balance = float(
+                    quantize_money(balance - reverse + legacy_advance)
+                )
 
             # Reconciliation (§13): cached balance must equal Σ ledger
             # entries. Flush first — sessions may run with autoflush off,
@@ -647,7 +728,14 @@ class PurchaseService(BaseService):
             actor_id=actor_id,
             details=(
                 f"cancelled {purchase.invoice_number}: "
-                f"{len(summaries)} lines reversed, payable -{reverse}"
+                f"{len(summaries)} stock lines reversed, "
+                f"{financial_only} financial-only lines unchanged, "
+                f"payable -{reverse}"
+                + (
+                    f", legacy advance -{legacy_advance}"
+                    if legacy_advance > 0
+                    else ""
+                )
             ),
         )
         self.db.flush()
@@ -884,11 +972,8 @@ class PurchaseService(BaseService):
             )
         total = quantize_money(subtotal - disc)
         paid_amount = quantize_money(to_decimal(paid))
-        if paid_amount > total:
-            raise ValidationError(
-                message="Paid amount cannot exceed the total",
-                details={"paid": str(paid_amount), "total": str(total)},
-            )
+        # `paid > total` is legal: the excess is an overpayment (supplier
+        # advance) booked at receipt, not a reason to reject the invoice.
         return {
             "subtotal": subtotal,
             "discount": disc,
@@ -1033,6 +1118,10 @@ class PurchaseService(BaseService):
                     # it is snapshotted on the line for the draft round
                     # trip and applied only on receipt.
                     "selling_price": req.selling_price,
+                    # Stored explicitly: the per-line stock switch survives
+                    # the draft round trip and is enforced by the posting
+                    # code, never inferred from the client at receive time.
+                    "affects_inventory": bool(req.affects_inventory),
                 }
             )
         return resolved
@@ -1080,6 +1169,7 @@ def _build_line(purchase_id: uuid.UUID, snap: dict[str, Any]) -> PurchaseLine:
         unit_multiplier=snap["unit_multiplier"],
         base_qty_equivalent=snap["base_qty_equivalent"],
         selling_price=snap["selling_price"],
+        affects_inventory=snap["affects_inventory"],
     )
 
 
@@ -1101,6 +1191,19 @@ def to_response(
         discount=quantize_money(to_decimal(purchase.discount)),
         total=quantize_money(to_decimal(purchase.total)),
         paid=quantize_money(to_decimal(purchase.paid)),
+        remaining=quantize_money(
+            max(
+                to_decimal(purchase.total) - to_decimal(purchase.paid),
+                Decimal("0"),
+            )
+        ),
+        overpayment=quantize_money(
+            max(
+                to_decimal(purchase.paid) - to_decimal(purchase.total),
+                Decimal("0"),
+            )
+        ),
+        registers_payable=bool(purchase.registers_payable),
         note=purchase.note,
         device_id=purchase.device_id,
         client_request_id=purchase.client_request_id,
@@ -1138,6 +1241,7 @@ def to_response(
                     if ln.selling_price is not None
                     else None
                 ),
+                affects_inventory=bool(ln.affects_inventory),
             )
             for ln in purchase.lines
         ],
@@ -1187,4 +1291,5 @@ def _history_item(row) -> PurchaseHistoryItem:
             if selling_price is not None
             else None
         ),
+        affects_inventory=bool(row["affects_inventory"]),
     )

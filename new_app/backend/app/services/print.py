@@ -1,11 +1,9 @@
 """Print service (Phase 15 §7, §12, §16).
 
-Renders a sale / return as PDF bytes (80 mm thermal receipt or A4)
-from the same response payloads the API already serves. Display names
-the payloads do not carry (return customer + cashier) are looked
-up here — builders stay DB-free (G19). Purchase printing is deferred
-(Step A scope): ``document_type`` is allowlisted to sale/return at the
-schema boundary, so no purchase path exists here.
+Renders a sale / return / purchase as PDF bytes (80 mm thermal receipt
+or A4) from the same response payloads the API already serves. Display
+names the payloads do not carry (return customer + cashier, purchase
+supplier phone) are looked up here — builders stay DB-free (G19).
 
 Barcode labels (barcode-label subphase): ``render_labels`` resolves the
 selected products, their effective prices (same promotion domain
@@ -50,6 +48,7 @@ from app.printing.document_data import (
     DocumentData,
     DocumentNames,
     StoreBlock,
+    build_purchase_document,
     build_return_document,
     build_sale_document,
 )
@@ -69,6 +68,7 @@ from app.services.facturation import (
     get_facturation_company_settings,
 )
 from app.services.promotions import PromotionService
+from app.services.purchases import PurchaseService, to_response
 from app.services.returns import ReturnService
 from app.services.sale import SaleService
 from app.services.settings import SettingsService
@@ -184,9 +184,34 @@ class PrintService(BaseService):
                 ),
                 ret.return_number,
             )
-        # ``document_type`` is allowlisted to sale/return at the schema
-        # boundary (purchase printing deferred from Phase 15) — unreachable,
-        # kept as a defensive guard so a future leak fails loudly.
+        if req.document_type == "purchase":
+            purchase = PurchaseService(self.db).get(req.document_id)
+            if purchase is None:
+                raise NotFoundError(
+                    message="Purchase not found",
+                    details={"purchase_id": str(req.document_id)},
+                )
+            names = DocumentNames(
+                cashier=self._user_name(purchase.user_id),
+                supplier_phone=(
+                    purchase.supplier.phone
+                    if purchase.supplier is not None
+                    else None
+                ),
+            )
+            return (
+                self._with_store_identity(
+                    build_purchase_document(
+                        to_response(purchase),
+                        locale=req.locale,
+                        names=names,
+                    )
+                ),
+                purchase.invoice_number,
+            )
+        # ``document_type`` is allowlisted at the schema boundary —
+        # unreachable, kept as a defensive guard so a future leak fails
+        # loudly.
         raise AppError(
             "Unsupported document type",
             {"document_type": req.document_type},

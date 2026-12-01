@@ -13,6 +13,7 @@ import '../../core/strings.dart';
 import '../../l10n/locale_provider.dart';
 import '../auth/permission_helpers.dart';
 import '../pos/pos_toast.dart';
+import '../pos/print_preview_dialog.dart';
 import 'purchase_form_dialog.dart';
 import 'purchase_models.dart';
 import 'purchases_error.dart';
@@ -360,6 +361,14 @@ class _PurchaseDetailDialogState extends ConsumerState<PurchaseDetailDialog> {
                           value: formatMoney(purchase.unpaid),
                           testKey: 'purchase-detail-remaining',
                         ),
+                        // Only when the payment exceeded the total: the excess
+                        // is the supplier advance, never a negative balance.
+                        if (purchase.overpaymentMilli > 0)
+                          _DetailTotal(
+                            labelKey: 'bulk_purchase_overpayment',
+                            value: formatMoney(purchase.overpayment),
+                            testKey: 'purchase-detail-overpayment',
+                          ),
                       ],
                     ),
                   ),
@@ -440,6 +449,21 @@ class _PurchaseDetailDialogState extends ConsumerState<PurchaseDetailDialog> {
           onPressed: () => Navigator.pop(context),
           child: Text(AppStrings.t('close', loc)),
         ),
+        // Printing is always an explicit action, and reuses the shared
+        // preview + print services (A4 invoice or 80mm thermal receipt).
+        if (detail.value != null)
+          TextButton.icon(
+            key: const Key('purchase-detail-print'),
+            onPressed: () => showPrintPreviewDialog(
+              context,
+              documentType: 'purchase',
+              documentId: detail.value!.id,
+              initialPaper: 'A4',
+              papers: const ['A4', '80mm'],
+            ),
+            icon: const Icon(Icons.print_outlined, size: 18),
+            label: Text(AppStrings.t('print', loc)),
+          ),
         if (detail.value != null && detail.value!.isDraft) ...[
           if (canCreate)
             OutlinedButton.icon(

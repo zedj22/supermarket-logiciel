@@ -7,10 +7,9 @@ Covers:
 2.  Print — 80 mm / A4 geometry for the approved Phase 15 documents
     (sale — including a VOID-state sale printed via ``document_type=
     "sale"`` — and return), allowlisted paper/locale/document_type
-    enums (422 — ``purchase`` is deferred and rejected as unsupported),
-    unknown ids (404), the body-dependent scope matrix (sale→pos_sale,
-    return→pos_return; ``purchase_view`` does NOT unlock purchase
-    printing) and ASCII download filenames.
+    enums (422 for an unknown ``document_type``), unknown ids (404), the
+    body-dependent scope matrix (sale→pos_sale, return→pos_return,
+    purchase→purchase_view) and ASCII download filenames.
 3.  Export — XLSX structure (title/meta/header/freeze/RTL/autofilter),
     contract parity with ``GET /reports/*``, every report slug in both
     formats, derived-window filename for slow-moving.
@@ -345,35 +344,48 @@ def test_print_voided_sale_via_sale_type(client, admin_headers):
     assert resp.content[:5] == b"%PDF-"
 
 
-def test_print_purchase_rejected_as_unsupported(
+def test_print_purchase_supported_for_purchase_view(
     client, admin_headers, cashier_headers, db
 ):
-    """document_type="purchase" is deferred (Step A) → 422, no audit row.
+    """document_type="purchase" renders through the SAME print contract.
 
-    The admin holds ``purchase_view``; that scope must NOT make purchase
-    printing available. Rejection happens at schema validation — before
-    any document lookup, scope check, render or ``print`` audit row.
+    The permission is the existing ``purchase_view`` scope (no new scope):
+    an operator who may read the invoice may print it, and a role without
+    that scope is refused before any render or audit row.
     """
     product = _product(client, admin_headers)
     purchase = _purchase(client, admin_headers, product["id"])
 
-    for headers in (admin_headers, cashier_headers):
+    for paper in ("A4", "80mm"):
         resp = client.post(
             "/api/v1/print",
-            json={"document_type": "purchase", "document_id": purchase["id"]},
-            headers=headers,
+            json={
+                "document_type": "purchase",
+                "document_id": purchase["id"],
+                "paper": paper,
+                "locale": "ar",
+            },
+            headers=admin_headers,
         )
-        assert resp.status_code == 422, resp.text
-        body = resp.json()
-        assert body["error"]["code"] == "VALIDATION_ERROR"
-        # field error enumerates the allowlist: exactly sale / return
-        details = body["error"]["details"]
-        assert set(details) == {"document_type"}
-        assert "'sale'" in details["document_type"]
-        assert "'return'" in details["document_type"]
+        assert resp.status_code == 200, resp.text
+        assert resp.content[:5] == b"%PDF-"
+        assert resp.headers["content-type"] == "application/pdf"
 
-    # schema rejection never reaches the service → zero print audit rows
-    assert _audit_rows(db, "print") == []
+    # One audit row per attempt, like every other printed document.
+    rows = _audit_rows(db, "print")
+    assert len(rows) == 2
+    assert all(
+        json.loads(r.details)["document_type"] == "purchase" for r in rows
+    )
+
+    # A role without purchase_view cannot print a purchase.
+    resp = client.post(
+        "/api/v1/print",
+        json={"document_type": "purchase", "document_id": purchase["id"]},
+        headers=cashier_headers,
+    )
+    assert resp.status_code == 403, resp.text
+    assert len(_audit_rows(db, "print")) == 2
 
 
 # ── Print — enums, ids, permissions, filename ─────────────────────────────
@@ -384,11 +396,11 @@ def test_print_purchase_rejected_as_unsupported(
     [
         {"document_type": "sale", "document_id": str(uuid.uuid4()), "paper": "A5"},
         {"document_type": "invoice", "document_id": str(uuid.uuid4())},
-        {"document_type": "purchase", "document_id": str(uuid.uuid4())},
+        {"document_type": "supplier", "document_id": str(uuid.uuid4())},
         {"document_type": "sale", "document_id": str(uuid.uuid4()), "locale": "de"},
         {"document_type": "sale", "document_id": "not-a-uuid"},
     ],
-    ids=["paper", "document_type", "document_type_purchase_deferred", "locale", "document_id"],
+    ids=["paper", "document_type", "document_type_unknown", "locale", "document_id"],
 )
 def test_print_rejects_bad_enum_values(client, admin_headers, body):
     resp = client.post("/api/v1/print", json=body, headers=admin_headers)
@@ -396,7 +408,7 @@ def test_print_rejects_bad_enum_values(client, admin_headers, body):
     assert resp.json()["error"]["code"] == "VALIDATION_ERROR"
 
 
-@pytest.mark.parametrize("document_type", ["sale", "return"])
+@pytest.mark.parametrize("document_type", ["sale", "return", "purchase"])
 def test_print_unknown_document_404(client, admin_headers, document_type):
     resp = client.post(
         "/api/v1/print",
@@ -411,8 +423,8 @@ def test_print_scope_matrix(client, admin_headers, cashier_headers, guest_header
     sale = _sale(client, admin_headers, product["id"])
     ret = _return(client, admin_headers, product["id"])
 
-    # cashier: pos_sale + pos_return yes (purchase printing is not
-    # reachable at all — rejected as unsupported, see the test above)
+    # cashier: pos_sale + pos_return yes (purchase needs purchase_view —
+    # see the purchase printing test above)
     resp = client.post(
         "/api/v1/print",
         json={"document_type": "sale", "document_id": sale["id"]},

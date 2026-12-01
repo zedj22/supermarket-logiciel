@@ -963,6 +963,9 @@ class AppStrings {
     'change_product': 'تغيير المنتج',
     'purchase_history': 'سجل المشتريات',
     'purchase_history_empty': 'لا يوجد سجل مشتريات لهذا المنتج',
+    'purchase_history_affects_inventory': 'أثر على المخزون',
+    'yes': 'نعم',
+    'no': 'لا',
     'purchase_history_readonly': 'سجل للقراءة فقط — لا يمكن تعديل الفواتير السابقة',
     'last_purchase_cost': 'آخر تكلفة شراء',
     'no_previous_purchase': 'لا يوجد شراء سابق',
@@ -979,6 +982,50 @@ class AppStrings {
     'base_unit_cost': 'التكلفة بالوحدة الأساسية',
     'purchase_intel_unavailable': 'تعذّر تحميل معلومات المنتج',
     'purchase_line_profit': 'الربح المتوقع للوحدة',
+    'create_purchase_existing_products': 'إنشاء فاتورة شراء للمنتجات الموجودة',
+    'bulk_purchase_title': 'إنشاء فاتورة شراء للمنتجات الموجودة',
+    'bulk_purchase_hint':
+        'اختر المنتجات ثم عدّل التكلفة وسعر البيع والكمية لكل سطر',
+    'bulk_purchase_add_products': 'إضافة منتجات',
+    'bulk_purchase_empty': 'لم يتم اختيار أي منتج بعد',
+    'bulk_purchase_add_to_stock': 'إضافة الكمية إلى المخزون',
+    'bulk_purchase_fill_qty_from_stock': 'تعبئة الكمية بالمخزون الحالي',
+    'bulk_purchase_fill_qty_hint': 'تعبئة فقط — لا تغيّر المخزون',
+    'bulk_purchase_add_all_to_stock': 'إضافة جميع المنتجات إلى المخزون',
+    'bulk_purchase_select_all': 'تحديد الكل',
+    'bulk_purchase_select_all_scope': 'يطبَّق على نتائج البحث المحمّلة فقط',
+    'bulk_purchase_no_stock': 'بدون تأثير على المخزون',
+    'bulk_purchase_no_stock_hint':
+        'يُسجَّل في الفاتورة فقط — لا حركة مخزون ولا تغيير في PMP أو التقييم',
+    'bulk_purchase_stock_lines': 'أسطر تؤثر على المخزون',
+    'bulk_purchase_financial_lines': 'أسطر بدون تأثير على المخزون',
+    'bulk_purchase_stock_qty': 'الكمية المضافة إلى المخزون',
+    'bulk_purchase_base_units': 'بالوحدة الأساسية',
+    'bulk_purchase_invoice_total': 'قيمة الفاتورة (كل الأسطر)',
+    'bulk_purchase_payment_title': 'الدفع للمورّد',
+    'bulk_purchase_paid_to_supplier': 'المبلغ المدفوع للمورّد',
+    'bulk_purchase_paid_hint': 'اختياري — اتركه فارغًا لتسجيل الفاتورة كغير مدفوعة',
+    'bulk_purchase_fill_paid': 'تعبئة بكامل قيمة الفاتورة',
+    'bulk_purchase_payment_unpaid': 'غير مدفوعة',
+    'bulk_purchase_payment_partial': 'مدفوعة جزئيًا',
+    'bulk_purchase_payment_paid': 'مدفوعة بالكامل',
+    'bulk_purchase_paid_exceeds_total':
+        'المبلغ المدفوع لا يمكن أن يتجاوز قيمة الفاتورة',
+    'bulk_purchase_payment_overpaid': 'مدفوعة بأكثر من قيمتها',
+    'bulk_purchase_overpayment': 'دفعة زائدة (غير مُسجّلة كرصيد)',
+    'bulk_purchase_no_payable':
+        'عدم تسجيل المبلغ المتبقي كدين على المورد',
+    'bulk_purchase_no_payable_hint':
+        'تبقى قيمة الفاتورة والمبلغ المدفوع والمتبقي كما هي، لكن لا يُنشأ أي دين على المورّد في دفتره',
+    'bulk_purchase_add_new_product': 'منتج جديد',
+    'bulk_purchase_profit': 'الربح',
+    'product_purchase_mode_hint':
+        'يمكن ترك سعر البيع والتكلفة والكمية فارغة — تُدخل في سطر الشراء',
+    'bulk_purchase_paid_no_supplier_hint':
+        'بدون مورد: يُسجَّل المبلغ المدفوع على الفاتورة فقط، ولا يُقيَّد رصيد مستحق',
+    'bulk_purchase_confirm_title': 'بعض الأسطر لن تؤثر على المخزون',
+    'bulk_purchase_confirm_body':
+        'ستُسجَّل هذه الأسطر في الفاتورة دون إضافة كمية إلى المخزون. هل تريد المتابعة؟',
     'purchase_line_margin': 'هامش الربح الإجمالي',
     'gross_margin_note': 'هامش إجمالي قبل المصاريف الأخرى',
     'profit_unavailable': 'سعر البيع غير متاح — لا يمكن حساب الربح',
@@ -2858,6 +2905,9 @@ class AppStrings {
     'change_product': 'Changer de produit',
     'purchase_history': 'Historique des achats',
     'purchase_history_empty': "Aucun achat enregistré pour ce produit",
+    'purchase_history_affects_inventory': 'A affecté le stock',
+    'yes': 'Oui',
+    'no': 'Non',
     'purchase_history_readonly':
         'Lecture seule — les factures passées ne peuvent pas être modifiées',
     'last_purchase_cost': "Dernier coût d'achat",
@@ -2878,6 +2928,56 @@ class AppStrings {
     'purchase_intel_unavailable':
         "Impossible de charger les informations du produit",
     'purchase_line_profit': 'Bénéfice attendu par unité',
+    'create_purchase_existing_products':
+        'Créer un achat pour les produits existants',
+    'bulk_purchase_title': 'Créer un achat pour les produits existants',
+    'bulk_purchase_hint':
+        'Choisissez les produits, puis ajustez coût, prix de vente et quantité par ligne',
+    'bulk_purchase_add_products': 'Ajouter des produits',
+    'bulk_purchase_empty': 'Aucun produit sélectionné',
+    'bulk_purchase_add_to_stock': 'Ajouter la quantité au stock',
+    'bulk_purchase_fill_qty_from_stock':
+        'Remplir les quantités avec le stock actuel',
+    'bulk_purchase_fill_qty_hint':
+        'Remplissage uniquement — ne modifie pas le stock',
+    'bulk_purchase_add_all_to_stock': 'Ajouter tous les produits au stock',
+    'bulk_purchase_select_all': 'Tout sélectionner',
+    'bulk_purchase_select_all_scope':
+        'S’applique uniquement aux résultats de recherche chargés',
+    'bulk_purchase_no_stock': 'Sans effet sur le stock',
+    'bulk_purchase_no_stock_hint':
+        'Enregistré sur la facture uniquement — aucun mouvement de stock, aucun impact sur le PMP ni la valorisation',
+    'bulk_purchase_stock_lines': 'Lignes qui affectent le stock',
+    'bulk_purchase_financial_lines': 'Lignes sans effet sur le stock',
+    'bulk_purchase_stock_qty': 'Quantité ajoutée au stock',
+    'bulk_purchase_base_units': 'en unités de base',
+    'bulk_purchase_invoice_total': 'Valeur de la facture (toutes les lignes)',
+    'bulk_purchase_payment_title': 'Paiement au fournisseur',
+    'bulk_purchase_paid_to_supplier': 'Montant payé au fournisseur',
+    'bulk_purchase_paid_hint':
+        'Facultatif — laissez vide pour enregistrer la facture comme non payée',
+    'bulk_purchase_fill_paid': 'Remplir avec le total de la facture',
+    'bulk_purchase_payment_unpaid': 'Non payée',
+    'bulk_purchase_payment_partial': 'Partiellement payée',
+    'bulk_purchase_payment_paid': 'Payée intégralement',
+    'bulk_purchase_paid_exceeds_total':
+        'Le montant payé ne peut pas dépasser le total de la facture',
+    'bulk_purchase_payment_overpaid': 'Payée en excédent',
+    'bulk_purchase_overpayment': 'Excédent versé (non crédité)',
+    'bulk_purchase_no_payable':
+        'Ne pas enregistrer le solde restant comme dette fournisseur',
+    'bulk_purchase_no_payable_hint':
+        'Le total, le montant payé et le reste à payer restent inchangés, mais aucune dette n’est créée au grand livre du fournisseur',
+    'bulk_purchase_add_new_product': 'Nouveau produit',
+    'bulk_purchase_profit': 'Bénéfice',
+    'product_purchase_mode_hint':
+        'Prix de vente, coût et quantité peuvent rester vides — ils sont saisis sur la ligne d’achat',
+    'bulk_purchase_paid_no_supplier_hint':
+        'Sans fournisseur : le montant payé est enregistré sur la facture uniquement, aucun solde à payer n’est comptabilisé',
+    'bulk_purchase_confirm_title':
+        'Certaines lignes ne toucheront pas le stock',
+    'bulk_purchase_confirm_body':
+        'Ces lignes seront enregistrées sur la facture sans ajouter de quantité au stock. Continuer ?',
     'purchase_line_margin': 'Marge brute',
     'gross_margin_note': 'Marge brute avant autres charges',
     'profit_unavailable':
@@ -4784,6 +4884,9 @@ class AppStrings {
     'change_product': 'Change Product',
     'purchase_history': 'Purchase History',
     'purchase_history_empty': 'No purchase history for this product',
+    'purchase_history_affects_inventory': 'Affected inventory',
+    'yes': 'Yes',
+    'no': 'No',
     'purchase_history_readonly':
         'Read-only — past invoices cannot be edited here',
     'last_purchase_cost': 'Latest purchase cost',
@@ -4802,6 +4905,53 @@ class AppStrings {
     'base_unit_cost': 'Cost per base unit',
     'purchase_intel_unavailable': 'Could not load product information',
     'purchase_line_profit': 'Expected profit per unit',
+    'create_purchase_existing_products':
+        'Create purchase for existing products',
+    'bulk_purchase_title': 'Create purchase for existing products',
+    'bulk_purchase_hint':
+        'Pick the products, then edit cost, selling price and quantity per line',
+    'bulk_purchase_add_products': 'Add products',
+    'bulk_purchase_empty': 'No products selected yet',
+    'bulk_purchase_add_to_stock': 'Add quantity to stock',
+    'bulk_purchase_fill_qty_from_stock': 'Fill quantities with current stock',
+    'bulk_purchase_fill_qty_hint': 'Fill only — never changes stock',
+    'bulk_purchase_add_all_to_stock': 'Add all products to stock',
+    'bulk_purchase_select_all': 'Select all',
+    'bulk_purchase_select_all_scope':
+        'Applies to the loaded search results only',
+    'bulk_purchase_no_stock': 'No stock effect',
+    'bulk_purchase_no_stock_hint':
+        'Recorded on the invoice only — no stock movement, no PMP or valuation change',
+    'bulk_purchase_stock_lines': 'Lines affecting inventory',
+    'bulk_purchase_financial_lines': 'Lines without stock effect',
+    'bulk_purchase_stock_qty': 'Quantity added to stock',
+    'bulk_purchase_base_units': 'base units',
+    'bulk_purchase_invoice_total': 'Invoice value (all lines)',
+    'bulk_purchase_payment_title': 'Supplier payment',
+    'bulk_purchase_paid_to_supplier': 'Amount paid to supplier',
+    'bulk_purchase_paid_hint':
+        'Optional — leave empty to record the invoice as unpaid',
+    'bulk_purchase_fill_paid': 'Fill with the invoice total',
+    'bulk_purchase_payment_unpaid': 'Unpaid',
+    'bulk_purchase_payment_partial': 'Partially paid',
+    'bulk_purchase_payment_paid': 'Fully paid',
+    'bulk_purchase_paid_exceeds_total':
+        'Paid amount cannot exceed the invoice total',
+    'bulk_purchase_payment_overpaid': 'Overpaid',
+    'bulk_purchase_overpayment': 'Excess payment (not credited)',
+    'bulk_purchase_no_payable':
+        'Do not register the remaining balance as supplier payable',
+    'bulk_purchase_no_payable_hint':
+        'Invoice total, paid amount and remaining balance stay unchanged, but no supplier payable is booked in the supplier ledger',
+    'bulk_purchase_add_new_product': 'New product',
+    'bulk_purchase_profit': 'Profit',
+    'product_purchase_mode_hint':
+        'Selling price, cost and quantity may stay empty — they are entered on the purchase line',
+    'bulk_purchase_paid_no_supplier_hint':
+        'No supplier: the paid amount is recorded on the invoice only — no payable is booked',
+    'bulk_purchase_confirm_title': 'Some lines will not affect stock',
+    'bulk_purchase_confirm_body':
+        'These lines are recorded on the invoice without adding quantity to stock. Continue?',
     'purchase_line_margin': 'Gross margin',
     'gross_margin_note': 'Gross margin before other expenses',
     'profit_unavailable':

@@ -87,6 +87,7 @@ void main() {
         'lib/features/suppliers/supplier_form_dialog.dart',
         'lib/features/clients/customer_form_dialog.dart',
         'lib/features/purchases/purchase_form_dialog.dart',
+        'lib/features/purchases/bulk_purchase_dialog.dart',
       ];
       for (final path in renderers) {
         final source = File(path).readAsStringSync();
@@ -118,6 +119,7 @@ void main() {
       'lib/features/purchases/purchase_form_dialog.dart',
       'lib/features/purchases/purchase_line_dialog.dart',
       'lib/features/purchases/purchase_history_dialog.dart',
+      'lib/features/purchases/bulk_purchase_dialog.dart',
       'lib/features/facturation/invoice_form_dialog.dart',
       'lib/features/facturation/invoice_line_dialog.dart',
       'lib/features/invoice_clients/invoice_client_form_dialog.dart',

@@ -117,6 +117,9 @@ def _totals_table(data: DocumentData) -> Flowable | None:
             (label("amount_due", locale), t.amount_due),
             (label("total", locale), t.total),
             (label("amount_paid", locale), t.paid),
+            (label("remaining", locale), t.remaining),
+            (label("overpayment", locale), t.overpayment),
+            (label("payment_status", locale), t.payment_status),
             (label("change", locale), t.change),
             (label("debt", locale), t.debt),
             (label("payment_method", locale), t.payment_method),
@@ -179,6 +182,11 @@ def _items_table(data: DocumentData) -> Flowable | None:
         name = line.name
         if line.kind == "pack_component":
             name = f"└ {name}"
+        # Purchase lines only: mark the financial-only ones on the paper too
+        # (the name row spans the full 72mm, so the marker never shifts a
+        # money column).
+        if not line.affects_inventory:
+            name = f"{name} [{label('financial_only', locale)}]"
         body.append([_p(name, 9, rtl, align=text_align)])
         span_rows.append(len(body) - 1)
 
@@ -284,6 +292,8 @@ def build_flowables(data: DocumentData) -> list[Flowable]:
         )
     if data.header.supplier_name:
         meta_lines.append(f"{label('supplier', locale)}: {data.header.supplier_name}")
+    if data.header.supplier_phone:
+        meta_lines.append(f"{label('phone', locale)}: {data.header.supplier_phone}")
     if data.header.device_id:
         meta_lines.append(f"{label('col_device', locale)}: {data.header.device_id}")
     if data.cashier_name:
@@ -351,6 +361,9 @@ def estimate_height(data: DocumentData) -> float:
             rows_mm += 4.4
         if line.line_discount:
             rows_mm += 4.4
+        if not line.affects_inventory:
+            # The financial-only marker can wrap the name onto a second line.
+            rows_mm += 4.4
     totals_rows = 4
     if data.totals is not None:
         totals_rows += sum(
@@ -359,6 +372,9 @@ def estimate_height(data: DocumentData) -> float:
                 data.totals.line_discounts_sum,
                 data.totals.invoice_discount,
                 data.totals.paid,
+                data.totals.remaining,
+                data.totals.overpayment,
+                data.totals.payment_status,
                 data.totals.change,
                 data.totals.debt,
                 data.totals.payment_method,

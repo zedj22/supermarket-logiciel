@@ -499,8 +499,16 @@ class ProductService(BaseService):
                 "purchase_units",
                 "barcode",
                 "barcodes",
+                # Request-only flag (purchase quick-create): not a column.
+                "create_mode",
             }
         )
+        # Purchase quick-create may omit the selling price. The column is NOT
+        # NULL and 0 is the catalog's "not configured" value — no price is
+        # invented, and the purchase line (not this row) supplies the real
+        # figures at receipt.
+        if product_fields.get("price") is None:
+            product_fields["price"] = Decimal("0")
         variants = list(request.variants or [])
         selling_units = list(request.selling_units or [])
         purchase_units = list(request.purchase_units or [])
