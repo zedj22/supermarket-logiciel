@@ -14,7 +14,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/dialog_keyboard.dart';
+import '../../core/error_text.dart';
 import '../../core/strings.dart';
+import '../../core/toast/app_toast.dart';
 import '../../l10n/locale_provider.dart';
 import '../clients/customer_models.dart';
 import 'expense_models.dart';
@@ -104,6 +107,7 @@ class _ExpenseFormDialogState extends ConsumerState<ExpenseFormDialog> {
         _error = validation;
         _errorDetail = null;
       });
+      AppToast.warning(context, validation);
       return;
     }
     setState(() {
@@ -121,6 +125,11 @@ class _ExpenseFormDialogState extends ConsumerState<ExpenseFormDialog> {
         _error = error.message;
         _errorDetail = error.detail;
       });
+      AppToast.error(
+        context,
+        error.message,
+        detail: sanitizeErrorDetail(error.detail),
+      );
       return;
     }
     Navigator.pop(context, expense);
@@ -139,7 +148,10 @@ class _ExpenseFormDialogState extends ConsumerState<ExpenseFormDialog> {
         AppStrings.t('expense_add', loc),
         key: const Key('expense-form-title'),
       ),
-      content: ResponsiveDialogBody(
+      content: DialogKeyboardScope(
+        onPrimaryAction: _submit,
+        primaryEnabled: !_saving,
+        child: ResponsiveDialogBody(
         maxWidth: 520,
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -272,6 +284,7 @@ class _ExpenseFormDialogState extends ConsumerState<ExpenseFormDialog> {
             ],
           ],
         ),
+      ),
       ),
       actions: [
         TextButton(

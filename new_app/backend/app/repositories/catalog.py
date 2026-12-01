@@ -176,6 +176,20 @@ class ProductRepository(BaseRepository[Product]):
 
     model = Product
 
+    def get_for_update(self, product_id: uuid.UUID) -> Product | None:
+        """Fetch a product with a row-level lock.
+
+        Used when a purchase receipt rewrites the base catalog selling
+        price, so two concurrent receipts serialize instead of losing one
+        write.
+        """
+        stmt = (
+            select(Product)
+            .where(Product.id == product_id)
+            .with_for_update()
+        )
+        return self.db.execute(stmt).scalar_one_or_none()
+
     def list_products(
         self,
         *,
@@ -394,6 +408,20 @@ class ProductVariantRepository(BaseRepository[ProductVariant]):
     """Persistence for product variants (loaded on demand — no N+1)."""
 
     model = ProductVariant
+
+    def get_for_update(self, variant_id: uuid.UUID) -> ProductVariant | None:
+        """Fetch a variant with a row-level lock.
+
+        Used when a purchase receipt rewrites a variant's selling price, so
+        concurrent receipts and catalog edits serialize instead of losing
+        one write.
+        """
+        stmt = (
+            select(ProductVariant)
+            .where(ProductVariant.id == variant_id)
+            .with_for_update()
+        )
+        return self.db.execute(stmt).scalar_one_or_none()
 
     def list_for_product(
         self, product_id: uuid.UUID, *, include_archived: bool = False

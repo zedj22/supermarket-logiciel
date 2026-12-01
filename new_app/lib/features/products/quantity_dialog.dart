@@ -33,6 +33,7 @@ import '../../core/barcode_scanner.dart';
 import '../../core/quantity_expression.dart';
 import '../../core/number_format.dart';
 import '../../core/numeric_text.dart';
+import '../../core/dialog_keyboard.dart';
 import '../../core/strings.dart';
 import '../../l10n/locale_provider.dart';
 import 'models.dart';
@@ -257,7 +258,11 @@ class _QuantityDialogState extends ConsumerState<QuantityDialog> {
     return AlertDialog(
       key: const Key('quantity-dialog'),
       title: Text(AppStrings.t('enter_quantity', loc)),
-      content: SizedBox(
+      content: DialogKeyboardScope(
+        onPrimaryAction: _submit,
+        // The quantity field already submits from its own `onSubmitted`.
+        fieldsSubmitNatively: true,
+        child: SizedBox(
         width: 360,
         child: SingleChildScrollView(
           child: Column(
@@ -469,6 +474,7 @@ class _QuantityDialogState extends ConsumerState<QuantityDialog> {
             ],
           ),
         ),
+      ),
       ),
       actions: [
         TextButton(

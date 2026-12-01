@@ -16,7 +16,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/numeric_text.dart';
+import '../../core/dialog_keyboard.dart';
+import '../../core/error_text.dart';
 import '../../core/strings.dart';
+import '../../core/toast/app_toast.dart';
 import '../../l10n/locale_provider.dart';
 import '../pos/pos_toast.dart';
 import '../suppliers/supplier_form_dialog.dart';
@@ -83,6 +86,9 @@ class _PurchaseFormDialogState extends ConsumerState<PurchaseFormDialog> {
             multiplier: l.unitMultiplier,
             quantity: l.quantity,
             unitCost: l.unitCost,
+            // Keep the draft's intended catalog price: it is applied by the
+            // server only when the document is received.
+            sellingPrice: l.sellingPrice,
           ),
         ),
       );
@@ -202,6 +208,7 @@ class _PurchaseFormDialogState extends ConsumerState<PurchaseFormDialog> {
         _error = validation;
         _errorDetail = null;
       });
+      AppToast.warning(context, validation);
       return;
     }
     setState(() {
@@ -223,6 +230,11 @@ class _PurchaseFormDialogState extends ConsumerState<PurchaseFormDialog> {
           _error = error.message;
           _errorDetail = error.detail;
         });
+        AppToast.error(
+          context,
+          error.message,
+          detail: sanitizeErrorDetail(error.detail),
+        );
         return;
       }
       Navigator.pop(context);
@@ -251,6 +263,11 @@ class _PurchaseFormDialogState extends ConsumerState<PurchaseFormDialog> {
         _error = putError.message;
         _errorDetail = putError.detail;
       });
+      AppToast.error(
+        context,
+        putError.message,
+        detail: sanitizeErrorDetail(putError.detail),
+      );
       return;
     }
     if (!receive) {
@@ -357,7 +374,11 @@ class _PurchaseFormDialogState extends ConsumerState<PurchaseFormDialog> {
         AppStrings.t(_isEdit ? 'edit_purchase' : 'add_purchase', loc),
         key: const Key('purchase-form-title'),
       ),
-      content: ResponsiveDialogBody(
+      content: DialogKeyboardScope(
+        // Enter runs the primary action: Save & receive.
+        onPrimaryAction: () => _submit(receive: true),
+        primaryEnabled: !_saving,
+        child: ResponsiveDialogBody(
         maxWidth: 760,
         preferredHeight: 560,
         child: Column(
@@ -587,6 +608,7 @@ class _PurchaseFormDialogState extends ConsumerState<PurchaseFormDialog> {
             ],
           ],
         ),
+      ),
       ),
       actions: [
         TextButton(

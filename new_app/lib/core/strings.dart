@@ -961,6 +961,27 @@ class AppStrings {
     'received_at': 'تاريخ الاستلام',
     'cancelled_at': 'تاريخ الإلغاء',
     'change_product': 'تغيير المنتج',
+    'purchase_history': 'سجل المشتريات',
+    'purchase_history_empty': 'لا يوجد سجل مشتريات لهذا المنتج',
+    'purchase_history_readonly': 'سجل للقراءة فقط — لا يمكن تعديل الفواتير السابقة',
+    'last_purchase_cost': 'آخر تكلفة شراء',
+    'no_previous_purchase': 'لا يوجد شراء سابق',
+    'previous_purchase': 'الشراء السابق',
+    'last_purchase_supplier': 'المورد',
+    'current_selling_price': 'سعر البيع الحالي',
+    'no_selling_price_configured': 'لا يوجد سعر بيع محدد',
+    'selling_price': 'سعر البيع',
+    'selling_price_hint': 'سعر المنتج الأساسي — يُحدَّث عند استلام الفاتورة',
+    'purchase_cost_increase': 'التكلفة الجديدة أعلى من آخر شراء',
+    'purchase_date': 'تاريخ الشراء',
+    'previous': 'السابق',
+    'recorded_selling_price': 'سعر البيع المسجل',
+    'base_unit_cost': 'التكلفة بالوحدة الأساسية',
+    'purchase_intel_unavailable': 'تعذّر تحميل معلومات المنتج',
+    'purchase_line_profit': 'الربح المتوقع للوحدة',
+    'purchase_line_margin': 'هامش الربح الإجمالي',
+    'gross_margin_note': 'هامش إجمالي قبل المصاريف الأخرى',
+    'profit_unavailable': 'سعر البيع غير متاح — لا يمكن حساب الربح',
     'void_invoice': 'إلغاء الفاتورة',
     'void_confirm': 'تأكيد الإلغاء',
     'void_confirm_question':
@@ -1907,6 +1928,15 @@ class AppStrings {
     'license_lifetime_notice':
         'هذا الترخيص دائم — النسخة غير مقيدة بأي فترة تجريبية.',
     'license_lifetime_license_id': 'رقم الترخيص: {id}',
+    // Errors, warnings and toasts (shared, feature-agnostic wording).
+    'save_failed': 'تعذر حفظ البيانات',
+    'delete_failed': 'تعذر حذف العنصر',
+    'operation_failed': 'تعذر إتمام العملية',
+    'duplicate_product': 'المنتج موجود مسبقاً',
+    'check_entered_data': 'يرجى مراجعة البيانات المدخلة',
+    'unexpected_error': 'حدث خطأ غير متوقع',
+    'item_not_found': 'العنصر غير موجود',
+    'dismiss_notification': 'إغلاق الإشعار',
   };
 
   static const Map<String, String> _french = {
@@ -2826,6 +2856,32 @@ class AppStrings {
     'received_at': 'Reçu le',
     'cancelled_at': 'Annulé le',
     'change_product': 'Changer de produit',
+    'purchase_history': 'Historique des achats',
+    'purchase_history_empty': "Aucun achat enregistré pour ce produit",
+    'purchase_history_readonly':
+        'Lecture seule — les factures passées ne peuvent pas être modifiées',
+    'last_purchase_cost': "Dernier coût d'achat",
+    'no_previous_purchase': 'Aucun achat précédent',
+    'previous_purchase': 'Achat précédent',
+    'last_purchase_supplier': 'Fournisseur',
+    'current_selling_price': 'Prix de vente actuel',
+    'no_selling_price_configured': 'Aucun prix de vente configuré',
+    'selling_price': 'Prix de vente',
+    'selling_price_hint':
+        'Prix de base du produit — mis à jour à la réception de la facture',
+    'purchase_cost_increase':
+        "Le nouveau coût est plus élevé que le dernier achat",
+    'purchase_date': "Date d'achat",
+    'previous': 'Précédent',
+    'recorded_selling_price': 'Prix de vente enregistré',
+    'base_unit_cost': "Coût par unité de base",
+    'purchase_intel_unavailable':
+        "Impossible de charger les informations du produit",
+    'purchase_line_profit': 'Bénéfice attendu par unité',
+    'purchase_line_margin': 'Marge brute',
+    'gross_margin_note': 'Marge brute avant autres charges',
+    'profit_unavailable':
+        'Prix de vente indisponible — bénéfice non calculable',
     'void_invoice': 'Annuler la facture',
     'void_confirm': "Confirmer l'annulation",
     'void_confirm_question':
@@ -3809,6 +3865,15 @@ class AppStrings {
     'license_lifetime_notice':
         'Cette licence est permanente — aucune période d\'essai ne s\'applique.',
     'license_lifetime_license_id': 'N° de licence : {id}',
+    // Errors, warnings and toasts (shared, feature-agnostic wording).
+    'save_failed': 'Échec de l\'enregistrement',
+    'delete_failed': 'Impossible de supprimer cet élément',
+    'operation_failed': 'L\'opération n\'a pas abouti',
+    'duplicate_product': 'Le produit existe déjà',
+    'check_entered_data': 'Veuillez vérifier les données saisies',
+    'unexpected_error': 'Une erreur inattendue s\'est produite',
+    'item_not_found': 'Élément introuvable',
+    'dismiss_notification': 'Fermer la notification',
   };
 
   static const Map<String, String> _english = {
@@ -4717,6 +4782,30 @@ class AppStrings {
     'received_at': 'Received at',
     'cancelled_at': 'Cancelled at',
     'change_product': 'Change Product',
+    'purchase_history': 'Purchase History',
+    'purchase_history_empty': 'No purchase history for this product',
+    'purchase_history_readonly':
+        'Read-only — past invoices cannot be edited here',
+    'last_purchase_cost': 'Latest purchase cost',
+    'no_previous_purchase': 'No previous purchase',
+    'previous_purchase': 'Previous purchase',
+    'last_purchase_supplier': 'Supplier',
+    'current_selling_price': 'Current selling price',
+    'no_selling_price_configured': 'No selling price configured',
+    'selling_price': 'Selling price',
+    'selling_price_hint':
+        'Base product price — updated when the invoice is received',
+    'purchase_cost_increase': 'New cost is higher than the last purchase',
+    'purchase_date': 'Purchase date',
+    'previous': 'Previous',
+    'recorded_selling_price': 'Recorded selling price',
+    'base_unit_cost': 'Cost per base unit',
+    'purchase_intel_unavailable': 'Could not load product information',
+    'purchase_line_profit': 'Expected profit per unit',
+    'purchase_line_margin': 'Gross margin',
+    'gross_margin_note': 'Gross margin before other expenses',
+    'profit_unavailable':
+        'Selling price unavailable — profit cannot be computed',
     'void_invoice': 'Void Invoice',
     'void_confirm': 'Confirm Void',
     'void_confirm_question':
@@ -5687,5 +5776,14 @@ class AppStrings {
     'license_lifetime_notice':
         'This is a lifetime license — no trial period applies.',
     'license_lifetime_license_id': 'License ID: {id}',
+    // Errors, warnings and toasts (shared, feature-agnostic wording).
+    'save_failed': 'Failed to save',
+    'delete_failed': 'Unable to delete item',
+    'operation_failed': 'The operation could not be completed',
+    'duplicate_product': 'Product already exists',
+    'check_entered_data': 'Please check the entered information',
+    'unexpected_error': 'An unexpected error occurred',
+    'item_not_found': 'Item not found',
+    'dismiss_notification': 'Dismiss notification',
   };
 }

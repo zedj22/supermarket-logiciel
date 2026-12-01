@@ -31,7 +31,9 @@ import '../../core/barcode_scanner.dart';
 import '../../core/markup_percent.dart';
 import '../../core/number_format.dart';
 import '../../core/numeric_text.dart';
+import '../../core/dialog_keyboard.dart';
 import '../../core/strings.dart';
+import '../../core/toast/app_toast.dart';
 import '../../l10n/locale_provider.dart';
 import '../../network/api_client.dart';
 import '../auth/auth_provider.dart';
@@ -354,6 +356,7 @@ class _PackFormDialogState extends ConsumerState<PackFormDialog> {
         _error = validation;
         _errorDetail = null;
       });
+      AppToast.warning(context, validation);
       return;
     }
     setState(() {
@@ -420,7 +423,10 @@ class _PackFormDialogState extends ConsumerState<PackFormDialog> {
         AppStrings.t(_isEdit ? 'edit_pack' : 'add_pack', loc),
         key: const Key('pack-form-title'),
       ),
-      content: ResponsiveDialogBody(
+      content: DialogKeyboardScope(
+        onPrimaryAction: _submit,
+        primaryEnabled: !_saving,
+        child: ResponsiveDialogBody(
         maxWidth: 560,
         child: SingleChildScrollView(
           child: Column(
@@ -556,6 +562,7 @@ class _PackFormDialogState extends ConsumerState<PackFormDialog> {
             ],
           ),
         ),
+      ),
       ),
       actions: [
         TextButton(

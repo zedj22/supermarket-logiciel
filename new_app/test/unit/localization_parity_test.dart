@@ -274,9 +274,22 @@ void main() {
       // state and the shortcuts-map description) — 1687.
       // The working tree already carried two keys the baseline had not
       // counted (1689, see the note above about the uncommitted POS /
-      // receipt work), and the responsive navigation rail added the fold /
-      // unfold tooltips `nav_collapse` + `nav_expand` in ar/fr/en — 1691.
-      expect(_map('en').keys.length, 1691);
+      // receipt work); the responsive navigation rail added the fold /
+      // unfold tooltips `nav_collapse` + `nav_expand` (1691); the purchase
+      // line intelligence added fifteen keys in ar/fr/en (last purchase
+      // cost, previous purchase, supplier/date labels, current and new
+      // selling price + hint, no-history/no-price messages, the history
+      // title/empty/read-only/recorded-price labels and `previous`) — 1706;
+      // the live profit section added `base_unit_cost`,
+      // `purchase_intel_unavailable`, `purchase_line_profit`,
+      // `purchase_line_margin`, `gross_margin_note` and
+      // `profit_unavailable` — 1712.
+      // The global keyboard / toast / error-localization pass added eight
+      // shared sentences (`save_failed`, `delete_failed`,
+      // `operation_failed`, `duplicate_product`, `check_entered_data`,
+      // `unexpected_error`, `item_not_found`, `dismiss_notification`) —
+      // 1712 → 1720.
+      expect(_map('en').keys.length, 1720);
       expect(_map('ar').keys.length, _map('en').keys.length);
       expect(_map('fr').keys.length, _map('en').keys.length);
     });

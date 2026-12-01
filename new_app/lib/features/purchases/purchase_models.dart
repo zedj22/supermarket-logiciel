@@ -45,6 +45,10 @@ class PurchaseLineModel {
   final String? baseQtyEquivalent;
   final String lineTotal;
 
+  /// Base catalog selling price recorded with this line (null = the
+  /// operator did not touch the catalog price). Display only.
+  final String? sellingPrice;
+
   const PurchaseLineModel({
     required this.id,
     required this.productId,
@@ -60,6 +64,7 @@ class PurchaseLineModel {
     required this.unitCost,
     this.baseQtyEquivalent,
     required this.lineTotal,
+    this.sellingPrice,
   });
 
   factory PurchaseLineModel.fromJson(Map<String, dynamic> json) {
@@ -78,6 +83,7 @@ class PurchaseLineModel {
       unitCost: '${json['unit_cost'] ?? 0}',
       baseQtyEquivalent: json['base_qty_equivalent']?.toString(),
       lineTotal: '${json['line_total'] ?? 0}',
+      sellingPrice: json['selling_price']?.toString(),
     );
   }
 }
@@ -196,6 +202,11 @@ class DraftLine {
   final String quantity;
   final String unitCost;
 
+  /// Base catalog selling price the operator wants for this product once
+  /// the invoice is RECEIVED. Null/empty = leave the catalog untouched.
+  /// Never part of the purchase totals.
+  final String? sellingPrice;
+
   const DraftLine({
     required this.productId,
     required this.productName,
@@ -206,6 +217,7 @@ class DraftLine {
     this.multiplier,
     required this.quantity,
     required this.unitCost,
+    this.sellingPrice,
   });
 
   DraftLine copyWith({
@@ -218,6 +230,8 @@ class DraftLine {
     String? multiplier,
     String? quantity,
     String? unitCost,
+    String? sellingPrice,
+    bool clearSellingPrice = false,
     bool clearVariant = false,
     bool clearPurchaseUnit = false,
   }) {
@@ -233,6 +247,8 @@ class DraftLine {
       multiplier: clearPurchaseUnit ? null : (multiplier ?? this.multiplier),
       quantity: quantity ?? this.quantity,
       unitCost: unitCost ?? this.unitCost,
+      sellingPrice:
+          clearSellingPrice ? null : (sellingPrice ?? this.sellingPrice),
     );
   }
 
@@ -260,12 +276,17 @@ class DraftLine {
   }
 
   Map<String, dynamic> toPayload() {
+    final price = sellingPrice?.trim() ?? '';
     return {
       'product_id': productId,
       if (variantId != null) 'variant_id': variantId,
       if (purchaseUnitId != null) 'purchase_unit_id': purchaseUnitId,
       'quantity': quantity.trim(),
       'unit_cost': unitCost.trim(),
+      // Only sent when the operator actually entered a price: the server
+      // rewrites the BASE catalog price on receipt and leaves it alone
+      // otherwise. It never participates in the purchase valuation.
+      if (price.isNotEmpty) 'selling_price': price,
     };
   }
 }
@@ -340,4 +361,161 @@ int? qtyToMilli(String raw) {
 bool isWholeQty(String raw) {
   final milli = qtyToMilli(raw.trim());
   return milli != null && milli % 1000 == 0;
+}
+
+/// One RECEIVED purchase line of a product (read-only history row).
+///
+/// Values are the historical snapshots the server stored on the document:
+/// the supplier name and invoice number stay as they were at purchase
+/// time, even if the supplier has since been archived.
+class PurchaseHistoryEntry {
+  final String lineId;
+  final String purchaseId;
+  final String invoiceNumber;
+  final String status;
+  final String productUnit;
+  final String? supplierId;
+  final String? supplierName;
+  final bool supplierArchived;
+  final String? variantId;
+  final String? purchaseUnitName;
+  final String? unitMultiplier;
+  final String? baseQtyEquivalent;
+
+  /// Decimal strings — never doubles.
+  final String quantity;
+  final String unitCost;
+  final String lineTotal;
+
+  /// [unitCost] expressed in the product's BASE unit (document cost ÷
+  /// multiplier, computed by the server). This is the only figure
+  /// comparable with a purchase entered in a different package: a Box ×24
+  /// at 2 400 has a base cost of 100. Falls back to [unitCost] for lines
+  /// that already are in base units, or predate base-quantity tracking.
+  final String? baseUnitCost;
+
+  /// Base catalog selling price recorded with the line, if any.
+  final String? sellingPrice;
+  final DateTime? purchaseDate;
+  final DateTime? receivedAt;
+
+  const PurchaseHistoryEntry({
+    required this.lineId,
+    required this.purchaseId,
+    required this.invoiceNumber,
+    required this.status,
+    required this.productUnit,
+    this.supplierId,
+    this.supplierName,
+    this.supplierArchived = false,
+    this.variantId,
+    this.purchaseUnitName,
+    this.unitMultiplier,
+    this.baseQtyEquivalent,
+    required this.quantity,
+    required this.unitCost,
+    required this.lineTotal,
+    this.baseUnitCost,
+    this.sellingPrice,
+    this.purchaseDate,
+    this.receivedAt,
+  });
+
+  factory PurchaseHistoryEntry.fromJson(Map<String, dynamic> json) {
+    return PurchaseHistoryEntry(
+      lineId: '${json['line_id'] ?? ''}',
+      purchaseId: '${json['purchase_id'] ?? ''}',
+      invoiceNumber: '${json['invoice_number'] ?? ''}',
+      status: '${json['status'] ?? ''}',
+      productUnit: '${json['product_unit'] ?? ''}',
+      supplierId: json['supplier_id'] as String?,
+      supplierName: json['supplier_name'] as String?,
+      supplierArchived: json['supplier_archived'] as bool? ?? false,
+      variantId: json['variant_id'] as String?,
+      purchaseUnitName: json['purchase_unit_name'] as String?,
+      unitMultiplier: json['unit_multiplier']?.toString(),
+      baseQtyEquivalent: json['base_qty_equivalent']?.toString(),
+      quantity: '${json['quantity'] ?? 0}',
+      unitCost: '${json['unit_cost'] ?? 0}',
+      lineTotal: '${json['line_total'] ?? 0}',
+      baseUnitCost: json['base_unit_cost']?.toString(),
+      sellingPrice: json['selling_price']?.toString(),
+      purchaseDate: DateTime.tryParse('${json['purchase_date'] ?? ''}'),
+      receivedAt: DateTime.tryParse('${json['received_at'] ?? ''}'),
+    );
+  }
+
+  /// Document quantity with its purchase unit, e.g. `3 × Box`.
+  String get quantityLabel {
+    final unit = purchaseUnitName;
+    if (unit == null || unit.isEmpty) return quantity;
+    return '$quantity × $unit';
+  }
+
+  /// True when this line was bought in a package (Box/…), so its
+  /// ``unitCost`` is per package and cannot be compared directly with a
+  /// base-unit cost.
+  bool get isPackageLine {
+    final raw = unitMultiplier;
+    if (raw == null) return false;
+    final milli = moneyToMilli(raw);
+    return milli != null && milli != 1000;
+  }
+
+  /// Cost per BASE unit, preferring the server value.
+  String? get baseUnitEquivalent => baseUnitCost ?? unitCost;
+}
+
+/// Purchase intelligence for ONE product as served by
+/// `GET /api/v1/purchases/history`.
+class PurchaseProductIntel {
+  final String productId;
+  final String productUnit;
+
+  /// Base catalog price right now; null when the catalog has none (a 0
+  /// price means "not configured" and is normalised to null here).
+  final String? currentSellingPrice;
+
+  /// Newest received purchase line — the cost suggestion.
+  final PurchaseHistoryEntry? latest;
+  final List<PurchaseHistoryEntry> items;
+  final int total;
+  final int page;
+  final int pageSize;
+  final int pages;
+
+  const PurchaseProductIntel({
+    required this.productId,
+    required this.productUnit,
+    this.currentSellingPrice,
+    this.latest,
+    this.items = const [],
+    this.total = 0,
+    this.page = 1,
+    this.pageSize = 20,
+    this.pages = 1,
+  });
+
+  factory PurchaseProductIntel.fromJson(Map<String, dynamic> json) {
+    final rawPrice = json['current_selling_price']?.toString();
+    final price = (rawPrice == null || moneyToMilli(rawPrice) == 0)
+        ? null
+        : rawPrice;
+    final latest = json['latest'];
+    return PurchaseProductIntel(
+      productId: '${json['product_id'] ?? ''}',
+      productUnit: '${json['product_unit'] ?? ''}',
+      currentSellingPrice: price,
+      latest: latest is Map<String, dynamic>
+          ? PurchaseHistoryEntry.fromJson(latest)
+          : null,
+      items: (json['items'] as List<dynamic>? ?? const [])
+          .map((e) => PurchaseHistoryEntry.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      total: json['total'] as int? ?? 0,
+      page: json['page'] as int? ?? 1,
+      pageSize: json['page_size'] as int? ?? 20,
+      pages: json['pages'] as int? ?? 1,
+    );
+  }
 }

@@ -11,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/number_format.dart';
 import '../../core/numeric_text.dart';
+import '../../core/dialog_keyboard.dart';
 import '../../core/strings.dart';
 import '../../l10n/locale_provider.dart';
 import 'inventory_models.dart';
@@ -197,7 +198,11 @@ class _AdjustDialogState extends ConsumerState<AdjustDialog> {
           ),
         ],
       ),
-      content: SizedBox(
+      content: DialogKeyboardScope(
+        onPrimaryAction: _submit,
+        primaryEnabled: !_submitting,
+        fieldsSubmitNatively: true,
+        child: SizedBox(
         width: 400,
         child: SingleChildScrollView(
           child: Column(
@@ -344,6 +349,7 @@ class _AdjustDialogState extends ConsumerState<AdjustDialog> {
             ],
           ),
         ),
+      ),
       ),
       actions: [
         TextButton(

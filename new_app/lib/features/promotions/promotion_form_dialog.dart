@@ -25,7 +25,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/barcode_scanner.dart';
+import '../../core/dialog_keyboard.dart';
 import '../../core/strings.dart';
+import '../../core/toast/app_toast.dart';
 import '../../core/widgets/status_chip.dart';
 import '../../l10n/locale_provider.dart';
 import '../../network/api_client.dart';
@@ -147,6 +149,7 @@ class _PromotionFormDialogState extends ConsumerState<PromotionFormDialog> {
         _error = validation;
         _errorDetail = null;
       });
+      AppToast.warning(context, validation);
       return;
     }
     setState(() {
@@ -205,7 +208,10 @@ class _PromotionFormDialogState extends ConsumerState<PromotionFormDialog> {
         AppStrings.t(_isEdit ? 'edit_promotion' : 'add_promotion', loc),
         key: const Key('promotion-form-title'),
       ),
-      content: ResponsiveDialogBody(
+      content: DialogKeyboardScope(
+        onPrimaryAction: _submit,
+        primaryEnabled: !_saving,
+        child: ResponsiveDialogBody(
         maxWidth: 560,
         child: SingleChildScrollView(
           child: Column(
@@ -368,6 +374,7 @@ class _PromotionFormDialogState extends ConsumerState<PromotionFormDialog> {
             ],
           ),
         ),
+      ),
       ),
       actions: [
         TextButton(

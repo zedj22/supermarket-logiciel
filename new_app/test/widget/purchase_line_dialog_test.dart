@@ -220,6 +220,12 @@ void main() {
     await _pumpDialog(tester);
     await tester.enterText(find.byKey(const Key('purchase-line-qty')), '10');
     await tester.enterText(find.byKey(const Key('purchase-line-cost')), '100');
+    // The form scrolls inside the dialog: bring the control into view
+    // exactly as an operator would.
+    await tester.ensureVisible(
+      find.byKey(const Key('purchase-line-total-cost-toggle')),
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('purchase-line-total-cost-toggle')));
     await tester.pump();
 
@@ -246,6 +252,12 @@ void main() {
     await _selectBox(tester);
     await tester.enterText(find.byKey(const Key('purchase-line-qty')), '10');
     await tester.enterText(find.byKey(const Key('purchase-line-cost')), '100');
+    // The form scrolls inside the dialog: bring the control into view
+    // exactly as an operator would.
+    await tester.ensureVisible(
+      find.byKey(const Key('purchase-line-total-cost-toggle')),
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('purchase-line-total-cost-toggle')));
     await tester.pump();
 
@@ -290,6 +302,12 @@ void main() {
     await _pumpDialog(tester);
     await tester.enterText(find.byKey(const Key('purchase-line-qty')), '10');
     await tester.enterText(find.byKey(const Key('purchase-line-cost')), '100');
+    // The form scrolls inside the dialog: bring the control into view
+    // exactly as an operator would.
+    await tester.ensureVisible(
+      find.byKey(const Key('purchase-line-total-cost-toggle')),
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('purchase-line-total-cost-toggle')));
     await tester.pump();
     expect(
@@ -315,6 +333,12 @@ void main() {
       findsOneWidget,
     );
 
+    // The form scrolls inside the dialog: bring the control into view
+    // exactly as an operator would.
+    await tester.ensureVisible(
+      find.byKey(const Key('purchase-line-total-cost-toggle')),
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('purchase-line-total-cost-toggle')));
     await tester.pump();
     expect(
@@ -328,6 +352,12 @@ void main() {
     await _pumpDialog(tester);
     await tester.enterText(find.byKey(const Key('purchase-line-qty')), '0');
     await tester.enterText(find.byKey(const Key('purchase-line-cost')), '100');
+    // The form scrolls inside the dialog: bring the control into view
+    // exactly as an operator would.
+    await tester.ensureVisible(
+      find.byKey(const Key('purchase-line-total-cost-toggle')),
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('purchase-line-total-cost-toggle')));
     await tester.pump();
 
@@ -336,10 +366,10 @@ void main() {
 
     await tester.tap(find.byKey(const Key('purchase-line-submit')));
     await tester.pump();
-    expect(
-      find.text(AppStrings.t('invalid_qty', 'en')),
-      findsOneWidget,
-    );
+    // The reason is shown inline AND announced by the global toast (the
+    // toast is what stays readable when the field is scrolled away).
+    expect(find.text(AppStrings.t('invalid_qty', 'en')), findsWidgets);
+    expect(find.byKey(const Key('app-toast-message')), findsOneWidget);
     // Dialog stays open — nothing was staged.
     expect(find.byKey(const Key('purchase-line-dialog')), findsOneWidget);
   });
@@ -349,6 +379,12 @@ void main() {
     await _pumpDialog(tester);
     await tester.enterText(find.byKey(const Key('purchase-line-qty')), '3');
     await tester.enterText(find.byKey(const Key('purchase-line-cost')), '100');
+    // The form scrolls inside the dialog: bring the control into view
+    // exactly as an operator would.
+    await tester.ensureVisible(
+      find.byKey(const Key('purchase-line-total-cost-toggle')),
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('purchase-line-total-cost-toggle')));
     await tester.pump();
 

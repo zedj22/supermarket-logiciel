@@ -11,7 +11,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/dialog_keyboard.dart';
+import '../../core/error_text.dart';
 import '../../core/strings.dart';
+import '../../core/toast/app_toast.dart';
 import '../../l10n/locale_provider.dart';
 import '../pos/pos_toast.dart';
 import 'clients_error.dart';
@@ -108,6 +111,7 @@ class _CustomerFormDialogState extends ConsumerState<CustomerFormDialog> {
         _error = validation;
         _errorDetail = null;
       });
+      AppToast.warning(context, validation);
       return;
     }
     setState(() {
@@ -149,6 +153,11 @@ class _CustomerFormDialogState extends ConsumerState<CustomerFormDialog> {
         _error = failure.message;
         _errorDetail = failure.detail;
       });
+      AppToast.error(
+        context,
+        failure.message,
+        detail: sanitizeErrorDetail(failure.detail),
+      );
     }
   }
 
@@ -161,7 +170,10 @@ class _CustomerFormDialogState extends ConsumerState<CustomerFormDialog> {
         AppStrings.t(_isEdit ? 'edit_client' : 'add_client', loc),
         key: const Key('client-form-title'),
       ),
-      content: ResponsiveDialogBody(
+      content: DialogKeyboardScope(
+        onPrimaryAction: _submit,
+        primaryEnabled: !_saving,
+        child: ResponsiveDialogBody(
         maxWidth: 420,
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -252,6 +264,7 @@ class _CustomerFormDialogState extends ConsumerState<CustomerFormDialog> {
             ],
           ],
         ),
+      ),
       ),
       actions: [
         TextButton(

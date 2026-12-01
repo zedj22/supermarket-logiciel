@@ -51,6 +51,8 @@ from app.repositories.purchase import (
 )
 from app.schemas.purchase import (
     PurchaseCreateRequest,
+    PurchaseHistoryItem,
+    PurchaseHistoryResponse,
     PurchaseLineRequest,
     PurchaseLineResponse,
     PurchaseListResponse,
@@ -121,6 +123,81 @@ class PurchaseService(BaseService):
 
     def get(self, purchase_id: uuid.UUID) -> Purchase:
         return self.repo.get_by_id_or_none(purchase_id)
+
+    def product_history(
+        self,
+        product_id: uuid.UUID,
+        *,
+        page: int = 1,
+        page_size: int = 20,
+        variant_id: uuid.UUID | None = None,
+        base_only: bool = False,
+    ) -> PurchaseHistoryResponse:
+        """Read-only purchase history for ONE product.
+
+        Only RECEIVED documents count: a draft posted nothing and a
+        cancelled document was reversed, so neither may drive the cost
+        suggestion or the history list. Supplier identity is read from
+        the supplier row (name) but the history keeps working when that
+        supplier is archived — nothing here filters on archive state.
+        Single query per page (`history_for_product` selects explicit
+        columns) plus one LIMIT 1 for the latest line: no N+1.
+
+        ``variant_id`` / ``base_only`` scope BOTH the rows and the
+        ``latest`` suggestion: variants hold their own stock and price, so
+        mixing them would suggest another article's cost.
+        """
+        product = self.products.get_by_id(product_id)
+        if product is None:
+            raise NotFoundError(
+                message="Product not found",
+                details={"product_id": str(product_id)},
+            )
+        variant = None
+        if variant_id is not None:
+            variant = self.variants.get_by_id(variant_id)
+            if variant is None or variant.product_id != product.id:
+                raise NotFoundError(
+                    message="Variant not found",
+                    details={
+                        "product_id": str(product_id),
+                        "variant_id": str(variant_id),
+                    },
+                )
+        rows, total = self.repo.history_for_product(
+            product_id,
+            page=page,
+            page_size=page_size,
+            variant_id=variant_id,
+            base_only=base_only,
+        )
+        latest_row = self.repo.latest_received_line_for_product(
+            product_id,
+            variant_id=variant_id,
+            base_only=base_only,
+        )
+        # The price a sale would charge for this target: a variant's own
+        # price when configured, otherwise the inherited product price.
+        effective_price = product.price
+        if variant is not None and variant.price is not None:
+            effective_price = variant.price
+        return PurchaseHistoryResponse(
+            product_id=product.id,
+            product_unit=product.unit,
+            current_selling_price=quantize_money(
+                to_decimal(effective_price)
+            ),
+            latest=(
+                _history_item(latest_row._mapping)
+                if latest_row is not None
+                else None
+            ),
+            items=[_history_item(row._mapping) for row in rows],
+            total=total,
+            page=page,
+            page_size=page_size,
+            pages=max(1, math.ceil(total / page_size)) if page_size else 1,
+        )
 
     # ── Create ─────────────────────────────────────────────────────────
 
@@ -468,6 +545,10 @@ class PurchaseService(BaseService):
 
         purchase.status = PurchaseStatus.RECEIVED.value
         purchase.received_at = datetime.now(timezone.utc)
+        # Catalog selling prices ride the SAME transaction as the receipt:
+        # a failed posting rolls the price back with the stock, and a draft
+        # (which never reaches this method) leaves the catalog untouched.
+        self._apply_selling_prices(purchase, actor_id=actor_id)
         self._audit(
             AuditAction.RECEIVE,
             entity_id=purchase.id,
@@ -570,6 +651,118 @@ class PurchaseService(BaseService):
             ),
         )
         self.db.flush()
+
+    # ── Internals: catalog price update ────────────────────────────────
+
+    def _apply_selling_prices(
+        self, purchase: Purchase, *, actor_id: uuid.UUID | None
+    ) -> None:
+        """Apply the catalog selling prices requested by the lines.
+
+        Runs ONLY from :meth:`_post_receive`, inside the posting
+        transaction, so a draft, a cancelled document, or a failed save
+        can never change the catalog.
+
+        Target and policy
+        -----------------
+        * base-product line  -> ``products.price`` (the base retail price);
+        * variant line       -> ``product_variants.price``. When that
+          variant inherited the product price (NULL), the value is pinned
+          on the VARIANT so sibling variants and the base product keep
+          their price. Only the target a sale would actually charge is
+          changed.
+
+        Nothing else is written: selling-unit prices, multipliers,
+        wholesale prices, promotions and the weighted-average cost stay
+        exactly as configured.
+
+        Determinism
+        -----------
+        Lines are processed in a fixed order — distinct targets sorted by
+        (product_id, variant_id) — and the product row is locked before
+        its variant. Two concurrent postings that touch several products
+        therefore acquire locks in the same order and cannot deadlock,
+        and the final value never depends on ORM/DB row order.
+
+        Final-price policy (documented): **last successful posting wins**
+        per target. Two invoices received at different times leave the
+        price of the one that committed last; an older draft posted after
+        a newer invoice also wins, because receiving is what expresses
+        the operator's current intent. Conflicting prices for the SAME
+        target inside one document are rejected at line-resolution time,
+        so a single posting can never be order-dependent. A value equal to
+        the current effective price is a no-op (no pointless audit row).
+        """
+        targets: dict[tuple[uuid.UUID, uuid.UUID | None], Decimal] = {}
+        for line in purchase.lines:
+            if line.selling_price is None:
+                continue
+            targets[(line.product_id, line.variant_id)] = quantize_money(
+                to_decimal(line.selling_price)
+            )
+
+        for product_id, variant_id in sorted(
+            targets, key=lambda key: (str(key[0]), str(key[1] or ""))
+        ):
+            target = targets[(product_id, variant_id)]
+            product = self.products.get_for_update(product_id)
+            if product is None:  # pragma: no cover — FK guarantees existence
+                continue
+            if product.archived_at is not None:
+                logger.warning(
+                    "purchase_price_update_skipped_archived",
+                    purchase_id=str(purchase.id),
+                    product_id=str(product.id),
+                )
+                continue
+
+            if variant_id is None:
+                current = quantize_money(to_decimal(product.price))
+                if current == target:
+                    continue
+                product.price = float(target)
+                self._audit(
+                    AuditAction.UPDATE,
+                    entity_id=product.id,
+                    actor_id=actor_id,
+                    details=(
+                        f"catalog selling price {current} -> {target} "
+                        f"from purchase {purchase.invoice_number}"
+                    ),
+                    entity_type="product",
+                )
+                continue
+
+            variant = self.variants.get_for_update(variant_id)
+            if variant is None:  # pragma: no cover — FK guarantees existence
+                continue
+            if variant.archived_at is not None:
+                logger.warning(
+                    "purchase_price_update_skipped_archived_variant",
+                    purchase_id=str(purchase.id),
+                    variant_id=str(variant.id),
+                )
+                continue
+            current = quantize_money(
+                to_decimal(
+                    variant.price
+                    if variant.price is not None
+                    else product.price
+                )
+            )
+            if current == target:
+                continue
+            variant.price = target
+            self._audit(
+                AuditAction.UPDATE,
+                entity_id=variant.id,
+                actor_id=actor_id,
+                details=(
+                    f"variant selling price {current} -> {target} "
+                    f"from purchase {purchase.invoice_number}"
+                ),
+                entity_type="product_variant",
+            )
 
     # ── Internals: guards / validation ─────────────────────────────────
 
@@ -714,6 +907,41 @@ class PurchaseService(BaseService):
         frozen at document time.
         """
         resolved: list[dict[str, Any]] = []
+        # One catalog target may appear on several lines (e.g. the same
+        # article split over two supplier lots). Only the price is
+        # ambiguous: two DIFFERENT requested prices for one target would
+        # make the final catalog value depend on row order, so they are
+        # rejected here instead of silently letting one win.
+        requested_prices: dict[tuple[uuid.UUID, uuid.UUID | None], Decimal] = {}
+
+        def _register_price(
+            target: tuple[uuid.UUID, uuid.UUID | None],
+            selling_price: Decimal | None,
+            line_index: int,
+        ) -> None:
+            if selling_price is None:
+                return
+            price = quantize_money(to_decimal(selling_price))
+            previous = requested_prices.get(target)
+            if previous is not None and previous != price:
+                raise BusinessRuleError(
+                    message=(
+                        "Conflicting selling prices for the same product "
+                        "on one purchase"
+                    ),
+                    code="PURCHASE_LINE_INVALID",
+                    details={
+                        "line": line_index,
+                        "product_id": str(target[0]),
+                        "variant_id": (
+                            str(target[1]) if target[1] is not None else None
+                        ),
+                        "first_selling_price": str(previous),
+                        "selling_price": str(price),
+                    },
+                )
+            requested_prices[target] = price
+
         for idx, req in enumerate(request_lines):
             product = self.products.get_by_id(req.product_id)
             if product is None:
@@ -772,6 +1000,11 @@ class PurchaseService(BaseService):
                 )
             multiplier = to_decimal(unit.multiplier) if unit else Decimal("1")
             base_qty = (qty * multiplier).quantize(QTY_QUANTUM)
+            _register_price(
+                (product.id, variant.id if variant else None),
+                req.selling_price,
+                idx,
+            )
 
             name = product.name
             sku = product.sku
@@ -796,6 +1029,10 @@ class PurchaseService(BaseService):
                     "unit_cost": cost,
                     "base_qty_equivalent": base_qty,
                     "line_total": quantize_money(qty * cost),
+                    # Selling price is a CATALOG request, never valuation:
+                    # it is snapshotted on the line for the draft round
+                    # trip and applied only on receipt.
+                    "selling_price": req.selling_price,
                 }
             )
         return resolved
@@ -809,13 +1046,14 @@ class PurchaseService(BaseService):
         entity_id: uuid.UUID,
         actor_id: uuid.UUID | None,
         details: str = "",
+        entity_type: str = "purchase",
     ) -> None:
         """Append an audit row inside the current transaction."""
         self.db.add(
             AuditLog(
                 user_id=actor_id,
                 action=action.value,
-                entity_type="purchase",
+                entity_type=entity_type,
                 entity_id=entity_id,
                 details=details,
             )
@@ -841,6 +1079,7 @@ def _build_line(purchase_id: uuid.UUID, snap: dict[str, Any]) -> PurchaseLine:
         purchase_unit_name=snap["purchase_unit_name"],
         unit_multiplier=snap["unit_multiplier"],
         base_qty_equivalent=snap["base_qty_equivalent"],
+        selling_price=snap["selling_price"],
     )
 
 
@@ -894,8 +1133,58 @@ def to_response(
                     else None
                 ),
                 line_total=quantize_money(to_decimal(ln.line_total)),
+                selling_price=(
+                    quantize_money(to_decimal(ln.selling_price))
+                    if ln.selling_price is not None
+                    else None
+                ),
             )
             for ln in purchase.lines
         ],
         idempotent_replay=idempotent_replay,
+    )
+
+
+def _history_item(row) -> PurchaseHistoryItem:
+    """Map one labelled history row (repository projection) to the API."""
+    multiplier = row["unit_multiplier"]
+    base_qty = row["base_qty_equivalent"]
+    selling_price = row["line_selling_price"]
+    unit_cost = quantize_money(to_decimal(row["unit_cost"]))
+    # Cost per BASE unit: the only figure comparable with a purchase in a
+    # different package (a Box ×24 at 2 400 is 100 per base unit). Lines
+    # already in base units pass through unchanged.
+    base_unit_cost = unit_cost
+    if multiplier is not None:
+        divisor = to_decimal(multiplier)
+        if divisor > 0 and divisor != 1:
+            base_unit_cost = quantize_money(unit_cost / divisor)
+    return PurchaseHistoryItem(
+        line_id=row["line_id"],
+        purchase_id=row["purchase_id"],
+        invoice_number=row["invoice_number"],
+        status=row["purchase_status"],
+        purchase_date=row["purchase_date"],
+        received_at=row["received_at"],
+        supplier_id=row["supplier_id"],
+        supplier_name=row["supplier_name"],
+        supplier_archived=bool(row["supplier_archived_at"]),
+        variant_id=row["variant_id"],
+        product_unit=row["product_unit"],
+        purchase_unit_name=row["purchase_unit_name"],
+        unit_multiplier=(
+            to_decimal(multiplier) if multiplier is not None else None
+        ),
+        quantity=to_decimal(row["quantity"]),
+        unit_cost=unit_cost,
+        line_total=quantize_money(to_decimal(row["line_total"])),
+        base_qty_equivalent=(
+            to_decimal(base_qty) if base_qty is not None else None
+        ),
+        base_unit_cost=base_unit_cost,
+        selling_price=(
+            quantize_money(to_decimal(selling_price))
+            if selling_price is not None
+            else None
+        ),
     )

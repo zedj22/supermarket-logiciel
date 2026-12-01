@@ -12,7 +12,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/dialog_keyboard.dart';
+import '../../core/error_text.dart';
 import '../../core/strings.dart';
+import '../../core/toast/app_toast.dart';
 import '../../l10n/locale_provider.dart';
 import 'models.dart';
 import 'products_providers.dart';
@@ -160,6 +163,9 @@ class _SellingUnitFormDialogState
     final validation = _validate();
     if (validation != null) {
       setState(() => _error = validation);
+      // Localized warning keeps the dialog open AND is visible even while
+      // the invalid field has scrolled out of the body.
+      AppToast.warning(context, validation);
       return;
     }
     setState(() {
@@ -189,6 +195,11 @@ class _SellingUnitFormDialogState
         _saving = false;
         _error = error;
       });
+      AppToast.error(
+        context,
+        AppStrings.t('save_failed', ref.read(localeProvider).flutterLocale.languageCode),
+        detail: sanitizeErrorDetail(error),
+      );
     }
   }
 
@@ -202,7 +213,10 @@ class _SellingUnitFormDialogState
       title: Text(
         AppStrings.t(_isEdit ? 'edit_selling_unit' : 'add_selling_unit', loc),
       ),
-      content: SizedBox(
+      content: DialogKeyboardScope(
+        onPrimaryAction: _submit,
+        primaryEnabled: !_saving,
+        child: SizedBox(
         width: 440,
         child: SingleChildScrollView(
           child: Column(
@@ -301,6 +315,7 @@ class _SellingUnitFormDialogState
             ],
           ),
         ),
+      ),
       ),
       actions: [
         TextButton(

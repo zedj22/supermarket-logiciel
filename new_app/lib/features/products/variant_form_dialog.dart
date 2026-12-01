@@ -11,7 +11,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/dialog_keyboard.dart';
+import '../../core/error_text.dart';
 import '../../core/strings.dart';
+import '../../core/toast/app_toast.dart';
 import '../../l10n/locale_provider.dart';
 import 'models.dart';
 import 'products_providers.dart';
@@ -139,6 +142,7 @@ class _VariantFormDialogState extends ConsumerState<VariantFormDialog> {
     final validation = _validate();
     if (validation != null) {
       setState(() => _error = validation);
+      AppToast.warning(context, validation);
       return;
     }
     setState(() {
@@ -168,6 +172,14 @@ class _VariantFormDialogState extends ConsumerState<VariantFormDialog> {
         _saving = false;
         _error = error;
       });
+      AppToast.error(
+        context,
+        AppStrings.t(
+          'save_failed',
+          ref.read(localeProvider).flutterLocale.languageCode,
+        ),
+        detail: sanitizeErrorDetail(error),
+      );
     }
   }
 
@@ -179,7 +191,10 @@ class _VariantFormDialogState extends ConsumerState<VariantFormDialog> {
     return AlertDialog(
       key: const Key('variant-form-dialog'),
       title: Text(AppStrings.t(_isEdit ? 'edit_variant' : 'add_variant', loc)),
-      content: SizedBox(
+      content: DialogKeyboardScope(
+        onPrimaryAction: _submit,
+        primaryEnabled: !_saving,
+        child: SizedBox(
         width: 440,
         child: SingleChildScrollView(
           child: Column(
@@ -268,6 +283,7 @@ class _VariantFormDialogState extends ConsumerState<VariantFormDialog> {
             ],
           ),
         ),
+      ),
       ),
       actions: [
         TextButton(

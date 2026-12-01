@@ -28,7 +28,10 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/barcode_scanner.dart';
 import '../../core/scan_diagnostics.dart';
+import '../../core/dialog_keyboard.dart';
+import '../../core/error_text.dart';
 import '../../core/form_navigation.dart';
+import '../../core/toast/app_toast.dart';
 import '../../core/markup_percent.dart';
 import '../../core/number_format.dart';
 import '../../core/numeric_text.dart';
@@ -737,6 +740,7 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
     final validation = _validate();
     if (validation != null) {
       setState(() => _error = validation);
+      AppToast.warning(context, validation);
       return;
     }
     setState(() {
@@ -762,6 +766,11 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
         _saving = false;
         _error = error;
       });
+      AppToast.error(
+        context,
+        error,
+        detail: sanitizeErrorDetail(error),
+      );
       return;
     }
 
@@ -848,7 +857,15 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
     return AlertDialog(
       key: const Key('product-form-dialog'),
       title: Text(AppStrings.t(_isEdit ? 'edit_product' : 'add_product', loc)),
-      content: ResponsiveDialogBody(
+      content: DialogKeyboardScope(
+        onPrimaryAction: _submit,
+        primaryEnabled: !_saving,
+        // The same Up/Down field order the form already declared.
+        order: _navigationOrder(canSeeCost: canSeeCost),
+        skip: quantityReadOnly
+            ? <FocusNode>{_quantityFocus}
+            : const <FocusNode>{},
+        child: ResponsiveDialogBody(
         maxWidth: 560,
         child: LayoutBuilder(
           builder: (context, constraints) {
@@ -1225,6 +1242,7 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
             );
           },
         ),
+      ),
       ),
       actions: [
         TextButton(

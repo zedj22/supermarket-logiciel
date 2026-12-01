@@ -19,7 +19,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/colors.dart';
 import '../../core/number_format.dart';
 import '../../core/numeric_text.dart';
+import '../../core/dialog_keyboard.dart';
 import '../../core/strings.dart';
+import '../../core/toast/app_toast.dart';
 import '../../l10n/locale_provider.dart';
 import '../auth/permission_helpers.dart';
 import '../loyalty/loyalty_providers.dart';
@@ -119,6 +121,7 @@ class _PaymentDialogState extends ConsumerState<PaymentDialog> {
     final err = _validate(_method);
     if (err != null) {
       setState(() => _error = err);
+      AppToast.warning(context, err);
       return;
     }
     setState(() {
@@ -151,14 +154,18 @@ class _PaymentDialogState extends ConsumerState<PaymentDialog> {
       Navigator.pop(context, result);
     } else {
       final cart = ref.read(posCartProvider);
+      final failureMessage = cart.lastError ??
+          AppStrings.t(
+            'sale_failed',
+            ref.read(localeProvider).flutterLocale.languageCode,
+          );
       setState(() {
         _submitting = false;
-        _error = cart.lastError ??
-            AppStrings.t(
-              'sale_failed',
-              ref.read(localeProvider).flutterLocale.languageCode,
-            );
+        _error = failureMessage;
       });
+      // Dialog stays open with its inline line; the toast makes the failed
+      // sale visible without any backend text.
+      AppToast.error(context, failureMessage);
     }
   }
 
@@ -202,7 +209,11 @@ class _PaymentDialogState extends ConsumerState<PaymentDialog> {
     return AlertDialog(
       key: const Key('payment-dialog'),
       title: Text(AppStrings.t('payment', loc)),
-      content: ResponsiveDialogBody(
+      content: DialogKeyboardScope(
+        onPrimaryAction: _submit,
+        primaryEnabled: !_submitting,
+        fieldsSubmitNatively: true,
+        child: ResponsiveDialogBody(
         maxWidth: width,
         child: SingleChildScrollView(
           child: Column(
@@ -363,6 +374,7 @@ class _PaymentDialogState extends ConsumerState<PaymentDialog> {
             ],
           ),
         ),
+      ),
       ),
       actions: [
         TextButton(

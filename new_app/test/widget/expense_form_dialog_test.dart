@@ -265,10 +265,13 @@ void main() {
       await tester.pump();
 
       expect(find.byKey(const Key('expense-form-error')), findsOneWidget);
+      // Inline line plus the localized toast: both carry the same reason,
+      // so the failure is visible even when the field is out of view.
       expect(
         find.text(AppStrings.t('expense_amount_invalid', 'en')),
-        findsOneWidget,
+        findsWidgets,
       );
+      expect(find.byKey(const Key('app-toast-message')), findsOneWidget);
       expect(
         find.text(AppStrings.t('expense_title_required', 'en')),
         findsNothing,
@@ -428,9 +431,10 @@ void main() {
       expect(find.byKey(const Key('expense-form-dialog')), findsOneWidget);
       expect(
         find.text(AppStrings.t('error_idempotency_conflict', 'en')),
-        findsOneWidget,
+        findsWidgets,
         reason: 'the message must be localized, never the raw backend text',
       );
+      expect(find.byKey(const Key('app-toast-message')), findsOneWidget);
       expect(
         find.byKey(const Key('expense-form-error-detail')),
         findsOneWidget,

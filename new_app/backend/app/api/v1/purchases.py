@@ -27,6 +27,7 @@ from app.models.enums import PermissionScope
 from app.models.user import User
 from app.schemas.purchase import (
     PurchaseCreateRequest,
+    PurchaseHistoryResponse,
     PurchaseListResponse,
     PurchaseResponse,
     PurchaseUpdateRequest,
@@ -67,6 +68,49 @@ def list_purchases(
         q=q,
         status=status,
         supplier_id=supplier_id,
+    )
+
+
+@router.get(
+    "/history",
+    response_model=PurchaseHistoryResponse,
+    summary="Product purchase history",
+    tags=["purchases"],
+)
+def product_purchase_history(
+    product_id: uuid.UUID = Query(..., description="Product to inspect"),
+    variant_id: uuid.UUID | None = Query(
+        None, description="Restrict history to one variant"
+    ),
+    base_only: bool = Query(
+        False,
+        description="Only lines recorded without a variant (base product)",
+    ),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
+    user: User = Depends(require_permission(PermissionScope.PURCHASE_VIEW)),
+    service: PurchaseService = Depends(_get_service),
+) -> PurchaseHistoryResponse:
+    """READ-ONLY receipt history of ONE product, newest first.
+
+    Drafts and cancelled documents are excluded (they posted nothing or
+    were reversed), so the latest row is a valid cost suggestion. The
+    response also carries the product's current base catalog price.
+
+    ``variant_id`` scopes the history (and its ``latest`` suggestion) to a
+    single variant; ``base_only`` restricts it to lines recorded without a
+    variant. Without either, every line of the product is returned — the
+    read-only history dialog uses that broader view.
+
+    Declared BEFORE ``/{purchase_id}`` so the literal path is not
+    consumed by the UUID route.
+    """
+    return service.product_history(
+        product_id,
+        page=page,
+        page_size=page_size,
+        variant_id=variant_id,
+        base_only=base_only,
     )
 
 

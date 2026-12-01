@@ -8,7 +8,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/dialog_keyboard.dart';
+import '../../core/error_text.dart';
 import '../../core/strings.dart';
+import '../../core/toast/app_toast.dart';
 import '../../l10n/locale_provider.dart';
 import '../pos/pos_toast.dart';
 import 'suppliers_error.dart';
@@ -110,6 +113,7 @@ class _SupplierFormDialogState extends ConsumerState<SupplierFormDialog> {
         _error = validation;
         _errorDetail = null;
       });
+      AppToast.warning(context, validation);
       return;
     }
     setState(() {
@@ -149,6 +153,11 @@ class _SupplierFormDialogState extends ConsumerState<SupplierFormDialog> {
         _error = failure.message;
         _errorDetail = failure.detail;
       });
+      AppToast.error(
+        context,
+        failure.message,
+        detail: sanitizeErrorDetail(failure.detail),
+      );
     }
   }
 
@@ -161,7 +170,10 @@ class _SupplierFormDialogState extends ConsumerState<SupplierFormDialog> {
         AppStrings.t(_isEdit ? 'edit_supplier' : 'add_supplier', loc),
         key: const Key('supplier-form-title'),
       ),
-      content: SizedBox(
+      content: DialogKeyboardScope(
+        onPrimaryAction: _submit,
+        primaryEnabled: !_saving,
+        child: SizedBox(
         width: 460,
         child: SingleChildScrollView(
           child: Column(
@@ -281,6 +293,7 @@ class _SupplierFormDialogState extends ConsumerState<SupplierFormDialog> {
             ],
           ),
         ),
+      ),
       ),
       actions: [
         TextButton(

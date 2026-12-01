@@ -620,17 +620,18 @@ void main() {
 
     // Dialog stays open on failure with the localized database copy.
     expect(find.byKey(const Key('purchase-form-dialog')), findsOneWidget);
+    // Inline headline + the localized error toast both carry the copy.
     expect(
       find.text(AppStrings.t('database_constraint', 'en')),
-      findsOneWidget,
+      findsWidgets,
     );
     expect(
       find.text(AppStrings.t('stock_conflict', 'en')),
       findsNothing,
     );
-    // Raw backend text travels as the secondary detail line.
+    // Raw backend text travels as the secondary detail line (inline + toast).
     expect(find.byKey(const Key('purchase-form-error-detail')), findsOneWidget);
-    expect(find.text('A database constraint was violated'), findsOneWidget);
+    expect(find.text('A database constraint was violated'), findsWidgets);
   });
 
   testWidgets(
@@ -660,7 +661,7 @@ void main() {
     expect(find.byKey(const Key('purchase-form-dialog')), findsOneWidget);
     expect(
       find.text(AppStrings.t('stock_conflict', 'en')),
-      findsOneWidget,
+      findsWidgets,
     );
     expect(
       find.text(AppStrings.t('database_constraint', 'en')),

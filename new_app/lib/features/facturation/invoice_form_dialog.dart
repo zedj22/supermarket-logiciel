@@ -24,7 +24,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/numeric_text.dart';
+import '../../core/dialog_keyboard.dart';
 import '../../core/strings.dart';
+import '../../core/toast/app_toast.dart';
 import '../../l10n/locale_provider.dart';
 import '../../l10n/receipt_language_provider.dart';
 import '../pos/pos_toast.dart';
@@ -353,6 +355,7 @@ class _InvoiceFormDialogState extends ConsumerState<InvoiceFormDialog> {
         _error = validation;
         _errorDetail = null;
       });
+      AppToast.warning(context, validation);
       return;
     }
     setState(() {
@@ -403,7 +406,10 @@ class _InvoiceFormDialogState extends ConsumerState<InvoiceFormDialog> {
         AppStrings.t(_isEdit ? 'edit_document' : 'new_document', loc),
         key: const Key('invoice-form-title'),
       ),
-      content: ResponsiveDialogBody(
+      content: DialogKeyboardScope(
+        onPrimaryAction: _submit,
+        primaryEnabled: !_saving,
+        child: ResponsiveDialogBody(
         maxWidth: 720,
         child: SingleChildScrollView(
           child: Column(
@@ -805,6 +811,7 @@ class _InvoiceFormDialogState extends ConsumerState<InvoiceFormDialog> {
             ],
           ),
         ),
+      ),
       ),
       actions: [
         TextButton(

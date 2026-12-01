@@ -655,7 +655,9 @@ void main() {
     await tester.enterText(find.byKey(const Key('quantity-input')), '2');
     await tester.pump();
     // Enter with an EMPTY scan buffer is ordinary typing-submit: the
-    // engine's done action reaches the dialog exactly as before.
+    // engine's done action reaches the dialog exactly as before (its
+    // quantity field submits natively, so the shared contract leaves the
+    // key alone — one Enter, one line).
     final submitted = await _deliverEnter(tester);
 
     expect(submitted, isFalse, reason: 'nothing consumed a human Enter');

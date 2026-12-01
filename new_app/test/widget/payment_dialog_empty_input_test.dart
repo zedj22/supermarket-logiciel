@@ -209,10 +209,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('payment-dialog')), findsOneWidget);
-      expect(
-        find.text(AppStrings.t('paid_too_low', 'en')),
-        findsOneWidget,
-      );
+      // Inline line + the localized warning toast.
+      expect(find.text(AppStrings.t('paid_too_low', 'en')), findsWidgets);
       expectNoSale(payloads);
       expect(paidText(tester), isEmpty);
       expect(tester.takeException(), isNull);
@@ -237,7 +235,8 @@ void main() {
       await tester.tap(find.byKey(const Key('payment-submit')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('payment-dialog')), findsOneWidget);
-      expect(find.text(AppStrings.t('paid_too_low', 'en')), findsOneWidget);
+      // Inline line + the localized toast both carry the reason.
+      expect(find.text(AppStrings.t('paid_too_low', 'en')), findsWidgets);
       expectNoSale(payloads);
       expect(tester.takeException(), isNull);
     });
@@ -349,7 +348,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('payment-dialog')), findsOneWidget);
-      expect(find.text(AppStrings.t('paid_too_low', 'en')), findsOneWidget);
+      // Inline line + the localized toast both carry the reason.
+      expect(find.text(AppStrings.t('paid_too_low', 'en')), findsWidgets);
       expectNoSale(payloads);
       expect(tester.takeException(), isNull);
     });
@@ -389,13 +389,13 @@ void main() {
 
       await tester.tap(find.byKey(const Key('payment-submit')));
       await tester.pumpAndSettle();
-      expect(find.text(AppStrings.t('invalid_amount', 'en')), findsOneWidget);
+      expect(find.text(AppStrings.t('invalid_amount', 'en')), findsWidgets);
       expectNoSale(payloads);
 
       await enterPaid(tester, '99');
       await tester.tap(find.byKey(const Key('payment-submit')));
       await tester.pumpAndSettle();
-      expect(find.text(AppStrings.t('invalid_amount', 'en')), findsOneWidget);
+      expect(find.text(AppStrings.t('invalid_amount', 'en')), findsWidgets);
       expectNoSale(payloads);
 
       await enterPaid(tester, '100.00');
@@ -418,7 +418,7 @@ void main() {
       await tester.tap(find.byKey(const Key('payment-submit')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('payment-dialog')), findsOneWidget);
-      expect(find.text(AppStrings.t('invalid_amount', 'en')), findsOneWidget);
+      expect(find.text(AppStrings.t('invalid_amount', 'en')), findsWidgets);
       expectNoSale(payloads);
 
       await enterPaid(tester, '40');

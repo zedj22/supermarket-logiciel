@@ -28,13 +28,20 @@ QTY_MAX = Decimal("999999999999.999")
 
 
 class PurchaseLineRequest(StrictBaseModel):
-    """One purchase line as submitted by clients."""
+    """One purchase line as submitted by clients.
+
+    ``selling_price`` is OPTIONAL and never part of the purchase
+    valuation: when present it asks the server to make that value the
+    product's BASE catalog selling price once the document is received.
+    NULL means "leave the catalog price untouched".
+    """
 
     product_id: uuid.UUID
     variant_id: uuid.UUID | None = None
     purchase_unit_id: uuid.UUID | None = None
     quantity: Decimal = Field(..., gt=0, le=QTY_MAX)
     unit_cost: Decimal = Field(..., ge=0, le=MONEY_MAX)
+    selling_price: Decimal | None = Field(default=None, ge=0, le=MONEY_MAX)
 
 
 class PurchaseCreateRequest(StrictBaseModel):
@@ -110,6 +117,8 @@ class PurchaseLineResponse(StrictBaseModel):
     unit_cost: Decimal
     base_qty_equivalent: Decimal | None = None
     line_total: Decimal
+    # Base catalog selling price requested with this line (NULL = none).
+    selling_price: Decimal | None = None
 
 
 class PurchaseResponse(StrictBaseModel):
@@ -141,6 +150,60 @@ class PurchaseResponse(StrictBaseModel):
 
 class PurchaseListResponse(StrictBaseModel):
     items: list[PurchaseResponse]
+    total: int
+    page: int = 1
+    page_size: int = 20
+    pages: int = 1
+
+
+class PurchaseHistoryItem(StrictBaseModel):
+    """One RECEIVED purchase line of a product, with historical identity.
+
+    Supplier name / invoice number are the values snapshotted on the
+    document, so an archived or renamed supplier still shows what was
+    purchased from at the time.
+    """
+
+    line_id: uuid.UUID
+    purchase_id: uuid.UUID
+    invoice_number: str
+    status: str
+    purchase_date: datetime
+    received_at: datetime | None = None
+    supplier_id: uuid.UUID | None = None
+    supplier_name: str | None = None
+    supplier_archived: bool = False
+    variant_id: uuid.UUID | None = None
+    product_unit: str
+    purchase_unit_name: str | None = None
+    unit_multiplier: Decimal | None = None
+    quantity: Decimal
+    unit_cost: Decimal
+    line_total: Decimal
+    base_qty_equivalent: Decimal | None = None
+    # Unit cost expressed in the product's BASE unit (document cost ÷
+    # multiplier). It is the only value comparable with a differently
+    # packaged purchase — a Box ×24 at 2 400 has a base cost of 100.
+    base_unit_cost: Decimal | None = None
+    # Base catalog selling price recorded with this line (NULL when the
+    # purchase was entered without touching the catalog price, or when the
+    # row predates the column — never invented).
+    selling_price: Decimal | None = None
+
+
+class PurchaseHistoryResponse(StrictBaseModel):
+    """Product-scoped purchase history + the price decision inputs.
+
+    ``latest`` is the newest RECEIVED purchase line for the product (the
+    cost suggestion); ``current_selling_price`` is the product's current
+    base catalog price straight from ``products.price``.
+    """
+
+    product_id: uuid.UUID
+    product_unit: str
+    current_selling_price: Decimal | None = None
+    latest: PurchaseHistoryItem | None = None
+    items: list[PurchaseHistoryItem]
     total: int
     page: int = 1
     page_size: int = 20

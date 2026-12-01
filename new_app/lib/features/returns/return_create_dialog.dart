@@ -24,7 +24,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/number_format.dart';
 import '../../core/numeric_text.dart';
+import '../../core/dialog_keyboard.dart';
+import '../../core/error_text.dart';
 import '../../core/strings.dart';
+import '../../core/toast/app_toast.dart';
 import '../../l10n/locale_provider.dart';
 import '../pos/pos_models.dart';
 import 'return_models.dart';
@@ -204,6 +207,7 @@ class _ReturnCreateDialogState extends ConsumerState<ReturnCreateDialog> {
         _error = problem;
         _errorDetail = null;
       });
+      AppToast.warning(context, problem);
       return;
     }
     setState(() {
@@ -223,6 +227,11 @@ class _ReturnCreateDialogState extends ConsumerState<ReturnCreateDialog> {
         _error = error?.message;
         _errorDetail = error?.detail;
       });
+      AppToast.error(
+        context,
+        error?.message ?? AppStrings.t('save_failed', loc),
+        detail: sanitizeErrorDetail(error?.detail),
+      );
       return;
     }
     Navigator.pop(context, result);
@@ -243,7 +252,10 @@ class _ReturnCreateDialogState extends ConsumerState<ReturnCreateDialog> {
         AppStrings.t('return_mode_linked', loc),
         key: const Key('return-create-title'),
       ),
-      content: ResponsiveDialogBody(
+      content: DialogKeyboardScope(
+        onPrimaryAction: _submit,
+        primaryEnabled: !_submitting,
+        child: ResponsiveDialogBody(
         maxWidth: 620,
         preferredHeight: 480,
         child: _loading
@@ -297,6 +309,7 @@ class _ReturnCreateDialogState extends ConsumerState<ReturnCreateDialog> {
                   ],
                 ),
               ),
+      ),
       ),
       actions: [
         TextButton(

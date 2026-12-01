@@ -17,6 +17,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/numeric_text.dart';
+import '../../core/dialog_keyboard.dart';
 import '../../core/strings.dart';
 import '../../l10n/locale_provider.dart';
 import '../auth/auth_provider.dart';
@@ -441,7 +442,11 @@ class _InvoiceLineDialogState extends ConsumerState<InvoiceLineDialog> {
         AppStrings.t(_isEdit ? 'edit_line' : 'add_line', loc),
         key: const Key('invoice-line-title'),
       ),
-      content: ResponsiveDialogBody(
+      content: DialogKeyboardScope(
+        onPrimaryAction: () => _submit(loc),
+        primaryEnabled: !_saving,
+        fieldsSubmitNatively: true,
+        child: ResponsiveDialogBody(
         maxWidth: 560,
         // The reference-price section grows the dialog — scroll instead
         // of overflowing on short windows / small devices.
@@ -733,6 +738,7 @@ class _InvoiceLineDialogState extends ConsumerState<InvoiceLineDialog> {
             ],
           ),
         ),
+      ),
       ),
       actions: [
         TextButton(

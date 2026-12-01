@@ -7,6 +7,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/dialog_keyboard.dart';
 import '../../core/strings.dart';
 
 /// Returns the typed reason, or null when the cashier cancels.
@@ -65,7 +66,10 @@ class _VoidReasonDialogState extends State<VoidReasonDialog> {
         AppStrings.t('void_invoice', loc),
         key: const Key('void-dialog-title'),
       ),
-      content: SizedBox(
+      content: DialogKeyboardScope(
+        onPrimaryAction: _submit,
+        fieldsSubmitNatively: true,
+        child: SizedBox(
         width: 460,
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -104,6 +108,7 @@ class _VoidReasonDialogState extends State<VoidReasonDialog> {
             ),
           ],
         ),
+      ),
       ),
       actions: [
         TextButton(

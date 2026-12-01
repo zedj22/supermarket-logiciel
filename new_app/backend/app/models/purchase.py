@@ -125,6 +125,15 @@ class PurchaseLine(Base, UUIDMixin, TimestampMixin):
     base_qty_equivalent: Mapped[float | None] = mapped_column(
         Numeric(18, 3), nullable=True
     )
+    # Optional catalog selling price attached to this line when the purchase
+    # was entered (Phase 21). It is a REQUEST, not a valuation: the base
+    # product price is only rewritten when the document is received, and the
+    # snapshot here makes the intent survive a saved draft and documents
+    # which selling price accompanied each historical purchase. NULL means
+    # "the operator did not touch the price" — the catalog is left alone.
+    selling_price: Mapped[float | None] = mapped_column(
+        Numeric(18, 3), nullable=True
+    )
 
     # Relationships
     purchase: Mapped["Purchase"] = relationship(

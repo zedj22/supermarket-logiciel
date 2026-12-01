@@ -14,8 +14,9 @@ from sqlalchemy import func, or_, select
 
 from app.domain.unit_conversions import to_decimal
 from app.domain.valuation import quantize_money
+from app.models.enums import PurchaseStatus
 from app.models.party import Supplier
-from app.models.purchase import Purchase
+from app.models.purchase import Purchase, PurchaseLine
 from app.models.supplier_ledger import ENTRY_SIGN, SupplierLedgerEntry
 from app.repositories.base import BaseRepository
 
@@ -87,6 +88,127 @@ class PurchaseRepository(BaseRepository[Purchase]):
             self.model.client_request_id == client_request_id
         )
         return self.db.execute(stmt).scalar_one_or_none()
+
+    @staticmethod
+    def _history_stmt(
+        product_id: uuid.UUID,
+        *,
+        include_cancelled: bool,
+        variant_id: uuid.UUID | None = None,
+        base_only: bool = False,
+    ):
+        """One SELECT: line + header + supplier identity.
+
+        Explicit columns (no ORM entity loading) keep this to a SINGLE
+        query for a whole history page — notably it never walks
+        ``Purchase.lines`` or ``Purchase.supplier`` per row (no N+1),
+        and it does not depend on the supplier still being active.
+        """
+        statuses = [PurchaseStatus.RECEIVED.value]
+        if include_cancelled:
+            statuses.append(PurchaseStatus.CANCELLED.value)
+        stmt = (
+            select(
+                PurchaseLine.id.label("line_id"),
+                PurchaseLine.purchase_id.label("purchase_id"),
+                PurchaseLine.product_id.label("product_id"),
+                PurchaseLine.variant_id.label("variant_id"),
+                PurchaseLine.product_unit.label("product_unit"),
+                PurchaseLine.purchase_unit_name.label("purchase_unit_name"),
+                PurchaseLine.unit_multiplier.label("unit_multiplier"),
+                PurchaseLine.quantity.label("quantity"),
+                PurchaseLine.unit_cost.label("unit_cost"),
+                PurchaseLine.line_total.label("line_total"),
+                PurchaseLine.base_qty_equivalent.label("base_qty_equivalent"),
+                PurchaseLine.selling_price.label("line_selling_price"),
+                Purchase.invoice_number.label("invoice_number"),
+                Purchase.status.label("purchase_status"),
+                Purchase.purchase_date.label("purchase_date"),
+                Purchase.received_at.label("received_at"),
+                Purchase.supplier_id.label("supplier_id"),
+                Supplier.name.label("supplier_name"),
+                Supplier.archived_at.label("supplier_archived_at"),
+            )
+            .join(Purchase, Purchase.id == PurchaseLine.purchase_id)
+            .outerjoin(Supplier, Supplier.id == Purchase.supplier_id)
+            .where(
+                PurchaseLine.product_id == product_id,
+                Purchase.status.in_(statuses),
+            )
+        )
+        # Variant scoping: a variant line's cost is only comparable with the
+        # SAME variant's lines, and a base-product line only with lines that
+        # carry no variant. Mixing them would suggest another article's cost.
+        if base_only:
+            stmt = stmt.where(PurchaseLine.variant_id.is_(None))
+        elif variant_id is not None:
+            stmt = stmt.where(PurchaseLine.variant_id == variant_id)
+        return stmt
+
+    def history_for_product(
+        self,
+        product_id: uuid.UUID,
+        *,
+        page: int = 1,
+        page_size: int = 20,
+        include_cancelled: bool = False,
+        variant_id: uuid.UUID | None = None,
+        base_only: bool = False,
+    ) -> tuple[list, int]:
+        """Received purchase lines of ONE product, newest first.
+
+        Drafts are never history (they posted nothing); cancelled
+        documents are excluded unless explicitly requested. Ordering by
+        ``purchase_date DESC, id DESC`` is stable across pages.
+        ``variant_id`` / ``base_only`` narrow the history to one variant or
+        to base-product lines only.
+        """
+        stmt = self._history_stmt(
+            product_id,
+            include_cancelled=include_cancelled,
+            variant_id=variant_id,
+            base_only=base_only,
+        )
+        total = self.db.scalar(
+            select(func.count()).select_from(stmt.subquery())
+        ) or 0
+        rows = self.db.execute(
+            stmt.order_by(
+                Purchase.purchase_date.desc(),
+                Purchase.id.desc(),
+                PurchaseLine.id.desc(),
+            )
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        ).all()
+        return list(rows), total
+
+    def latest_received_line_for_product(
+        self,
+        product_id: uuid.UUID,
+        *,
+        variant_id: uuid.UUID | None = None,
+        base_only: bool = False,
+    ):
+        """The most recent received line of a product (cost suggestion).
+
+        Scoped exactly like :meth:`history_for_product` so the suggestion
+        never comes from a different variant.
+        """
+        return self.db.execute(
+            self._history_stmt(
+                product_id,
+                include_cancelled=False,
+                variant_id=variant_id,
+                base_only=base_only,
+            )
+            .order_by(
+                Purchase.purchase_date.desc(),
+                Purchase.id.desc(),
+                PurchaseLine.id.desc(),
+            )
+            .limit(1)
+        ).first()
 
     def get_for_update(self, purchase_id: uuid.UUID) -> Purchase | None:
         """Fetch a purchase with a row-level lock.

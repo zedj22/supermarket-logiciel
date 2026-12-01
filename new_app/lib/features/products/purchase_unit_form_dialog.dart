@@ -9,7 +9,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/dialog_keyboard.dart';
+import '../../core/error_text.dart';
 import '../../core/strings.dart';
+import '../../core/toast/app_toast.dart';
 import '../../l10n/locale_provider.dart';
 import 'models.dart';
 import 'products_providers.dart';
@@ -137,6 +140,7 @@ class _PurchaseUnitFormDialogState
     final validation = _validate();
     if (validation != null) {
       setState(() => _error = validation);
+      AppToast.warning(context, validation);
       return;
     }
     setState(() {
@@ -166,6 +170,14 @@ class _PurchaseUnitFormDialogState
         _saving = false;
         _error = error;
       });
+      AppToast.error(
+        context,
+        AppStrings.t(
+          'save_failed',
+          ref.read(localeProvider).flutterLocale.languageCode,
+        ),
+        detail: sanitizeErrorDetail(error),
+      );
     }
   }
 
@@ -179,7 +191,10 @@ class _PurchaseUnitFormDialogState
       title: Text(
         AppStrings.t(_isEdit ? 'edit_purchase_unit' : 'add_purchase_unit', loc),
       ),
-      content: SizedBox(
+      content: DialogKeyboardScope(
+        onPrimaryAction: _submit,
+        primaryEnabled: !_saving,
+        child: SizedBox(
         width: 440,
         child: SingleChildScrollView(
           child: Column(
@@ -262,6 +277,7 @@ class _PurchaseUnitFormDialogState
             ],
           ),
         ),
+      ),
       ),
       actions: [
         TextButton(

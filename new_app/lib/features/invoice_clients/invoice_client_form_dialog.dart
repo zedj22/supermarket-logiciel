@@ -9,7 +9,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/dialog_keyboard.dart';
+import '../../core/error_text.dart';
 import '../../core/strings.dart';
+import '../../core/toast/app_toast.dart';
 import '../../l10n/locale_provider.dart';
 import '../facturation/facturation_models.dart';
 import '../pos/pos_toast.dart';
@@ -121,6 +124,7 @@ class _InvoiceClientFormDialogState
         _error = validation;
         _errorDetail = null;
       });
+      AppToast.warning(context, validation);
       return;
     }
     setState(() {
@@ -153,6 +157,11 @@ class _InvoiceClientFormDialogState
         _error = result.message;
         _errorDetail = result.detail;
       });
+      AppToast.error(
+        context,
+        result.message,
+        detail: sanitizeErrorDetail(result.detail),
+      );
     }
   }
 
@@ -165,7 +174,10 @@ class _InvoiceClientFormDialogState
         AppStrings.t(_isEdit ? 'edit_invoice_client' : 'add_invoice_client', loc),
         key: const Key('invoice-client-form-title'),
       ),
-      content: ResponsiveDialogBody(
+      content: DialogKeyboardScope(
+        onPrimaryAction: _submit,
+        primaryEnabled: !_saving,
+        child: ResponsiveDialogBody(
         maxWidth: 520,
         child: SingleChildScrollView(
           child: Column(
@@ -311,6 +323,7 @@ class _InvoiceClientFormDialogState
             ],
           ),
         ),
+      ),
       ),
       actions: [
         TextButton(

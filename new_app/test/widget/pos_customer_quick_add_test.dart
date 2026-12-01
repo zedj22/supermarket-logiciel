@@ -423,7 +423,9 @@ void main() {
     // Empty name → field_required.
     await tester.tap(find.byKey(const Key('client-form-submit')));
     await tester.pump();
-    expect(find.text(AppStrings.t('field_required', 'en')), findsOneWidget);
+    // Inline line + the localized warning toast.
+    expect(find.text(AppStrings.t('field_required', 'en')), findsWidgets);
+    expect(find.byKey(const Key('app-toast-message')), findsOneWidget);
     expect(api.customerPosts, isEmpty);
 
     // Malformed credit ceiling → invalid_amount.
@@ -437,7 +439,7 @@ void main() {
     await tester.pump();
     await tester.tap(find.byKey(const Key('client-form-submit')));
     await tester.pump();
-    expect(find.text(AppStrings.t('invalid_amount', 'en')), findsOneWidget);
+    expect(find.text(AppStrings.t('invalid_amount', 'en')), findsWidgets);
     expect(api.customerPosts, isEmpty);
 
     // Neither dialog closed: nothing selected.
@@ -563,10 +565,13 @@ void main() {
       // The POST went out and failed; the form surfaces BOTH lines.
       expect(api.customerPosts, hasLength(1));
       expect(find.byKey(const Key('client-form-dialog')), findsOneWidget);
-      expect(find.text(AppStrings.t('validation_error', 'en')), findsOneWidget);
+      // Inline headline + the localized error toast.
+      expect(find.text(AppStrings.t('validation_error', 'en')), findsWidgets);
+      expect(find.byKey(const Key('app-toast-message')), findsOneWidget);
+      // The backend sentence rides along as the toast's secondary line too.
       expect(
         find.text('A customer with this phone already exists'),
-        findsOneWidget,
+        findsWidgets,
       );
 
       // The picker is still open and the sale selected NOTHING.

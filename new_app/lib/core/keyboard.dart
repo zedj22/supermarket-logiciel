@@ -25,6 +25,70 @@ bool editableTextHasFocus() {
   return context.findAncestorWidgetOfExactType<EditableText>() != null;
 }
 
+/// True while the focused [EditableText] shows a single line.
+///
+/// `maxLines == 1` is the Flutter default for a [TextField], so this is the
+/// ordinary search / amount / quantity input. `maxLines: null` (or > 1) is
+/// a multi-line editor and is deliberately NOT reported here.
+bool singleLineTextHasFocus() {
+  final context = FocusManager.instance.primaryFocus?.context;
+  if (context == null) return false;
+  EditableText? editable;
+  if (context.widget is EditableText) {
+    editable = context.widget as EditableText;
+  } else {
+    editable = context.findAncestorWidgetOfExactType<EditableText>();
+  }
+  if (editable == null) return false;
+  return editable.maxLines == 1;
+}
+
+/// Consumes Arrow Up / Arrow Down while a SINGLE-LINE text field has focus.
+///
+/// Flutter implements those two keys as vertical caret movement
+/// (`VerticalCaretMovementRun`). A single-line field has no second line to
+/// move to, and the cached run asserts `isValid` when the text layout was
+/// invalidated between two presses — the Arrow Down crash reported on the
+/// Purchases page. Swallowing the key there removes the whole broken path
+/// (there is nothing to move inside one line), while a multi-line field,
+/// whose Up/Down really is caret movement, is left completely untouched.
+///
+/// Returns true when the caller must treat the event as handled.
+bool consumeSingleLineVerticalArrow(KeyEvent event) {
+  if (event is! KeyDownEvent) return false;
+  final key = event.logicalKey;
+  if (key != LogicalKeyboardKey.arrowUp &&
+      key != LogicalKeyboardKey.arrowDown) {
+    return false;
+  }
+  return singleLineTextHasFocus();
+}
+
+/// Applies [consumeSingleLineVerticalArrow] to everything below it.
+///
+/// Place it around a page-level text field (the Purchases search box) so
+/// Arrow Down/Up can never reach the framework's vertical caret run there.
+/// Dialogs use the same rule inside [DialogKeyboardScope], where a declared
+/// field order turns the key into field navigation first.
+class SingleLineArrowGuard extends StatelessWidget {
+  const SingleLineArrowGuard({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      includeSemantics: false,
+      onKeyEvent: (node, event) => consumeSingleLineVerticalArrow(event)
+          ? KeyEventResult.handled
+          : KeyEventResult.ignored,
+      child: child,
+    );
+  }
+}
+
 /// [ShortcutActivator] for one logical key that must never be taken away
 /// from a text-entry control.
 ///

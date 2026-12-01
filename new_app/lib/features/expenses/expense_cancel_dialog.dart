@@ -14,6 +14,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/numeric_text.dart';
+import '../../core/dialog_keyboard.dart';
 import '../../core/strings.dart';
 import '../../l10n/locale_provider.dart';
 import '../clients/customer_models.dart';
@@ -100,7 +101,10 @@ class _ExpenseCancelDialogState extends ConsumerState<ExpenseCancelDialog> {
         AppStrings.t('expense_cancel_title', loc),
         key: const Key('expense-cancel-title'),
       ),
-      content: ResponsiveDialogBody(
+      content: DialogKeyboardScope(
+        onPrimaryAction: _submit,
+        primaryEnabled: !_saving,
+        child: ResponsiveDialogBody(
         maxWidth: 460,
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -157,6 +161,7 @@ class _ExpenseCancelDialogState extends ConsumerState<ExpenseCancelDialog> {
               ),
           ],
         ),
+      ),
       ),
       actions: [
         TextButton(

@@ -16,6 +16,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/keyboard.dart';
 import '../../core/numeric_text.dart';
 import '../../core/search_field_state.dart';
 import '../../core/strings.dart';
@@ -180,18 +181,24 @@ class _PurchasesScreenState extends ConsumerState<PurchasesScreen> {
               ),
               SizedBox(
                 width: 240,
-                child: TextField(
-                  key: const Key('purchases-search'),
+                // Arrow Down/Up must not reach Flutter's vertical caret
+                // run here: on a single-line field it asserts once the
+                // layout changed between two presses (the reported crash
+                // while the filtered list rebuilt).
+                child: SingleLineArrowGuard(
+                  child: TextField(
+                    key: const Key('purchases-search'),
                   controller: _searchController,
-                  decoration: InputDecoration(
-                    hintText: AppStrings.t('search', loc),
-                    isDense: true,
-                    prefixIcon: const Icon(Icons.search, size: 18),
-                    border: const OutlineInputBorder(),
+                    decoration: InputDecoration(
+                      hintText: AppStrings.t('search', loc),
+                      isDense: true,
+                      prefixIcon: const Icon(Icons.search, size: 18),
+                      border: const OutlineInputBorder(),
+                    ),
+                    inputFormatters: [LengthLimitingTextInputFormatter(200)],
+                    onChanged: (value) =>
+                        ref.read(purchasesProvider.notifier).setSearch(value),
                   ),
-                  inputFormatters: [LengthLimitingTextInputFormatter(200)],
-                  onChanged: (value) =>
-                      ref.read(purchasesProvider.notifier).setSearch(value),
                 ),
               ),
               // QA fix round: intrinsic width — a fixed 180px width let
