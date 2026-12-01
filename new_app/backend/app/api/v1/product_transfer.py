@@ -41,6 +41,20 @@ def _get_service(db: Session = Depends(get_db)) -> ProductTransferService:
     return ProductTransferService(db)
 
 
+def _read_upload(file: UploadFile) -> bytes:
+    """Read at most the documented cap (+1 byte to detect an oversize file)."""
+    content = file.file.read(MAX_IMPORT_BYTES + 1)
+    if len(content) > MAX_IMPORT_BYTES:
+        raise AppError(
+            "The import file exceeds the 20 MB limit.",
+            details={"bytes": len(content), "limit": MAX_IMPORT_BYTES},
+            code="IMPORT_FILE_TOO_LARGE",
+            status_code=413,
+            message_key="import_file_too_large",
+        )
+    return content
+
+
 @router.get(
     "/import/template",
     summary="Download an empty import template",
@@ -141,17 +155,7 @@ def import_products(
             )
         parsed_mapping = parsed
 
-    content = file.file.read(MAX_IMPORT_BYTES + 1)
-    if len(content) > MAX_IMPORT_BYTES:
-        # Service raises the documented 413; reading one extra byte here
-        # only avoids buffering an unbounded upload in memory first.
-        raise AppError(
-            "The import file exceeds the 20 MB limit.",
-            details={"bytes": len(content), "limit": MAX_IMPORT_BYTES},
-            code="IMPORT_FILE_TOO_LARGE",
-            status_code=413,
-            message_key="import_file_too_large",
-        )
+    content = _read_upload(file)
 
     return service.run_import(
         filename=file.filename or "upload.csv",
@@ -161,4 +165,33 @@ def import_products(
         mapping=parsed_mapping,
         user_id=user.id,
         archive_allowed=user.has_permission(PermissionScope.PRODUCT_ARCHIVE),
+    )
+
+
+@router.post(
+    "/import/error-report",
+    summary="Download the validation problems of an import file",
+    tags=["products"],
+    response_class=Response,
+)
+def import_error_report(
+    file: UploadFile = File(...),
+    on_conflict: OnConflict = Form(default="update"),
+    user: User = Depends(require_permission(PermissionScope.PRODUCT_CREATE)),
+    service: ProductTransferService = Depends(_get_service),
+) -> Response:
+    """An .xlsx listing every row this file cannot import, with its row
+    number and validation message. Nothing is written to the database."""
+    content = _read_upload(file)
+    data, filename = service.error_report(
+        filename=file.filename or "upload.xlsx",
+        content=content,
+        on_conflict=on_conflict,
+    )
+    return Response(
+        content=data,
+        media_type=(
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        ),
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )

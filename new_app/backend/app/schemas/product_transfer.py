@@ -12,7 +12,7 @@ changes through the inventory service):
 * ``product_id``      UUID assigned by this database (match key on import)
 * ``name``            required on create, optional on update
 * ``barcode``         unique when present
-* ``sku``             supplier reference
+* ``sku``             supplier reference (second match key)
 * ``category``        category NAME (never an id: files travel between DBs)
 * ``unit``            ProductUnit code (piece, kg, ...)
 * ``sale_price``      products.price  (required on create)
@@ -35,6 +35,7 @@ from app.schemas.common import StrictBaseModel
 
 ExportFormat = Literal["csv", "xlsx"]
 ExportScope = Literal["all", "filtered", "selected"]
+ExportLocale = Literal["en", "fr", "ar"]
 ImportStatus = Literal["active", "archived", "all"]
 OnConflict = Literal["skip", "update", "reject"]
 
@@ -88,6 +89,9 @@ class ProductExportRequest(StrictBaseModel):
     ``all`` = the whole catalogue for ``status``; ``filtered`` = the same
     plus ``search`` / ``category_id``; ``selected`` = exactly
     ``product_ids`` (explicit id list, never a hidden filter).
+
+    ``locale`` selects the language of the Instructions sheet; the data
+    itself (names, categories, descriptions) is never translated.
     """
 
     format: ExportFormat = "csv"
@@ -96,6 +100,7 @@ class ProductExportRequest(StrictBaseModel):
     category_id: uuid.UUID | None = None
     status: ImportStatus = "active"
     product_ids: list[uuid.UUID] = Field(default_factory=list)
+    locale: ExportLocale = "en"
 
     @model_validator(mode="after")
     def _check_scope(self) -> ProductExportRequest:
@@ -111,6 +116,14 @@ class ProductExportRequest(StrictBaseModel):
         return self
 
 
+class ImportChange(StrictBaseModel):
+    """One field a row would change on an existing product."""
+
+    field: str
+    previous: str | None = None
+    new: str | None = None
+
+
 class ImportRow(StrictBaseModel):
     """One data row of an import, as reported to the client."""
 
@@ -118,11 +131,23 @@ class ImportRow(StrictBaseModel):
     action: Literal["create", "update", "skip", "failed"]
     name: str | None = None
     barcode: str | None = None
+    product_id: str | None = None
+    duplicate: bool = False
+    #: Field-level diff for an update row (empty = nothing would change).
+    changes: list[ImportChange] = Field(default_factory=list)
     messages: list[str] = Field(default_factory=list)
 
 
 class ImportReport(StrictBaseModel):
-    """Preview (dry run) or final report of an import run."""
+    """Preview (dry run) or final report of an import run.
+
+    Counts are mutually consistent: ``failed`` includes every row that is
+    not applied (invalid data AND duplicate rows), ``invalid`` is the
+    validation-failure subset and ``duplicates`` the in-file duplicate
+    subset. ``unchanged`` is the subset of ``updated`` rows whose imported
+    values already match the database, so the operator can see that an
+    edit did nothing instead of assuming it was lost.
+    """
 
     dry_run: bool
     applied: bool
@@ -133,6 +158,9 @@ class ImportReport(StrictBaseModel):
     updated: int
     skipped: int
     failed: int
+    unchanged: int = 0
+    duplicates: int = 0
+    invalid: int = 0
     mapping: dict[str, int]
     unmapped_columns: list[str] = Field(default_factory=list)
     ignored_fields: list[str] = Field(default_factory=list)
@@ -140,5 +168,3 @@ class ImportReport(StrictBaseModel):
     rows: list[ImportRow] = Field(default_factory=list)
     rows_truncated: bool = False
     warnings: list[str] = Field(default_factory=list)
-
-

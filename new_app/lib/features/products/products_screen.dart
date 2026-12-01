@@ -32,6 +32,7 @@ import 'categories_dialog.dart';
 import 'label_print_dialog.dart';
 import 'models.dart';
 import 'product_form_dialog.dart';
+import 'product_transfer_dialog.dart';
 import 'products_providers.dart';
 
 enum ProductsLayoutMode { wide, medium, narrow }
@@ -296,6 +297,11 @@ class _ProductsScreenState extends ConsumerState<ProductsScreen> {
     }
 
     final canCreate = ref.watch(hasPermissionProvider('product_create'));
+    // Import/export lives on the catalogue screen but is still gated by
+    // its own scopes: `export_data` to download, `product_create` to
+    // import (the server enforces both again on every call).
+    final canExport = ref.watch(hasPermissionProvider('export_data'));
+    final canTransfer = canExport || canCreate;
     final canUpdate = ref.watch(hasPermissionProvider('product_update'));
     final canArchive = ref.watch(hasPermissionProvider('product_archive'));
     final canManageCategories =
@@ -321,9 +327,22 @@ class _ProductsScreenState extends ConsumerState<ProductsScreen> {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _buildHeader(theme, loc, mode, canCreate, canManageCategories),
+              _buildHeader(
+                theme,
+                loc,
+                mode,
+                canCreate,
+                canManageCategories,
+              ),
               SizedBox(height: gap),
-              _buildToolbar(theme, loc, mode, state, categories),
+              _buildToolbar(
+                theme,
+                loc,
+                mode,
+                state,
+                categories,
+                canTransfer,
+              ),
               SizedBox(height: gap),
               Expanded(child: _buildWorkspace(theme, loc, mode, state,
                   canCreate: canCreate,
@@ -650,6 +669,7 @@ class _ProductsScreenState extends ConsumerState<ProductsScreen> {
     ProductsLayoutMode mode,
     ProductsState state,
     List<CategoryModel> categories,
+    bool canTransfer,
   ) {
     final cs = theme.colorScheme;
     final fieldBorder = OutlineInputBorder(
@@ -871,6 +891,22 @@ class _ProductsScreenState extends ConsumerState<ProductsScreen> {
       },
     );
 
+    // Import/export lives in the toolbar, not the header: the wide header
+    // is a single non-wrapping row with no spare width, so one more action
+    // there wrapped the title into a taller column.
+    final transfer = IconButton(
+      key: const Key('products-transfer-button'),
+      tooltip: AppStrings.t('pt_action', loc),
+      onPressed: () => showProductTransferDialog(context),
+      icon: const Icon(Icons.table_view_outlined),
+      visualDensity: VisualDensity.compact,
+      style: IconButton.styleFrom(
+        foregroundColor: cs.onSurface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        side: BorderSide(color: cs.outline.withValues(alpha: 0.45)),
+      ),
+    );
+
     final refresh = IconButton(
       key: const Key('products-refresh-button'),
       tooltip: AppStrings.t('refresh', loc),
@@ -888,6 +924,7 @@ class _ProductsScreenState extends ConsumerState<ProductsScreen> {
       status,
       category,
       if (mode == ProductsLayoutMode.wide) sort,
+      if (canTransfer) transfer,
       refresh,
     ];
 

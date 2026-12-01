@@ -347,12 +347,21 @@ def test_import_empty_file(client, admin_headers):
     assert resp.json()["error"]["code"] == "IMPORT_EMPTY_FILE"
 
 
-def test_import_non_utf8_csv_is_rejected(client, admin_headers):
-    # latin-1 bytes that are not valid UTF-8
-    content = b"name,price\nCaf\xe9,10\n"
+def test_import_windows1252_csv_is_decoded(client, admin_headers):
+    # Excel's "CSV (Comma delimited)" save: cp1252, not valid UTF-8.
+    content = "name,price\nCaf\u00e9,10\n".encode("cp1252")
+    report = _import(client, admin_headers, content, dry_run=False).json()
+    assert report["created"] == 1
+    assert report["rows"][0]["name"] == "Caf\u00e9"
+
+
+def test_import_binary_file_is_rejected(client, admin_headers):
+    # A real payload with NUL bytes is not text in any supported encoding.
+    content = b"name,price\n\x00\x01\x02,10\n"
     resp = _import(client, admin_headers, content)
     assert resp.status_code == 422
     assert resp.json()["error"]["code"] == "IMPORT_ENCODING_UNSUPPORTED"
+    assert ".xlsx" in resp.json()["error"]["message"]
 
 
 def test_import_missing_name_column(client, admin_headers):

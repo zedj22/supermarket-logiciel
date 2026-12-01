@@ -302,7 +302,13 @@ void main() {
       // hint) — 1751 → 1757.
       // The bulk-purchase supplier quick-add / per-line profit pass added
       // one shared sentence (`bulk_purchase_profit`) — 1758 → 1759.
-      expect(_map('en').keys.length, 1759);
+      // The advanced product Excel export/import pass added the Products
+      // screen action, the import/export dialog chrome, its counters,
+      // change-table headers and the 16 editable-field labels —
+      // 42 keys (1759 → 1801).
+      // The Excel round-trip pass added the localized encoding-recovery
+      // hint shown when a CSV cannot be decoded (1801 → 1802).
+      expect(_map('en').keys.length, 1802);
       expect(_map('ar').keys.length, _map('en').keys.length);
       expect(_map('fr').keys.length, _map('en').keys.length);
     });
