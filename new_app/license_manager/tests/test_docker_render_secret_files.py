@@ -1,4 +1,4 @@
-"""Render Secret Files access for the combined image (production hardening R1).
+"""Render image contracts: Secret Files access and production key material (R1).
 
 Render mounts Secret Files under ``/etc/secrets`` with read access granted
 through group 1000, and its own Docker documentation says a service whose user
@@ -20,6 +20,12 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parents[1]
 DOCKERFILE = HERE / "Dockerfile.render"
+DOCKERIGNORE = HERE / "Dockerfile.render.dockerignore"
+
+#: The packaged PUBLIC keys the running service verifies against, and the
+#: offline release record that is not read at runtime.
+PRODUCTION_KEYS = HERE.parent / "backend" / "app" / "licensing" / "verification_keys.json"
+RELEASE_RECORD = HERE.parent / "backend" / "app" / "licensing" / "release_metadata.json"
 
 #: The block that creates the runtime identity.
 _USER_BLOCK_PATTERN = re.compile(
@@ -72,3 +78,39 @@ def test_the_container_does_not_run_as_root():
 
     assert "USER license" in text
     assert not re.search(r"^USER\s+root\s*$", text, re.M)
+
+
+# --------------------------------------------------------------------------- #
+# Production verification keys (Phase 1 of the Render deployment)
+# --------------------------------------------------------------------------- #
+
+
+def _ignore_rules() -> list[str]:
+    """The active patterns, without comments or blank lines."""
+    return [
+        line.strip()
+        for line in DOCKERIGNORE.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    ]
+
+
+def test_the_production_verification_keys_file_is_not_excluded():
+    """The service refuses to start without this file at its default path."""
+
+    assert PRODUCTION_KEYS.is_file(), "the packaged public keys are missing from the repository"
+    rules = _ignore_rules()
+    assert "backend/app/licensing/verification_keys.json" not in rules
+    assert "!backend/app/licensing/verification_keys.json" not in rules
+
+
+def test_the_release_record_stays_out_of_the_image():
+    """Build/offline metadata: public, but nothing reads it at runtime."""
+
+    assert RELEASE_RECORD.is_file()
+    assert "backend/app/licensing/release_metadata.json" in _ignore_rules()
+
+
+def test_the_dockerfile_copies_the_tree_that_contains_the_keys():
+    """Inclusion is only real if the runtime stage copies ``backend/app``."""
+
+    assert "COPY backend/app ./backend/app" in _text()

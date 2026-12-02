@@ -36,9 +36,10 @@
 **/LICENSE_API_SIGNING_SECRET
 **/*.pem
 
-# Staging does not carry the PRODUCTION verification keys or release record.
-# (They are public material, but nothing in this image may reference them.)
-backend/app/licensing/verification_keys.json
+# The packaged PUBLIC verification keys MUST ship in this image: it serves the
+# production License Manager, and the service refuses to start when the file its
+# default LICENSE_API_VERIFICATION_KEYS_FILE points at is missing. The release
+# record is offline/build metadata and is not read at runtime.
 backend/app/licensing/release_metadata.json
 
 # Unrelated POS application sources and their build outputs.

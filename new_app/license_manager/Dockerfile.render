@@ -1,4 +1,4 @@
-# KlickPOS License Manager — combined Staging image (Render Web Service).
+# KlickPOS License Manager — combined image (Render Web Service).
 #
 # One container runs BOTH processes (docs/render-staging.md §10):
 #
@@ -175,11 +175,9 @@ COPY license_manager/scripts/render_startup_check.py ./license_manager/scripts/r
 COPY license_manager/deploy/render/entrypoint.sh ./license_manager/deploy/render/entrypoint.sh
 RUN chmod 0755 ./license_manager/deploy/render/entrypoint.sh
 
-# Staging's own PUBLIC verification keys — and nothing else from deploy/.
-# The configured path is
-#   /app/license_manager/deploy/staging/verification_keys.staging.json
-# The production key files are excluded by Dockerfile.render.dockerignore and
-# are never referenced by this image.
+# The staging key pair used by the separate staging deployment (public
+# material, harmless here). This image does not reference it: the service reads
+# the packaged production public keys from /app/backend/app/licensing.
 COPY license_manager/deploy/staging ./license_manager/deploy/staging
 
 # Next.js standalone server plus its static assets.
