@@ -102,9 +102,10 @@ class FileSecretFetcher:
       swap cannot move the root;
     * a name is a *file name*, never a path: separators, drive letters, ``.``,
       ``..`` and leading dots are refused before anything is opened;
-    * the file must resolve inside that directory, must not itself be a
-      symlink, and must be a regular file — ``O_NOFOLLOW`` where the platform
-      supports it closes the gap between the check and the open;
+    * a symlink is accepted *only* when its target resolves inside that
+      directory to a regular file (Render mounts each Secret File that way); a
+      dangling link, a link to a directory and any escape are refused, and
+      ``O_NOFOLLOW`` closes the check/open gap on the resolved path;
     * contents are returned as UTF-8 text with trailing newlines removed (the
       shape ``load_signing_key`` and ``ActivationCodeCipher.from_base64``
       expect); empty, unreadable, oversized and non-UTF-8 files fail closed;
@@ -151,9 +152,14 @@ class FileSecretFetcher:
             raise SigningKeyError("a secret name may not be an absolute path")
 
         path = self._root / candidate
+        is_link = path.is_symlink()
         try:
             resolved = path.resolve(strict=True)
         except FileNotFoundError as exc:
+            if is_link:
+                raise SigningKeyError(
+                    "the configured secret file symlink is dangling"
+                ) from exc
             raise SigningKeyError(
                 "the configured secret file is missing"
             ) from exc
@@ -162,22 +168,31 @@ class FileSecretFetcher:
                 "the configured secret file could not be resolved"
             ) from exc
 
-        # A symlink here would let a mount trick the service into reading a
-        # file outside the directory, so it is refused even when it points
-        # *inside* it: the mount layout is expected to be plain files.
-        if path.is_symlink() or resolved.parent != self._root:
+        # Render mounts each Secret File as a symlink (mode 0777) to a plain
+        # file, so a link is supported only while its *target* stays inside
+        # this directory: an escape, a link that resolves to a directory and a
+        # dangling link are all refused below.  The check compares resolved
+        # paths, so ``..`` and a symlinked parent cannot smuggle a file in.
+        if not resolved.is_relative_to(self._root):
+            raise SigningKeyError(
+                "the configured secret file resolves outside the secret directory"
+            )
+        # A plain file is still a direct child; only a mount's symlink may
+        # point at a sibling entry of the directory.
+        if not is_link and resolved.parent != self._root:
             raise SigningKeyError(
                 "the configured secret file is not a regular file in the secret directory"
             )
         try:
-            if not stat.S_ISREG(resolved.stat().st_mode):
-                raise SigningKeyError(
-                    "the configured secret file is not a regular file in the secret directory"
-                )
+            info = resolved.stat()
         except OSError as exc:
             raise SigningKeyError(
                 "the configured secret file could not be inspected"
             ) from exc
+        if not stat.S_ISREG(info.st_mode):
+            raise SigningKeyError(
+                "the configured secret file is not a regular file in the secret directory"
+            )
         return resolved
 
     def fetch(self, name: str, version: str = "latest") -> str:

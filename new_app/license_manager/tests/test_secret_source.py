@@ -3,9 +3,9 @@
 Render has no Secret Manager, and Firebase Spark does not provide one, so the
 signing seed and the activation-code key can be mounted as read-only files.
 These tests pin the safety properties of that backend: it reads only inside its
-directory, it refuses names that are paths, symlinks and escapes, it fails
-closed on missing/empty/unreadable material, and it never falls back to
-environment values.
+directory, it refuses names that are paths, links that dangle, escape or point
+at a directory, it fails closed on missing/empty/unreadable material, and it
+never falls back to environment values.
 
 Every fixture writes throwaway material into ``tmp_path``. No real key is
 generated, read or printed, and no assertion depends on a secret value.
@@ -218,6 +218,65 @@ def test_a_symlink_escape_is_refused(secret_dir, tmp_path):
 
     with pytest.raises(SigningKeyError):
         FileSecretFetcher(secret_dir).fetch(SIGNING_NAME)
+
+
+def _symlink(link: Path, target: str | Path) -> None:
+    """Create ``link`` pointing at ``target``, or skip where this host cannot."""
+    try:
+        os.symlink(target, link)
+    except (OSError, NotImplementedError):  # pragma: no cover - Windows
+        pytest.skip("this host cannot create symlinks")
+
+
+def test_a_symlink_to_a_regular_file_inside_the_directory_loads(
+    secret_dir, owner_key
+):
+    """Render mounts each Secret File exactly like this (mode 0777, symlink)."""
+    key_id, _, public = owner_key
+    target = _write(secret_dir, ".seed-data", _signing_payload(owner_key))
+    _symlink(secret_dir / SIGNING_NAME, target.name)
+
+    key = load_signing_key(FileSecretFetcher(secret_dir).fetch(SIGNING_NAME))
+
+    assert key.key_id == key_id
+    assert key.public == public
+
+
+def test_a_symlink_escape_is_refused(secret_dir, tmp_path):
+    outside = tmp_path / "outside-secret"
+    outside.write_text(_signing_payload(("key", b"\x01" * 32, b"")), encoding="utf-8")
+    _symlink(secret_dir / SIGNING_NAME, outside)
+
+    with pytest.raises(SigningKeyError):
+        FileSecretFetcher(secret_dir).fetch(SIGNING_NAME)
+
+
+def test_a_dangling_symlink_is_refused(secret_dir):
+    _symlink(secret_dir / SIGNING_NAME, secret_dir / "not-there")
+
+    with pytest.raises(SigningKeyError):
+        FileSecretFetcher(secret_dir).fetch(SIGNING_NAME)
+
+
+def test_a_symlink_to_a_directory_is_refused(secret_dir):
+    nested = secret_dir / "nested"
+    nested.mkdir()
+    _symlink(secret_dir / SIGNING_NAME, nested)
+
+    with pytest.raises(SigningKeyError):
+        FileSecretFetcher(secret_dir).fetch(SIGNING_NAME)
+
+
+def test_a_plain_regular_file_inside_the_directory_still_loads(
+    secret_dir, owner_key
+):
+    key_id, _, public = owner_key
+    _write(secret_dir, SIGNING_NAME, _signing_payload(owner_key))
+
+    key = load_signing_key(FileSecretFetcher(secret_dir).fetch(SIGNING_NAME))
+
+    assert key.key_id == key_id
+    assert key.public == public
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")

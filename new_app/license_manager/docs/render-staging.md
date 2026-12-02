@@ -72,8 +72,11 @@ Properties enforced by `service/secrets.py::FileSecretFetcher` (and pinned by
   startup failure, not a silent empty backend;
 * a secret name is a **file name**: `/`, `\`, drive letters, `.`, `..`, leading
   dots and absolute paths are refused before anything is opened;
-* the file must resolve inside that directory, must not be a symlink, and must
-  be a regular file (`O_NOFOLLOW` closes the check/open gap where supported);
+* the file must resolve inside that directory and be a regular file: a symlink
+  is accepted only when its target stays inside the directory (Render mounts
+  each Secret File as a symlink), while a dangling link, a link to a directory
+  and any escape are refused (`O_NOFOLLOW` closes the check/open gap on the
+  resolved path);
 * missing, unreadable, empty, oversized (> 64 KiB) or non-UTF-8 files fail
   closed with the controlled `signing_unavailable` error — no message contains a
   path or a byte of secret material, and nothing is logged;

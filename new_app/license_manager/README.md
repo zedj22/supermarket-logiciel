@@ -370,9 +370,12 @@ Environment variables (no secret values):
 
 With `LICENSE_API_SECRET_SOURCE=file`, `service/secrets.py::FileSecretFetcher`
 reads `<LICENSE_API_SECRET_DIR>/<name>` and refuses anything that is not a
-plain regular file directly inside that directory: path separators, `..`, drive
-letters, absolute paths and symlinks are rejected before opening, and missing,
-empty, unreadable or non-UTF-8 files fail closed with `503 signing_unavailable`.
+regular file inside that directory: path separators, `..`, drive letters and
+absolute paths are rejected before opening, a symlink is accepted only when its
+target resolves inside that directory (Render mounts each Secret File that way)
+while a dangling link, a link to a directory and any escape are refused, and
+missing, empty, unreadable or non-UTF-8 files fail closed with
+`503 signing_unavailable`.
 There is **no** fallback to environment values in either direction, and the
 `*_SECRET_VERSION` variables are ignored by the file source. Secret Manager
 remains the default, so production on Cloud Run needs no change. See
