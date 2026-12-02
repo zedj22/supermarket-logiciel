@@ -120,6 +120,12 @@ IconData posToastIcon(PosToastKind kind) {
 /// defaults to 3 s (4.5 s for errors). [detail] renders a small second
 /// line (invoice number, hint). [actionLabel]/[onAction] add a compact
 /// action button (e.g. Retry).
+///
+/// [persist] follows Material's own rule when null: a snackbar that only
+/// carries an action stays until the user dismisses it (`persist = persist
+/// ?? action != null`, Flutter 3.44). Callers that want an action-carrying
+/// toast to time out pass `persist: false` together with an explicit
+/// [duration] — the action and the close button stay usable meanwhile.
 void showPosToast(
   BuildContext context, {
   required String message,
@@ -131,6 +137,7 @@ void showPosToast(
   VoidCallback? onAction,
   Key? actionKey,
   Duration? duration,
+  bool? persist,
 }) {
   final Size size = MediaQuery.sizeOf(context);
   final double width = posToastWidthFor(size.width);
@@ -168,6 +175,9 @@ void showPosToast(
           (kind == PosToastKind.error
               ? kPosToastErrorDuration
               : kPosToastDuration),
+      // Auto-dismissal is decided per toast: action-carrying toasts persist
+      // by Material default, so only callers that opt out time out.
+      persist: persist,
       content: PosToast(
         kind: kind,
         message: message,

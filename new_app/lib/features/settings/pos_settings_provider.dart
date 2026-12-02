@@ -11,14 +11,17 @@
 //     who turns it off keeps it off across restarts and updates.
 //   * [PosSettings.sellUnitPricingMode] — how a product that has selling
 //     units (Box ×4 at 1 900 DA, …) is priced in the cart:
-//       - [SellUnitPricingMode.manual] (default, existing behaviour): the
-//         cashier picks the unit/qty in the selling-unit dialog and the
-//         chosen unit's own price is stamped on the line.
-//       - [SellUnitPricingMode.automatic] (Method 2): no dialog, one
-//         regular base unit per scan/add, and the line derives the bundle
-//         discount from its quantity (core/sell_unit_pricing.dart).
-//     Default is MANUAL so an existing installation behaves identically
-//     until an administrator changes the setting.
+//       - [SellUnitPricingMode.manual] (Method 1): the cashier picks the
+//         unit/qty in the selling-unit dialog and the chosen unit's own
+//         price is stamped on the line.
+//       - [SellUnitPricingMode.automatic] (Method 2, the default): no
+//         dialog, one regular base unit per scan/add, and the line derives
+//         the bundle discount from its quantity
+//         (core/sell_unit_pricing.dart).
+//     Default is AUTOMATIC ([SellUnitPricingMode.defaultMode]) so a fresh
+//     installation prices bundles without a per-scan dialog. The default is
+//     only a READ: a device that saved `manual` keeps it, because nothing is
+//     written until an administrator changes the setting.
 //   * [PosSettings.showPosProductList] — scanner-first layout. OFF by
 //     default: the POS product catalog is hidden, the cart owns the
 //     workspace and the barcode field is scan-only (no name/description
@@ -43,8 +46,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// Stored as its [apiValue] string (never as an enum index) so a future
 /// value can be added without re-reading an old installation's integer.
 enum SellUnitPricingMode {
-  /// Method 1 — the cashier chooses unit and quantity in the picker
-  /// (unchanged, default).
+  /// Method 1 — the cashier chooses unit and quantity in the picker.
   manual('manual'),
 
   /// Method 2 — one base unit per add, bundle discount derived from the
@@ -54,13 +56,20 @@ enum SellUnitPricingMode {
   final String apiValue;
   const SellUnitPricingMode(this.apiValue);
 
-  /// Unknown or missing stored values fall back to [manual] — the safe,
-  /// existing-behaviour default.
+  /// The mode used when the device has never saved one. Method 2: a
+  /// selling unit is a discount the catalogue already describes, so the
+  /// till applies it without asking the cashier to choose a unit first.
+  static const SellUnitPricingMode defaultMode = SellUnitPricingMode.automatic;
+
+  /// The stored mode, or [defaultMode] when the device has never saved a
+  /// (usable) value. Technique mirrors the other per-device preferences:
+  /// a missing key is a READ of the default, never a write of it, so an
+  /// explicit `manual` is never overwritten by the default.
   static SellUnitPricingMode fromStorage(String? raw) {
     for (final mode in SellUnitPricingMode.values) {
       if (mode.apiValue == raw) return mode;
     }
-    return SellUnitPricingMode.manual;
+    return defaultMode;
   }
 }
 
@@ -76,7 +85,7 @@ class PosSettings {
   /// barcode field stays scan-only, and the cart uses the whole workspace.
   final bool showPosProductList;
 
-  /// Method 1 (manual picker, default) or Method 2 (automatic bundle).
+  /// Method 1 (manual picker) or Method 2 (automatic bundle, default).
   /// Read per add, never cached in the cart: a mode switch therefore
   /// applies to NEWLY added lines and leaves every existing cart line
   /// exactly as it was priced (see the Settings screen copy).
@@ -84,7 +93,7 @@ class PosSettings {
 
   const PosSettings({
     this.quickSaleWithSpace = true,
-    this.sellUnitPricingMode = SellUnitPricingMode.manual,
+    this.sellUnitPricingMode = SellUnitPricingMode.defaultMode,
     this.showPosProductList = false,
   });
 
@@ -144,8 +153,10 @@ class PosSettingsNotifier extends StateNotifier<PosSettings> {
   /// Method 2 bundle when their quantity changes, because that plan lives
   /// on the line, not in this setting).
   void setSellUnitPricingMode(SellUnitPricingMode mode) {
-    if (state.sellUnitPricingMode == mode) return;
     state = state.copyWith(sellUnitPricingMode: mode);
+    // Written even when [mode] already matches the current value: that value
+    // may only be the fresh-install default, and an explicit choice must be
+    // SAVED so a later change of default can never move this device.
     _prefs?.setString(sellUnitPricingModeKey, mode.apiValue);
   }
 }

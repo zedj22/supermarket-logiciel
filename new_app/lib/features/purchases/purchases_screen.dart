@@ -89,6 +89,17 @@ class _PurchasesScreenState extends ConsumerState<PurchasesScreen> {
   String? _filterSupplierName;
   final _searchController = TextEditingController();
 
+  /// Whether the toolbar still offers the single-product purchase form.
+  ///
+  /// OFF: the catalogue-first bulk invoice ([_addExistingProducts]) is the
+  /// one creation entry point on this screen, so the two buttons are not
+  /// shown side by side under near-identical labels. Nothing was deleted —
+  /// [showPurchaseFormDialog], its dialog, its validation and [_add] stay
+  /// compiled behind this flag, and the detail dialog still opens the same
+  /// form for editing/receiving a draft. A plain field (not a `const`
+  /// condition) keeps the retained branch analyzed instead of dead code.
+  static final bool _showSingleProductPurchaseButton = false;
+
   @override
   void initState() {
     super.initState();
@@ -259,7 +270,11 @@ class _PurchasesScreenState extends ConsumerState<PurchasesScreen> {
                   deleteIcon: const Icon(Icons.close, size: 16),
                   onDeleted: _clearSupplierFilter,
                 ),
-              if (canCreate)
+              // Single-product purchase form: withdrawn from this toolbar
+              // (one creation entry point remains, below). The form, its
+              // route and [_add] are intact — see
+              // [_showSingleProductPurchaseButton].
+              if (canCreate && _showSingleProductPurchaseButton)
                 ElevatedButton.icon(
                   key: const Key('purchases-add-button'),
                   onPressed: _add,
@@ -268,15 +283,38 @@ class _PurchasesScreenState extends ConsumerState<PurchasesScreen> {
                 ),
               // Catalog-first products often have no supplier and no
               // invoice at all; this builds one purchase for a whole
-              // selection of them.
+              // selection of them. It is the ONLY creation button on this
+              // toolbar and carries the plain "new purchase" label — the
+              // label did not move this button onto the single-product
+              // workflow ([_add] is not reachable from here).
               if (canCreate)
                 OutlinedButton.icon(
                   key: const Key('purchases-bulk-button'),
                   onPressed: _addExistingProducts,
-                  icon: const Icon(Icons.playlist_add),
-                  label: Text(
-                    AppStrings.t('create_purchase_existing_products', loc),
+                  // Primary action, primary look: the same fill the theme
+                  // gives every ElevatedButton (`colorScheme.primary`, the
+                  // palette accent) with white label and icon. The style
+                  // only overrides COLOURS — padding, shape, minimum size
+                  // and icon gap keep coming from the outlined button
+                  // theme, so this control does not move or resize in the
+                  // toolbar. Hover/pressed come from the same white overlay
+                  // the theme's primary buttons use, and the disabled pair
+                  // mirrors their 12% fill / 38% label, so every state stays
+                  // inside the design system rather than inventing a hue.
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: theme.colorScheme.primary,
+                    foregroundColor: Colors.white,
+                    disabledBackgroundColor:
+                        theme.colorScheme.onSurface.withValues(alpha: 0.12),
+                    disabledForegroundColor:
+                        theme.colorScheme.onSurface.withValues(alpha: 0.38),
+                    // Same 1 px rim as before (same box size), painted with
+                    // the fill so the card reads as one solid primary
+                    // button instead of a grey outline around blue.
+                    side: BorderSide(color: theme.colorScheme.primary),
                   ),
+                  icon: const Icon(Icons.playlist_add),
+                  label: Text(AppStrings.t('add_purchase', loc)),
                 ),
             ],
           ),

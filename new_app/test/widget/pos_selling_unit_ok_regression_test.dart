@@ -420,6 +420,9 @@ void main() {
   setUpAll(() => registerFallbackValue(<String, dynamic>{}));
 
   setUp(() {
+    // Method 1 (picker) suite: posCatalogMode() seeds the manual mode
+    // explicitly — a device that never saved a mode now starts in Method 2
+    // (automatic bundle pricing, no picker).
     SharedPreferences.setMockInitialValues(<String, Object>{});
     FlutterSecureStorage.setMockInitialValues(<String, String>{});
   });

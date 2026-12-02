@@ -719,11 +719,19 @@ Future<void> _pumpApp(
   /// legacy SPACE → payment-dialog suites keep exercising that path. Pass
   /// `false` for a genuinely fresh installation (quick sale defaults ON).
   bool seedQuickSaleOff = true,
+
+  /// Seed Method 1 (`sell_unit_pricing_mode: manual`) so the selling-unit
+  /// PICKER suites keep exercising the manual path: a device that never
+  /// saved a mode now starts in Method 2 (automatic bundle pricing, no
+  /// picker). Pass `false` for a device with no saved mode.
+  bool seedManualPricing = true,
 }) async {
   SharedPreferences.setMockInitialValues(
     <String, Object>{
       if (seedQuickSaleOff)
         PosSettingsNotifier.quickSaleWithSpaceKey: false,
+      if (seedManualPricing)
+        PosSettingsNotifier.sellUnitPricingModeKey: 'manual',
       ...?initialPrefs,
     },
   );
@@ -16465,18 +16473,61 @@ void main() {
         SellUnitPricingMode.manual,
         reason: 'survives a restart',
       );
-      // An unknown/missing stored value is the safe manual default.
+      // A missing or unrecognized stored value is the FRESH-INSTALL
+      // default: Method 2 automatic bundle pricing.
       expect(
         SellUnitPricingMode.fromStorage('garbage'),
-        SellUnitPricingMode.manual,
+        SellUnitPricingMode.automatic,
       );
       expect(
         SellUnitPricingMode.fromStorage(null),
-        SellUnitPricingMode.manual,
+        SellUnitPricingMode.automatic,
       );
+      expect(SellUnitPricingMode.defaultMode, SellUnitPricingMode.automatic);
     });
 
-    testWidgets('Method 1 (default): the picker still prices the sell unit',
+    testWidgets(
+        'fresh install (no stored mode) defaults to Method 2: no picker, '
+        'the bundle discount follows the line quantity', (tester) async {
+      await _pumpApp(tester, dio: bundleDio(), seedManualPricing: false);
+      await tapCatalogProduct(tester);
+
+      expect(
+        find.byKey(const Key('selling-unit-picker')),
+        findsNothing,
+        reason: 'the default mode must never ask the cashier for a unit',
+      );
+      final line = onlyLine(tester);
+      expect(line.quantity, '1');
+      expect(line.autoPriced, isTrue, reason: 'Method 2 priced the line');
+      expect(line.lineTotal, 500);
+
+      await pressInc(tester, line.key, times: 3);
+      expect(onlyLine(tester).lineTotal, 1900,
+          reason: '4 units bill as one sell unit (4 for 1 900)');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a saved MANUAL preference is honoured (picker, not Method 2)',
+        (tester) async {
+      await _pumpApp(
+        tester,
+        dio: bundleDio(),
+        initialPrefs: const {'sell_unit_pricing_mode': 'manual'},
+      );
+      await tapCatalogProduct(tester);
+
+      expect(find.byKey(const Key('selling-unit-picker')), findsOneWidget);
+      expect(
+        containerOf(tester).read(posSettingsProvider).sellUnitPricingMode,
+        SellUnitPricingMode.manual,
+        reason: 'the stored choice beats the fresh-install default',
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Method 1 (saved manual mode): the picker still prices the '
+        'sell unit',
         (tester) async {
       await _pumpApp(tester, dio: bundleDio());
       await tapCatalogProduct(tester);
@@ -16498,7 +16549,8 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('Method 1 (default): base selection keeps the regular price',
+    testWidgets('Method 1 (saved manual mode): base selection keeps the '
+        'regular price',
         (tester) async {
       await _pumpApp(tester, dio: bundleDio());
       await tapCatalogProduct(tester);

@@ -12,6 +12,18 @@ import 'package:supermarket_pos/features/settings/pos_settings_provider.dart';
 ///
 /// Constructed without `SharedPreferences` on purpose: the state is set
 /// synchronously in memory and never persisted between tests.
-Override posCatalogMode() => posSettingsProvider.overrideWith(
-      (ref) => PosSettingsNotifier()..setShowPosProductList(true),
+///
+/// [sellUnitPricingMode] defaults to [SellUnitPricingMode.manual] because the
+/// suites that opt into this legacy catalog layout also drive the Method 1
+/// selling-unit PICKER — which is no longer the fresh-install default
+/// (Method 2, automatic pricing by quantity, is). Stating it here keeps those
+/// suites on the picker explicitly instead of depending on a default they no
+/// longer get; a suite that wants Method 2 passes `automatic`.
+Override posCatalogMode({
+  SellUnitPricingMode sellUnitPricingMode = SellUnitPricingMode.manual,
+}) =>
+    posSettingsProvider.overrideWith(
+      (ref) => PosSettingsNotifier()
+        ..setShowPosProductList(true)
+        ..setSellUnitPricingMode(sellUnitPricingMode),
     );

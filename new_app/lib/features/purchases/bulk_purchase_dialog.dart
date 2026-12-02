@@ -81,8 +81,6 @@ import '../../core/responsive/responsive.dart';
 import '../../core/strings.dart';
 import '../../core/toast/app_toast.dart';
 import '../../l10n/locale_provider.dart';
-import '../pos/pos_toast.dart';
-import '../pos/print_preview_dialog.dart';
 import '../products/models.dart';
 import '../products/product_form_dialog.dart';
 import '../suppliers/supplier_form_dialog.dart';
@@ -90,6 +88,7 @@ import 'purchase_history_dialog.dart';
 import 'purchase_multi_picker.dart';
 import 'purchase_models.dart';
 import 'purchase_pickers.dart';
+import 'purchase_success_toast.dart';
 import 'purchases_providers.dart';
 
 /// Plain quantity text from a catalog decimal string.
@@ -707,28 +706,17 @@ class _BulkPurchaseDialogState extends ConsumerState<BulkPurchaseDialog> {
     final rootContext = Navigator.of(context).context;
     final purchaseId = purchase?.id;
     Navigator.pop(context);
-    showPosToast(
+    showPurchaseSuccessToast(
       rootContext,
       message: AppStrings.t(
         receive ? 'purchase_received' : 'purchase_draft_saved',
         loc,
       ),
-      detail: purchase?.invoiceNumber,
-      kind: PosToastKind.success,
-      key: const Key('bulk-purchase-success-toast'),
-      // Printing is ALWAYS an explicit user action — the invoice is only
-      // offered, never sent to a printer automatically.
-      actionLabel: purchaseId == null ? null : AppStrings.t('print', loc),
-      actionKey: const Key('bulk-purchase-print-action'),
-      onAction: purchaseId == null
-          ? null
-          : () => showPrintPreviewDialog(
-              rootContext,
-              documentType: 'purchase',
-              documentId: purchaseId,
-              initialPaper: 'A4',
-              papers: const ['A4', '80mm'],
-            ),
+      invoiceNumber: purchase?.invoiceNumber,
+      loc: loc,
+      toastKey: const Key('bulk-purchase-success-toast'),
+      printActionKey: const Key('bulk-purchase-print-action'),
+      purchaseId: purchaseId,
     );
   }
 

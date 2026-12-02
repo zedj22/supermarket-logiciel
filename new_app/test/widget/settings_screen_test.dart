@@ -695,7 +695,7 @@ void main() {
     final toggle = find.byKey(const Key('settings-quick-sale-with-space'));
 
     testWidgets(
-      'sell unit pricing mode: Manual is the default, the choice renders '
+      'sell unit pricing mode: automatic is the default, the choice renders '
       'localized and persists to SharedPreferences',
       (tester) async {
         SharedPreferences.setMockInitialValues(<String, Object>{});
@@ -722,10 +722,21 @@ void main() {
           find.text(AppStrings.t('sell_unit_pricing_automatic', 'en')),
           findsOneWidget,
         );
-        // Default preserves the existing manual picker behaviour.
+        // Fresh installation: Method 2 (automatic pricing by quantity) is
+        // the default, and the radio group renders it as the SELECTED
+        // option — not merely as the first available one.
         expect(
           container.read(posSettingsProvider).sellUnitPricingMode,
-          SellUnitPricingMode.manual,
+          SellUnitPricingMode.automatic,
+        );
+        expect(
+          tester
+              .widget<RadioGroup<SellUnitPricingMode>>(
+                find.byType(RadioGroup<SellUnitPricingMode>),
+              )
+              .groupValue,
+          SellUnitPricingMode.automatic,
+          reason: 'the checked radio must show the default mode',
         );
         expect(
           prefs.getString(PosSettingsNotifier.sellUnitPricingModeKey),
@@ -733,6 +744,24 @@ void main() {
           reason: 'nothing is written until the administrator chooses',
         );
 
+        // Method 1 stays available: picking it persists the choice.
+        final manual = find.byKey(
+          const Key('settings-sell-unit-pricing-manual'),
+        );
+        await tester.ensureVisible(manual);
+        await tester.pumpAndSettle();
+        await tester.tap(manual);
+        await tester.pumpAndSettle();
+        expect(
+          container.read(posSettingsProvider).sellUnitPricingMode,
+          SellUnitPricingMode.manual,
+        );
+        expect(
+          prefs.getString(PosSettingsNotifier.sellUnitPricingModeKey),
+          'manual',
+        );
+
+        // ...and switching back to the default is persisted too.
         final automatic = find.byKey(
           const Key('settings-sell-unit-pricing-automatic'),
         );
@@ -747,18 +776,6 @@ void main() {
         expect(
           prefs.getString(PosSettingsNotifier.sellUnitPricingModeKey),
           'automatic',
-        );
-
-        final manual = find.byKey(
-          const Key('settings-sell-unit-pricing-manual'),
-        );
-        await tester.ensureVisible(manual);
-        await tester.pumpAndSettle();
-        await tester.tap(manual);
-        await tester.pumpAndSettle();
-        expect(
-          prefs.getString(PosSettingsNotifier.sellUnitPricingModeKey),
-          'manual',
         );
         expect(tester.takeException(), isNull);
       },
@@ -780,6 +797,42 @@ void main() {
       expect(
         container.read(posSettingsProvider).sellUnitPricingMode,
         SellUnitPricingMode.automatic,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+      'sell unit pricing mode: a saved manual preference is preserved', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        PosSettingsNotifier.sellUnitPricingModeKey: 'manual',
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final container = await pumpPosActions(
+        tester,
+        prefs: prefs,
+        user: _userWith(const ['pos_sale']),
+      );
+
+      expect(
+        container.read(posSettingsProvider).sellUnitPricingMode,
+        SellUnitPricingMode.manual,
+        reason: 'an explicit choice outranks the automatic default',
+      );
+      expect(
+        tester
+            .widget<RadioGroup<SellUnitPricingMode>>(
+              find.byType(RadioGroup<SellUnitPricingMode>),
+            )
+            .groupValue,
+        SellUnitPricingMode.manual,
+        reason: 'the radio shows the saved choice, not the default',
+      );
+      expect(
+        prefs.getString(PosSettingsNotifier.sellUnitPricingModeKey),
+        'manual',
+        reason: 'the default never overwrites a saved choice',
       );
       expect(tester.takeException(), isNull);
     });

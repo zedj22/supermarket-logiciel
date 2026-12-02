@@ -152,7 +152,10 @@ const _dialogTriggers = <String, String>{
   '/clients': 'clients-add-button',
   '/expenses': 'expenses-add',
   '/suppliers': 'suppliers-add-button',
-  '/purchases': 'purchases-add-button',
+  // Purchases offers ONE creation action (the catalogue-first bulk
+  // invoice, labelled "new purchase"); the single-product form is no
+  // longer surfaced on that toolbar.
+  '/purchases': 'purchases-bulk-button',
   '/invoice-clients': 'invoice-clients-add-button',
   '/facturation': 'facturation-add-button',
 };
