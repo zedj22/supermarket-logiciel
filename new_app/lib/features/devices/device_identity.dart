@@ -19,6 +19,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/constants.dart';
+import '../../core/test_instance.dart';
 import '../auth/credential_storage.dart';
 
 /// Immutable storage key for the machine identity. Phase 14 depends on this
@@ -236,6 +237,13 @@ Future<String?> readLocalBackendBaseUrl() async {
 /// otherwise the single-PC default (the launcher-published local endpoint
 /// when present, else `AppConstants.defaultServerBaseUrl`).
 Future<String> initialBaseUrl() async {
+  // An isolated test window wins over everything: its backend is the one
+  // this process was explicitly started against, and the value is never
+  // persisted, so the installed window's pairing stays untouched.
+  final runtime = runtimeServerBaseUrl;
+  if (runtime != null && runtime.isNotEmpty) {
+    return runtime;
+  }
   // An explicit dev override wins over discovery/stored pairing: it exists
   // only to point a source build at a dev backend (empty in release).
   if (AppConstants.serverBaseUrlOverride.isNotEmpty) {

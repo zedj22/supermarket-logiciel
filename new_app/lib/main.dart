@@ -3,6 +3,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'core/constants.dart';
+import 'core/test_instance.dart';
 import 'features/auth/auth_provider.dart';
 import 'features/auth/credential_storage.dart';
 import 'features/devices/connection_provider.dart';
@@ -30,8 +31,20 @@ const List<LocalizationsDelegate<dynamic>> appLocalizationsDelegates =
       GlobalCupertinoLocalizations.delegate,
     ];
 
-Future<void> main() async {
+Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Isolated test instance (development/QA): a second window against its
+  // own local backend. These flags exist only as runtime arguments, nothing
+  // is persisted, and a normal launch parses an empty option set — so the
+  // installed instance keeps its preferences, credentials and pairing.
+  final testInstance = parseTestInstanceArguments(args);
+  if (testInstance.isolated) {
+    SharedPreferences.setPrefix(isolatedTestInstancePrefsPrefix);
+    SecureCredentialStorage.keyNamespace = isolatedTestInstanceSecretPrefix;
+  }
+  if (testInstance.serverUrl != null) {
+    setRuntimeServerBaseUrl(testInstance.serverUrl);
+  }
   final prefs = await SharedPreferences.getInstance();
 
   // Phase 16 (§8.3 / §23.2): the client boots against the remembered
@@ -54,8 +67,11 @@ Future<void> main() async {
   // next to that descriptor (or whose ProgramData has one) IS the server.
   // Preselect the role instead of forcing the operator through a network
   // wizard on a machine that needs no network configuration at all.
+  // An explicit `--server-url` is the same statement for the isolated test
+  // instance, whose own preferences start empty.
   if (await readAppRunMode() == null &&
-      await readLocalBackendBaseUrl() != null) {
+      (testInstance.serverUrl != null ||
+          await readLocalBackendBaseUrl() != null)) {
     await writeAppRunMode(appRunModeServer);
   }
 
