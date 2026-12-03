@@ -6,6 +6,7 @@ import '../../core/colors.dart';
 import '../../core/strings.dart';
 import '../../theme/app_theme.dart';
 import 'license_providers.dart';
+import 'request_code_qr_dialog.dart';
 
 /// The Lifetime activation surface (Phase L2-C), embedded in the
 /// pre-login [LicensingScreen]: generates and shows the activation
@@ -164,6 +165,24 @@ class _ActivationPanelState extends ConsumerState<ActivationPanel> {
                   valueKey: const Key('license-activation-request-code'),
                   copyKey: const Key('license-activation-copy-request'),
                   onPressed: () => _copy(state.requestCode!),
+                ),
+                // Phase L2-D: the same request code as a scannable QR
+                // symbol. Additive — the code above, its copy action and
+                // the request flow are untouched.
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: TextButton.icon(
+                    key: const Key('license-activation-qr-button'),
+                    onPressed: () => showRequestCodeQrDialog(
+                      context,
+                      requestCode: state.requestCode!,
+                    ),
+                    icon: const Icon(Icons.qr_code_2, size: 18),
+                    label: Text(
+                      AppStrings.t('license_activation_qr', loc),
+                      key: const Key('license-activation-qr-label'),
+                    ),
+                  ),
                 ),
                 if (state.fingerprintDisplayCode != null) ...[
                   const SizedBox(height: 8),

@@ -25,6 +25,11 @@ dependencies:
   file_picker: ^10.1.2
   printing: ^5.15.1
   pdf: ^3.13.1
+  # Phase L2-D: the Lifetime activation request code is drawn as a QR
+  # symbol so the owner scans it instead of retyping it. Pure Dart and
+  # local — no online QR service, no network request, nothing is sent
+  # anywhere; the request code never leaves this machine.
+  qr: ^3.0.2
 
 dev_dependencies:
   flutter_test:
