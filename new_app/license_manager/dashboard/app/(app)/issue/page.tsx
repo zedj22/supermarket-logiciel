@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 
+import { ActivationCodeQr } from "@/components/activation-code-qr";
 import { IconAlert, IconCheck, IconShield } from "@/components/icons";
 import {
   Alert,
@@ -364,6 +365,9 @@ export default function IssuePage() {
                 <IconCheck size={13} /> Send this over a channel you trust; it activates
                 exactly one device.
               </p>
+              {/* The same code as a QR symbol: the customer scans or saves it
+                  instead of retyping a long SMP1 code. */}
+              <ActivationCodeQr code={issued.license.activation_code} />
             </div>
 
             <DefinitionList

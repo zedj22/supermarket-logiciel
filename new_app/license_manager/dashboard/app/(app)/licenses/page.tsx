@@ -3,6 +3,7 @@
 import { useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useState } from "react";
 
+import { ActivationCodeQr } from "@/components/activation-code-qr";
 import { DataTable, type Column } from "@/components/table";
 import {
   Alert,
@@ -395,6 +396,8 @@ function LicensesView() {
                     Status: <StatusBadge status={revealed.status} />
                   </span>
                 </div>
+                {/* The same audited code as a QR symbol. */}
+                <ActivationCodeQr code={revealed.activation_code} />
                 {revealed.warning ? (
                   <p className="mt-3 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-xs leading-relaxed text-warning">
                     {revealed.warning}
@@ -445,6 +448,7 @@ function LicensesView() {
                 <div className="mt-3">
                   <CopyButton value={reissueResult.license.activation_code} label="Copy code" />
                 </div>
+                <ActivationCodeQr code={reissueResult.license.activation_code} />
               </div>
               <DefinitionList
                 items={[
