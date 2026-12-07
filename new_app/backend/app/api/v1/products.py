@@ -54,6 +54,9 @@ from app.schemas.catalog import (
     ProductBarcodeListResponse,
     ProductBarcodeResponse,
     ProductBarcodesReplaceRequest,
+    ProductBulkCategoryRequest,
+    ProductBulkDeleteRequest,
+    ProductBulkResult,
     ProductCreateRequest,
     ProductListResponse,
     ProductResponse,
@@ -198,8 +201,8 @@ def list_products(
     ),
     sort_by: str = Query(
         "name",
-        pattern="^(name|barcode|price|cost|quantity|created_at|updated_at)$",
-        description="Sort field",
+        pattern="^(name|barcode|price|cost|profit|quantity|created_at|updated_at)$",
+        description="Sort field (allowlisted; `profit` = price - cost)",
     ),
     sort_order: str = Query(
         "asc", pattern="^(asc|desc)$", description="Sort direction"
@@ -361,6 +364,77 @@ def archive_product(
     """Archive (soft-delete) a product. Never destroys historical data."""
     product = service.archive(product_id)
     return attach_promotions(service.db, [to_product_response(product)])[0]
+
+
+# ---------------------------------------------------------------------------
+# Bulk catalog operations (multi-select on the Products screen)
+# ---------------------------------------------------------------------------
+
+
+def _bulk_result(
+    products: list[Product],
+    rejected: list[dict],
+    requested: int,
+) -> ProductBulkResult:
+    """Build the per-request outcome shared by both bulk endpoints."""
+    return ProductBulkResult(
+        requested=requested,
+        succeeded=len(products),
+        product_ids=[p.id for p in products],
+        rejected=rejected,
+    )
+
+
+@router.post(
+    "/bulk/category",
+    response_model=ProductBulkResult,
+    summary="Assign one category to many products",
+    tags=["products", "bulk"],
+)
+def bulk_assign_category(
+    request: ProductBulkCategoryRequest,
+    user: User = Depends(require_permission(PermissionScope.PRODUCT_UPDATE)),
+    service: ProductService = Depends(_get_product_service),
+) -> ProductBulkResult:
+    """Set the category of every selected product in ONE transaction.
+
+    Only ``category_id`` changes: prices, cost, stock, barcodes and names
+    are untouched, and no product is created. The destination category is
+    validated with the same rule the create/update paths use, so an
+    unknown or archived category rejects the whole request (422) and the
+    catalog stays exactly as it was.
+
+    Ids that no longer exist are reported in ``rejected`` — never skipped
+    silently.
+    """
+    products, rejected = service.assign_category(
+        request.product_ids, request.category_id
+    )
+    return _bulk_result(products, rejected, len(set(request.product_ids)))
+
+
+@router.post(
+    "/bulk/archive",
+    response_model=ProductBulkResult,
+    summary="Archive many products",
+    tags=["products", "bulk"],
+)
+def bulk_archive_products(
+    request: ProductBulkDeleteRequest,
+    user: User = Depends(require_permission(PermissionScope.PRODUCT_ARCHIVE)),
+    service: ProductService = Depends(_get_product_service),
+) -> ProductBulkResult:
+    """Archive every selected product in ONE transaction.
+
+    This is the catalog's existing deletion policy (soft delete) applied to
+    a selection: historical sale, purchase, return, invoice and stock
+    movement rows are never cascaded, and the products' barcodes are
+    released for reuse exactly as the single-product delete does.
+
+    Ids that no longer exist are reported in ``rejected``.
+    """
+    products, rejected = service.archive_many(request.product_ids)
+    return _bulk_result(products, rejected, len(set(request.product_ids)))
 
 
 # ---------------------------------------------------------------------------

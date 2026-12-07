@@ -65,6 +65,28 @@ class ProductQuery {
   }
 }
 
+/// Outcome of a bulk catalog operation (Products multi-select toolbar).
+class ProductBulkOutcome {
+  const ProductBulkOutcome({
+    required this.requested,
+    this.succeeded = 0,
+    this.rejected = const <String>[],
+    this.error,
+  });
+
+  final int requested;
+  final int succeeded;
+
+  /// Selected ids the backend could not change (they no longer exist).
+  final List<String> rejected;
+
+  /// Display-ready localized failure sentence, or null on success.
+  final String? error;
+
+  bool get ok => error == null;
+  bool get hasRejections => ok && rejected.isNotEmpty;
+}
+
 class ProductsState {
   final ProductQuery query;
   final List<ProductModel> items;
@@ -350,6 +372,73 @@ class ProductsNotifier extends StateNotifier<ProductsState> {
     } on DioException catch (e) {
       return _message(e);
     }
+  }
+
+  /// POST /api/v1/products/bulk/category — set ONE category on a selection.
+  ///
+  /// The server performs the whole selection in a single transaction and
+  /// validates the destination category with the same rule the product form
+  /// uses, so a rejected category changes nothing. Ids that no longer exist
+  /// come back in [ProductBulkOutcome.rejected] — predictably, never silently.
+  Future<ProductBulkOutcome> assignCategoryBulk(
+    Iterable<String> productIds,
+    String? categoryId,
+  ) async {
+    final ids = productIds.toSet().toList(growable: false);
+    if (ids.isEmpty) {
+      return const ProductBulkOutcome(requested: 0);
+    }
+    try {
+      final response = await _dio.post(
+        '/api/v1/products/bulk/category',
+        data: {'product_ids': ids, 'category_id': categoryId},
+      );
+      final outcome = _bulkOutcome(response.data, requested: ids.length);
+      await load();
+      return outcome;
+    } on DioException catch (e) {
+      await load();
+      return ProductBulkOutcome(requested: ids.length, error: _message(e));
+    }
+  }
+
+  /// POST /api/v1/products/bulk/archive — the catalog's existing deletion
+  /// policy (soft delete) applied to a selection, atomically.
+  ///
+  /// Historical sale/purchase/return/movement rows are never touched; the
+  /// products' barcodes are released exactly as a single delete does.
+  Future<ProductBulkOutcome> archiveBulk(Iterable<String> productIds) async {
+    final ids = productIds.toSet().toList(growable: false);
+    if (ids.isEmpty) {
+      return const ProductBulkOutcome(requested: 0);
+    }
+    try {
+      final response = await _dio.post(
+        '/api/v1/products/bulk/archive',
+        data: {'product_ids': ids},
+      );
+      final outcome = _bulkOutcome(response.data, requested: ids.length);
+      await load();
+      return outcome;
+    } on DioException catch (e) {
+      await load();
+      return ProductBulkOutcome(requested: ids.length, error: _message(e));
+    }
+  }
+
+  ProductBulkOutcome _bulkOutcome(Object? body, {required int requested}) {
+    if (body is! Map<String, dynamic>) {
+      return ProductBulkOutcome(requested: requested, succeeded: requested);
+    }
+    final rejected = <String>[
+      for (final row in (body['rejected'] as List<dynamic>? ?? const []))
+        if (row is Map) '${row['product_id']}',
+    ];
+    return ProductBulkOutcome(
+      requested: body['requested'] as int? ?? requested,
+      succeeded: body['succeeded'] as int? ?? (requested - rejected.length),
+      rejected: rejected,
+    );
   }
 
   /// Persist a stock change through the audited inventory journal.

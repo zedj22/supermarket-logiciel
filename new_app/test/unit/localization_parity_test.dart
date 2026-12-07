@@ -308,7 +308,11 @@ void main() {
       // 42 keys (1759 → 1801).
       // The Excel round-trip pass added the localized encoding-recovery
       // hint shown when a CSV cannot be decoded (1801 → 1802).
-      expect(_map('en').keys.length, 1802);
+      // The advanced Products table pass added the column-configuration
+      // dialog, the header-sort affordances and the multi-selection bulk
+      // toolbar (columns / sort / bulk-* families) in all three maps —
+      // 30 keys (1809 → 1839).
+      expect(_map('en').keys.length, 1839);
       expect(_map('ar').keys.length, _map('en').keys.length);
       expect(_map('fr').keys.length, _map('en').keys.length);
     });

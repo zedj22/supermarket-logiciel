@@ -384,6 +384,63 @@ class ProductListResponse(StrictBaseModel):
     pages: int
 
 
+#: One bulk request may touch at most this many products. The catalog screen
+#: selects from a paginated list (max 100 rows per page), so this bound is
+#: generous while still refusing an accidental whole-catalog operation.
+BULK_PRODUCT_MAX_IDS = 500
+
+
+class ProductBulkCategoryRequest(StrictBaseModel):
+    """Assign ONE category to MANY products atomically.
+
+    ``category_id = null`` clears the category. Unknown / archived
+    categories are rejected by the service before anything is written.
+    """
+
+    product_ids: list[UUID] = Field(
+        ..., min_length=1, max_length=BULK_PRODUCT_MAX_IDS
+    )
+    category_id: UUID | None = None
+
+
+class ProductBulkDeleteRequest(StrictBaseModel):
+    """Archive (soft-delete) many products atomically.
+
+    This is the catalog's ONLY deletion policy: rows, stock and every
+    historical sale/purchase/return/movement line are preserved.
+    """
+
+    product_ids: list[UUID] = Field(
+        ..., min_length=1, max_length=BULK_PRODUCT_MAX_IDS
+    )
+
+
+class ProductBulkRejection(StrictBaseModel):
+    """One requested product that the operation could not touch.
+
+    ``reason`` is a stable machine code (``not_found``) so the client can
+    pick its own localized sentence instead of printing server prose.
+    """
+
+    product_id: UUID
+    reason: str
+    message: str
+
+
+class ProductBulkResult(StrictBaseModel):
+    """Accurate per-request outcome of a bulk catalog operation.
+
+    ``requested`` counts DISTINCT ids, ``succeeded`` counts the products
+    actually changed. ``rejected`` names every id that was not changed —
+    nothing is ever skipped silently.
+    """
+
+    requested: int
+    succeeded: int
+    product_ids: list[UUID]
+    rejected: list[ProductBulkRejection]
+
+
 class ProductSearchResponse(StrictBaseModel):
     """Bounded product search result."""
 

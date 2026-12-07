@@ -2040,6 +2040,43 @@ class AppStrings {
     'unexpected_error': 'حدث خطأ غير متوقع',
     'item_not_found': 'العنصر غير موجود',
     'dismiss_notification': 'إغلاق الإشعار',
+    // Products table: column configuration, header sorting and the
+    // multi-selection bulk toolbar.
+    'products_columns_button': 'الأعمدة',
+    'products_columns_title': 'أعمدة جدول المنتجات',
+    'products_columns_hint':
+        'اختر الأعمدة التي تريد عرضها. عمود الإجراءات يبقى ظاهرًا دائمًا.',
+    'products_columns_limit': 'الحد الأقصى 12 عمودًا مع عمود الإجراءات',
+    'products_columns_limit_reached':
+        'بلغت الحد الأقصى (12). أزل عمودًا لإضافة آخر.',
+    'products_columns_always_visible': 'ظاهر دائمًا ولا يمكن إخفاؤه',
+    'products_columns_wide_only': 'يظهر في النوافذ العريضة فقط',
+    'products_columns_select_all': 'تحديد الكل',
+    'products_columns_reset': 'استعادة الافتراضي',
+    'sort_clear': 'إلغاء الترتيب',
+    'sort_ascending': 'تصاعدي',
+    'sort_descending': 'تنازلي',
+    'bulk_selected_count': 'تم تحديد {count}',
+    'bulk_clear_selection': 'إلغاء التحديد',
+    'bulk_assign_category': 'إسناد فئة',
+    'bulk_assign_category_hint':
+        'اختر الفئة التي ستُسند إلى كل المنتجات المحددة.',
+    'bulk_products_will_update': 'سيتم تحديث {count} منتج',
+    'bulk_products_selected': 'المنتجات المحددة: {count}',
+    'bulk_category_required': 'اختر فئة أولاً',
+    'bulk_category_clear': 'بدون فئة (إزالة الفئة)',
+    'bulk_no_active_categories': 'لا توجد فئات نشطة. أنشئ فئة أولاً.',
+    'bulk_category_success': 'تم إسناد الفئة إلى {count} منتج',
+    'bulk_delete_title': 'حذف المنتجات المحددة',
+    'bulk_delete_history_note':
+        'تُؤرشف المنتجات ولا تُحذف نهائيًا: تبقى المبيعات والمشتريات والمرتجعات وحركات المخزون محفوظة، وتُحرَّر رموز الباركود لإعادة استخدامها.',
+    'bulk_delete_success': 'تمت أرشفة {count} منتج',
+    'bulk_partial_result':
+        'تم تنفيذ العملية على {done} منتجًا، وتعذّر تنفيذها على {failed} منتجًا لم تعد موجودة',
+    'bulk_all_missing': 'لم يعد أي من المنتجات المحددة موجودًا',
+    'bulk_empty_selection': 'حدّد منتجًا واحدًا على الأقل',
+    'bulk_select_all_page': 'تحديد كل المنتجات في الصفحة',
+    'bulk_in_progress': 'جارٍ تنفيذ العملية…',
   };
 
   static const Map<String, String> _french = {
@@ -4087,6 +4124,52 @@ class AppStrings {
     'unexpected_error': 'Une erreur inattendue s\'est produite',
     'item_not_found': 'Élément introuvable',
     'dismiss_notification': 'Fermer la notification',
+    // Products table: column configuration, header sorting and the
+    // multi-selection bulk toolbar.
+    'products_columns_button': 'Colonnes',
+    'products_columns_title': 'Colonnes du tableau des produits',
+    'products_columns_hint':
+        'Choisissez les colonnes à afficher. La colonne Actions reste '
+        'toujours visible.',
+    'products_columns_limit':
+        '12 colonnes maximum, colonne Actions comprise',
+    'products_columns_limit_reached':
+        'Limite atteinte (12). Retirez une colonne pour en ajouter une autre.',
+    'products_columns_always_visible': 'Toujours visible, non masquable',
+    'products_columns_wide_only': 'Affichée uniquement en fenêtre large',
+    'products_columns_select_all': 'Tout sélectionner',
+    'products_columns_reset': 'Réinitialiser',
+    'sort_clear': 'Annuler le tri',
+    'sort_ascending': 'Croissant',
+    'sort_descending': 'Décroissant',
+    'bulk_selected_count': '{count} sélectionné(s)',
+    'bulk_clear_selection': 'Tout désélectionner',
+    'bulk_assign_category': 'Attribuer une catégorie',
+    'bulk_assign_category_hint':
+        'Choisissez la catégorie à appliquer à tous les produits '
+        'sélectionnés.',
+    'bulk_products_will_update': '{count} produit(s) seront mis à jour',
+    'bulk_products_selected': 'Produits sélectionnés : {count}',
+    'bulk_category_required': 'Choisissez d\'abord une catégorie',
+    'bulk_category_clear': 'Sans catégorie (retirer la catégorie)',
+    'bulk_no_active_categories':
+        'Aucune catégorie active. Créez-en une d\'abord.',
+    'bulk_category_success':
+        'Catégorie attribuée à {count} produit(s)',
+    'bulk_delete_title': 'Supprimer les produits sélectionnés',
+    'bulk_delete_history_note':
+        'Les produits sont archivés, jamais détruits : les ventes, achats, '
+        'retours et mouvements de stock restent intacts et les codes-barres '
+        'sont libérés pour être réutilisés.',
+    'bulk_delete_success': '{count} produit(s) archivé(s)',
+    'bulk_partial_result':
+        'Opération appliquée à {done} produit(s) ; {failed} produit(s) '
+        'n\'existent plus',
+    'bulk_all_missing':
+        'Aucun des produits sélectionnés n\'existe plus',
+    'bulk_empty_selection': 'Sélectionnez au moins un produit',
+    'bulk_select_all_page': 'Sélectionner tous les produits de la page',
+    'bulk_in_progress': 'Opération en cours…',
   };
 
   static const Map<String, String> _english = {
@@ -6105,5 +6188,46 @@ class AppStrings {
     'unexpected_error': 'An unexpected error occurred',
     'item_not_found': 'Item not found',
     'dismiss_notification': 'Dismiss notification',
+    // Products table: column configuration, header sorting and the
+    // multi-selection bulk toolbar.
+    'products_columns_button': 'Columns',
+    'products_columns_title': 'Product table columns',
+    'products_columns_hint':
+        'Choose the columns to display. The Actions column always stays '
+        'visible.',
+    'products_columns_limit': '12 columns maximum, Actions included',
+    'products_columns_limit_reached':
+        'Limit reached (12). Remove a column to add another.',
+    'products_columns_always_visible': 'Always visible, cannot be hidden',
+    'products_columns_wide_only': 'Shown in wide windows only',
+    'products_columns_select_all': 'Select all',
+    'products_columns_reset': 'Reset to default',
+    'sort_clear': 'Clear sorting',
+    'sort_ascending': 'Ascending',
+    'sort_descending': 'Descending',
+    'bulk_selected_count': '{count} selected',
+    'bulk_clear_selection': 'Deselect all',
+    'bulk_assign_category': 'Assign category',
+    'bulk_assign_category_hint':
+        'Choose the category to apply to every selected product.',
+    'bulk_products_will_update': '{count} product(s) will be updated',
+    'bulk_products_selected': 'Selected products: {count}',
+    'bulk_category_required': 'Choose a category first',
+    'bulk_category_clear': 'No category (remove the category)',
+    'bulk_no_active_categories':
+        'No active categories. Create one first.',
+    'bulk_category_success': 'Category assigned to {count} product(s)',
+    'bulk_delete_title': 'Delete selected products',
+    'bulk_delete_history_note':
+        'Products are archived, never destroyed: sales, purchases, returns '
+        'and stock movements stay intact and the barcodes are released for '
+        'reuse.',
+    'bulk_delete_success': '{count} product(s) archived',
+    'bulk_partial_result':
+        'Applied to {done} product(s); {failed} product(s) no longer exist',
+    'bulk_all_missing': 'None of the selected products exists any more',
+    'bulk_empty_selection': 'Select at least one product',
+    'bulk_select_all_page': 'Select all products on this page',
+    'bulk_in_progress': 'Working…',
   };
 }

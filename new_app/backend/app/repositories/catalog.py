@@ -40,6 +40,13 @@ CATEGORY_SORT_FIELDS: frozenset[str] = frozenset(
     {"name", "sort_order", "created_at", "updated_at"}
 )
 
+#: Sort fields that are NOT columns on ``products``: they resolve to an
+#: explicit SQL expression below (never ``getattr``). ``profit`` is the
+#: catalog's business profit — ``price - cost`` in the same thousandths the
+#: Products table displays (``productProfitMarkup``) — so ordering and the
+#: printed figure can never disagree.
+PRODUCT_EXPRESSION_SORT_FIELDS: frozenset[str] = frozenset({"profit"})
+
 def product_search_predicate(term: str):
     """SQL predicate: name, main barcode, or ANY secondary barcode.
 
@@ -230,17 +237,38 @@ class ProductRepository(BaseRepository[Product]):
         for f in filters:
             stmt = stmt.where(f)
 
-        order_col = (
-            sort_by if sort_by in PRODUCT_SORT_FIELDS else "name"
-        )
+        if sort_by in PRODUCT_EXPRESSION_SORT_FIELDS:
+            # Computed ordering. COALESCE keeps a row with a missing figure
+            # sortable instead of dropping it out of the ordering entirely.
+            order_expr = func.coalesce(Product.price, 0) - func.coalesce(
+                Product.cost, 0
+            )
+        else:
+            order_col = (
+                sort_by if sort_by in PRODUCT_SORT_FIELDS else "name"
+            )
+            order_expr = getattr(Product, order_col)
         direction = desc if sort_order.lower() == "desc" else asc
-        stmt = stmt.order_by(direction(getattr(Product, order_col)), Product.id)
+        stmt = stmt.order_by(direction(order_expr), Product.id)
 
         offset = (page - 1) * page_size
         stmt = stmt.offset(offset).limit(page_size)
 
         items = self.db.scalars(stmt).all()
         return items, total
+
+    def list_by_ids(self, product_ids: Sequence[uuid.UUID]) -> list[Product]:
+        """Load every product whose id is in [product_ids] (one query).
+
+        Used by the bulk catalog operations, which must validate the whole
+        selection BEFORE mutating anything. Bounded by the caller — the
+        bulk endpoints cap the id list, so this never becomes a full scan.
+        """
+        ids = list(product_ids)
+        if not ids:
+            return []
+        stmt = select(Product).where(Product.id.in_(ids))
+        return list(self.db.scalars(stmt).all())
 
     def search(
         self,

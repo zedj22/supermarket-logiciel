@@ -848,17 +848,8 @@ class ProductService(BaseService):
         assignments are released.
         """
         product = self.get(product_id)
-        if product.archived_at is not None and product.barcode is None:
-            if not self.barcodes.codes_for_product(product.id):
-                return product
-        released = 0
         with self.transaction():
-            if product.archived_at is None:
-                product.archived_at = datetime.now(timezone.utc)
-            released = self.barcodes.delete_for_product(product.id)
-            if product.barcode is not None:
-                released += 1
-                product.barcode = None
+            released = self._archive_row(product)
             self.db.flush()
         logger.info(
             "product_archived",
@@ -866,6 +857,128 @@ class ProductService(BaseService):
             released_barcodes=released,
         )
         return product
+
+    def _archive_row(self, product: Product) -> int:
+        """Archive ONE product inside the caller's transaction.
+
+        The single-product ``archive`` and the bulk archive share this exact
+        routine, so the two paths can never drift apart on the two rules
+        that matter: the row is only ever soft-deleted (history preserved)
+        and its live barcode assignments are released for reuse.
+
+        Returns the number of barcode values released; 0 means the product
+        was already archived and held no codes (an idempotent no-op).
+        """
+        already_clear = (
+            product.archived_at is not None and product.barcode is None
+        )
+        if already_clear and not self.barcodes.codes_for_product(product.id):
+            return 0
+        released = self.barcodes.delete_for_product(product.id)
+        if product.archived_at is None:
+            product.archived_at = datetime.now(timezone.utc)
+        if product.barcode is not None:
+            released += 1
+            product.barcode = None
+        return released
+
+    # -- Bulk catalog operations -------------------------------------------
+
+    def _bulk_targets(
+        self, product_ids: Sequence[uuid.UUID]
+    ) -> tuple[list[Product], list[dict[str, Any]]]:
+        """Resolve one bulk selection into (products, rejections).
+
+        Ids are de-duplicated in request order (a repeated id is ONE
+        product — never two updates), and every requested id that does not
+        exist is reported back with a machine reason instead of being
+        dropped silently. Nothing is written here: the caller validates
+        its own domain rules BEFORE opening a transaction.
+        """
+        ordered: list[uuid.UUID] = []
+        seen: set[uuid.UUID] = set()
+        for product_id in product_ids:
+            if product_id in seen:
+                continue
+            seen.add(product_id)
+            ordered.append(product_id)
+        if not ordered:
+            raise ValidationError(
+                message="Select at least one product",
+                details={"field": "product_ids"},
+            )
+
+        found = {p.id: p for p in self.repo.list_by_ids(ordered)}
+        products = [found[pid] for pid in ordered if pid in found]
+        rejected = [
+            {
+                "product_id": pid,
+                "reason": "not_found",
+                "message": "Product not found",
+            }
+            for pid in ordered
+            if pid not in found
+        ]
+        return products, rejected
+
+    def assign_category(
+        self,
+        product_ids: Sequence[uuid.UUID],
+        category_id: uuid.UUID | None,
+    ) -> tuple[list[Product], list[dict[str, Any]]]:
+        """Move every selected product to ONE category, atomically.
+
+        Only ``category_id`` is written — prices, cost, stock, barcodes,
+        names and every child collection are untouched, and no product row
+        is ever created (so the operation cannot duplicate the catalog).
+
+        The destination is validated with the SAME rule the create/update
+        paths use (``_ensure_category_usable``: must exist, must not be
+        archived). Validation runs before the transaction, so an invalid
+        destination leaves the catalog exactly as it was.
+        """
+        products, rejected = self._bulk_targets(product_ids)
+        self._ensure_category_usable(category_id)
+        if not products:
+            return [], rejected
+        with self.atomic():
+            for product in products:
+                if product.category_id != category_id:
+                    product.category_id = category_id
+            self.db.flush()
+        logger.info(
+            "products_category_assigned",
+            count=len(products),
+            category_id=str(category_id) if category_id else None,
+            rejected=len(rejected),
+        )
+        return products, rejected
+
+    def archive_many(
+        self, product_ids: Sequence[uuid.UUID]
+    ) -> tuple[list[Product], list[dict[str, Any]]]:
+        """Archive every selected product in ONE transaction.
+
+        Uses the application's existing deletion policy (soft delete) through
+        ``_archive_row``: historical sales, purchases, returns, invoices and
+        stock movements are never cascaded, and barcodes are released for
+        reuse exactly as the single-product delete does.
+        """
+        products, rejected = self._bulk_targets(product_ids)
+        if not products:
+            return [], rejected
+        released = 0
+        with self.atomic():
+            for product in products:
+                released += self._archive_row(product)
+            self.db.flush()
+        logger.info(
+            "products_archived_bulk",
+            count=len(products),
+            released_barcodes=released,
+            rejected=len(rejected),
+        )
+        return products, rejected
 
 
 class ProductVariantService(BaseService):

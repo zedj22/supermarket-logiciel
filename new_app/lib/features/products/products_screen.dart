@@ -30,8 +30,12 @@ import '../../theme/app_theme.dart';
 import '../auth/permission_helpers.dart';
 import 'categories_dialog.dart';
 import 'label_print_dialog.dart';
+import 'bulk_category_dialog.dart';
+import 'bulk_delete_dialog.dart';
 import 'models.dart';
+import 'product_columns_dialog.dart';
 import 'product_form_dialog.dart';
+import 'product_table_config.dart';
 import 'product_transfer_dialog.dart';
 import 'products_providers.dart';
 
@@ -103,21 +107,10 @@ String productStatusLabel(ProductStockStatus status, String loc) {
 /// `lib/core/colors.dart` — this alias keeps the screen's vocabulary.
 Color categoryPillColor(String identity) => AppColors.categoryIdentity(identity);
 
-/// Horizontal flex weights so the product column dominates without leaving
-/// intrinsic-width gaps. Actions stay compact (fixed width).
-class _Col {
-  final String label;
-  final int flex;
-  final bool numeric;
-  final double fixedWidth; // 0 = flex
-
-  const _Col(
-    this.label, {
-    required this.flex,
-    this.numeric = false,
-    this.fixedWidth = 0,
-  });
-}
+/// Bulk multi-select is a UTILITY control: it is not one of the twelve
+/// configurable product columns (see `product_table_config.dart`) and it
+/// never replaces the Actions column.
+const double _selectionColumnWidth = 44;
 
 class ProductsScreen extends ConsumerStatefulWidget {
   const ProductsScreen({super.key});
@@ -138,6 +131,20 @@ class _ProductsScreenState extends ConsumerState<ProductsScreen> {
   /// Product located by a barcode scan (Enter in the search field);
   /// highlighted in the table / card list until the query changes.
   String? _scannedProductId;
+
+  /// Multi-select for the bulk toolbar, keyed by product id: a product can
+  /// never appear twice, and the selection survives searching, filtering,
+  /// sorting and paging (it is not tied to the visible page).
+  final Map<String, ProductModel> _bulkSelected = {};
+
+  /// True while a bulk request is in flight. The toolbar's actions are
+  /// disabled meanwhile, so the same operation can never be submitted twice.
+  bool _bulkBusy = false;
+
+  /// Header-click sorting: ascending → descending → the default order.
+  ProductSortSelection _sort = ProductSortSelection.defaults;
+
+  bool get _showBulkBar => !_labelMode && _bulkSelected.isNotEmpty;
 
   /// Enter in the search field: a barcode scan resolves through the
   /// canonical exact lookup (selling unit → variant → product) instead of
@@ -342,7 +349,19 @@ class _ProductsScreenState extends ConsumerState<ProductsScreen> {
                 state,
                 categories,
                 canTransfer,
+                canUpdate: canUpdate,
+                canArchive: canArchive,
               ),
+              if (_showBulkBar) ...[
+                SizedBox(height: gap),
+                _buildBulkBar(
+                  theme,
+                  loc,
+                  mode,
+                  canUpdate: canUpdate,
+                  canArchive: canArchive,
+                ),
+              ],
               SizedBox(height: gap),
               Expanded(child: _buildWorkspace(theme, loc, mode, state,
                   canCreate: canCreate,
@@ -559,6 +578,9 @@ class _ProductsScreenState extends ConsumerState<ProductsScreen> {
     setState(() {
       _labelMode = true;
       _labelSelected.clear();
+      // Label mode owns the checkbox column; a bulk selection would be an
+      // invisible second selection behind it.
+      _bulkSelected.clear();
     });
   }
 
@@ -669,8 +691,10 @@ class _ProductsScreenState extends ConsumerState<ProductsScreen> {
     ProductsLayoutMode mode,
     ProductsState state,
     List<CategoryModel> categories,
-    bool canTransfer,
-  ) {
+    bool canTransfer, {
+    required bool canUpdate,
+    required bool canArchive,
+  }) {
     final cs = theme.colorScheme;
     final fieldBorder = OutlineInputBorder(
       borderRadius: BorderRadius.circular(8),
@@ -838,8 +862,18 @@ class _ProductsScreenState extends ConsumerState<ProductsScreen> {
     String sortValue = '${state.query.sortBy}:${state.query.sortOrder}';
     final sort = filterDropdown<String>(
       key: const Key('products-sort-filter'),
-      value: ['name:asc', 'name:desc', 'price:asc', 'price:desc', 'quantity:asc']
-              .contains(sortValue)
+      value: const [
+        'name:asc',
+        'name:desc',
+        'price:asc',
+        'price:desc',
+        'cost:asc',
+        'cost:desc',
+        'profit:asc',
+        'profit:desc',
+        'quantity:asc',
+        'quantity:desc',
+      ].contains(sortValue)
           ? sortValue
           : 'name:asc',
       icon: Icons.sort_rounded,
@@ -881,10 +915,52 @@ class _ProductsScreenState extends ConsumerState<ProductsScreen> {
             overflow: TextOverflow.ellipsis,
           ),
         ),
+        DropdownMenuItem(
+          value: 'quantity:desc',
+          child: Text(
+            '${AppStrings.t('sort_quantity', loc)} ↓',
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        DropdownMenuItem(
+          value: 'cost:asc',
+          child: Text(
+            '${AppStrings.t('cost', loc)} ↑',
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        DropdownMenuItem(
+          value: 'cost:desc',
+          child: Text(
+            '${AppStrings.t('cost', loc)} ↓',
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        DropdownMenuItem(
+          value: 'profit:asc',
+          child: Text(
+            '${AppStrings.t('profit', loc)} ↑',
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        DropdownMenuItem(
+          value: 'profit:desc',
+          child: Text(
+            '${AppStrings.t('profit', loc)} ↓',
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
       ],
       onChanged: (v) {
         if (v == null) return;
         final parts = v.split(':');
+        setState(() {
+          _sort = ProductSortSelection(
+            sortBy: parts[0],
+            sortOrder: parts[1],
+            explicit: true,
+          );
+        });
         ref
             .read(productsProvider.notifier)
             .setSort(parts[0], parts[1]);
@@ -920,10 +996,30 @@ class _ProductsScreenState extends ConsumerState<ProductsScreen> {
       ),
     );
 
+    // Column configuration (wide/medium only — the narrow layout renders
+    // adaptive cards, which have no columns to choose).
+    final columnsButton = IconButton(
+      key: const Key('products-columns-button'),
+      tooltip: AppStrings.t('products_columns_button', loc),
+      onPressed: () => showProductColumnsDialog(
+        context,
+        canUpdate: canUpdate,
+        canArchive: canArchive,
+      ),
+      icon: const Icon(Icons.view_column_outlined),
+      visualDensity: VisualDensity.compact,
+      style: IconButton.styleFrom(
+        foregroundColor: cs.onSurface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        side: BorderSide(color: cs.outline.withValues(alpha: 0.45)),
+      ),
+    );
+
     final controls = <Widget>[
       status,
       category,
       if (mode == ProductsLayoutMode.wide) sort,
+      if (mode != ProductsLayoutMode.narrow) columnsButton,
       if (canTransfer) transfer,
       refresh,
     ];
@@ -1175,6 +1271,13 @@ class _ProductsScreenState extends ConsumerState<ProductsScreen> {
   }
 
   // ── D. Full-width dense table (wide / medium) ────────────────
+  //
+  // The column list comes from the operator's configuration
+  // (`productTableColumnsProvider`) filtered by the gates this table has
+  // always applied: `product_update` for the cost-like figures and the
+  // Actions column, and wide-only columns that do not fit an 800–1199px
+  // window. Actions is never configurable away, and at most twelve columns
+  // can be visible at once — both enforced by the configuration model.
   Widget _buildTable(
     ThemeData theme,
     String loc,
@@ -1184,40 +1287,22 @@ class _ProductsScreenState extends ConsumerState<ProductsScreen> {
     required bool canArchive,
   }) {
     final cs = theme.colorScheme;
-    final showCost = canUpdate;
-    final showUnit = mode == ProductsLayoutMode.wide;
-    final showCategory = mode == ProductsLayoutMode.wide;
-    // Profit / markup / wholesale are wide-screen columns. Three extra
-    // figures at 800–1199px squeeze the name cell under 50px — below the
-    // thumbnail — so the medium table keeps the columns it always had.
-    final showFinancials =
-        canUpdate && mode == ProductsLayoutMode.wide;
-    final showStatus = true;
-    final showActions = canUpdate || canArchive;
+    final config = ref.watch(productTableColumnsProvider);
 
-    final cols = <_Col>[
-      _Col(AppStrings.t('name', loc), flex: 24),
-      _Col(AppStrings.t('barcode', loc), flex: 13),
-      if (showCategory) _Col(AppStrings.t('category', loc), flex: 11),
-      _Col(AppStrings.t('price', loc), flex: 10, numeric: true),
-      if (showCost) _Col(AppStrings.t('cost', loc), flex: 10, numeric: true),
-      // Phase 17 pricing — gated exactly like cost: both need `product_update`.
-      if (showFinancials)
-        _Col(AppStrings.t('profit', loc), flex: 10, numeric: true),
-      if (showFinancials)
-        _Col(AppStrings.t('markup', loc), flex: 15, numeric: true),
-      if (showFinancials)
-        _Col(AppStrings.t('wholesale_price', loc), flex: 16, numeric: true),
-      _Col(AppStrings.t('quantity', loc), flex: 10, numeric: true),
-      if (showUnit) _Col(AppStrings.t('unit', loc), flex: 8),
-      if (showStatus)
-        _Col(AppStrings.t('status', loc), flex: 0, fixedWidth: 112),
-      if (showActions)
-        _Col(AppStrings.t('actions', loc), flex: 0, fixedWidth: 96),
+    final specs = <ProductColumnSpec>[
+      for (final spec in kProductColumnSpecs)
+        if (config.isVisible(spec.column))
+          if (spec.isActions
+              ? (canUpdate || canArchive)
+              : (!spec.requiresProductUpdate || canUpdate))
+            if (!spec.wideOnly || mode == ProductsLayoutMode.wide) spec,
     ];
+    // Without the category column the name cell carries the pill instead,
+    // exactly as the medium layout always did.
+    final showCategory = specs.any((s) => s.column == ProductColumn.category);
 
     Widget cell(int index, Widget child, {bool header = false}) {
-      final col = cols[index];
+      final spec = specs[index];
       final inner = Padding(
         // 10px horizontally, 5px vertically: a two-line product name must
         // not touch the row divider, and a cell must not read as a wall of
@@ -1226,266 +1311,107 @@ class _ProductsScreenState extends ConsumerState<ProductsScreen> {
         // a figure split in two.
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
         child: DefaultTextStyle(
-          style: header ? tableHeaderStyle(context) : theme.textTheme.bodyMedium!,
-          child: col.fixedWidth > 0
-              ? SizedBox(width: col.fixedWidth, child: child)
+          style: header
+              ? tableHeaderStyle(context)
+              : theme.textTheme.bodyMedium!,
+          child: spec.fixedWidth > 0
+              ? SizedBox(width: spec.fixedWidth, child: child)
               : Align(
-                  alignment: col.numeric
+                  alignment: spec.numeric
                       ? AlignmentDirectional.centerEnd
                       : AlignmentDirectional.centerStart,
                   child: child,
                 ),
         ),
       );
-      if (col.fixedWidth > 0) return inner;
-      return Expanded(flex: col.flex, child: inner);
+      if (spec.fixedWidth > 0) return inner;
+      return Expanded(flex: spec.flex, child: inner);
     }
 
-    List<Widget> headerCells() => [
-          for (var i = 0; i < cols.length; i++)
-            if (i == 0 && _labelMode)
-              // Label mode: tristate select-all over the CURRENT page —
-              // the selection itself survives paging (§ selection mode).
-              cell(
-                i,
-                Checkbox(
-                  key: const Key('products-label-check-all'),
-                  tristate: true,
-                  value: _pageSelectionState(items),
-                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  visualDensity: VisualDensity.compact,
-                  onChanged: (_) => _toggleAllOnPage(items),
-                ),
-                header: true,
-              )
-            else
-              cell(i, Text(cols[i].label, overflow: TextOverflow.ellipsis),
-                  header: true),
-        ];
-
-    List<Widget> dataCells(ProductModel product) {
-      final status = productStockStatus(product);
-      final cells = <Widget>[
-        // 0 — product
-        cell(
-          0,
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (_labelMode) ...[
-                Checkbox(
+    /// The selection checkbox cell — a utility column, never one of the
+    /// twelve configurable product columns and never a replacement for the
+    /// row Actions.
+    Widget selectionCell(ProductModel product) {
+      return SizedBox(
+        width: _selectionColumnWidth,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          child: _labelMode
+              ? Checkbox(
                   key: Key('product-label-check-${product.id}'),
                   value: _labelSelected.containsKey(product.id),
                   onChanged: (_) => _toggleLabel(product),
                   materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   visualDensity: VisualDensity.compact,
+                )
+              : Checkbox(
+                  key: Key('product-bulk-check-${product.id}'),
+                  value: _bulkSelected.containsKey(product.id),
+                  onChanged: _bulkBusy
+                      ? null
+                      : (_) => _toggleBulkProduct(product),
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  visualDensity: VisualDensity.compact,
                 ),
-                const SizedBox(width: 4),
-              ],
-              _thumbnail(product, size: 40),
-              const SizedBox(width: 10),
-              Flexible(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      product.name,
-                      overflow: TextOverflow.ellipsis,
-                      // A name may take a second line; nothing else in the
-                      // row does, so a figure never reads as two values.
-                      maxLines: 2,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    if (!showCategory &&
-                        (product.categoryName?.isNotEmpty ?? false)) ...[
-                      const SizedBox(height: 2),
-                      _CategoryPill(
-                        label: product.categoryName!,
-                        color: categoryPillColor(
-                          product.categoryId ?? product.categoryName!,
-                        ),
-                        fontSize: 11.5,
-                        compact: true,
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-        cell(
-          1,
-          Text(
-            product.barcode ?? '—',
-            overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.bodyMedium?.copyWith(
-              fontFamily: 'monospace',
-              fontSize: 13,
-              color: cs.onSurface.withValues(alpha: 0.78),
-            ),
-          ),
-        ),
-      ];
-      var i = 2;
-      if (showCategory) {
-        final name = product.categoryName;
-        cells.add(
-          cell(
-            i++,
-            name == null || name.isEmpty
-                ? Text(
-                    AppStrings.t('no_category', loc),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: cs.onSurface.withValues(alpha: 0.7),
-                    ),
-                  )
-                : _CategoryPill(
-                    label: name,
-                    color: categoryPillColor(product.categoryId ?? name),
-                  ),
-          ),
-        );
-      }
-      cells.add(
-        cell(
-          i++,
-          _fitEnd(numericText(
-            formatGrouped(product.price),
-            // Tabular figures so prices line up down the column.
-            style: AppTheme.numeric(theme, size: 15).copyWith(
-              fontWeight: FontWeight.w700,
-            ),
-          )),
         ),
       );
-      if (showCost) {
-        cells.add(
-          cell(
-            i++,
-            _fitEnd(numericText(
-              formatGrouped(product.cost),
-              style: AppTheme.numeric(theme, size: 14).copyWith(
-                fontWeight: FontWeight.w500,
-                color: cs.onSurface.withValues(alpha: 0.75),
-              ),
-            )),
-          ),
-        );
-        // Phase 17 pricing — profit / markup / wholesale columns.
-        if (showFinancials) {
-          final (profit, markup) = productProfitMarkup(product);
-          cells.add(
-            cell(
-              i++,
-              _fitEnd(numericText(
-                profit == null ? '—' : formatGrouped(profit),
-                key: Key('product-profit-${product.id}'),
-                style: AppTheme.numeric(theme, size: 14).copyWith(
-                  fontWeight: FontWeight.w600,
-                  color: (profit?.startsWith('-') ?? false)
-                      ? AppColors.error
-                      : cs.primary,
-                ),
-              )),
-            ),
-          );
-          cells.add(
-            cell(
-              i++,
-              _fitEnd(numericText(
-                markup ?? '—',
-                key: Key('product-markup-${product.id}'),
-                style: AppTheme.numeric(theme, size: 14).copyWith(
-                  fontWeight: FontWeight.w600,
-                  color: cs.onSurface.withValues(alpha: 0.8),
-                ),
-              )),
-            ),
-          );
-          final wholesale = product.wholesalePrice;
-          cells.add(
-            cell(
-              i++,
-              _fitEnd(numericText(
-                wholesale == null ? '—' : formatGrouped(wholesale),
-                key: Key('product-wholesale-${product.id}'),
-                style: AppTheme.numeric(theme, size: 14).copyWith(
-                  fontWeight: FontWeight.w500,
-                  color: wholesale == null
-                      ? cs.onSurface.withValues(alpha: 0.6)
-                      : cs.onSurface.withValues(alpha: 0.8),
-                ),
-              )),
-            ),
-          );
-        }
-      }
-      final qtyColor = switch (status) {
-        ProductStockStatus.out => AppColors.error,
-        ProductStockStatus.low => AppColors.warning,
-        _ => cs.onSurface,
-      };
-      cells.add(
-        cell(
-          i++,
-          _fitEnd(numericText(
-            formatGrouped(product.quantity),
-            key: Key('product-qty-${product.id}'),
-            style: AppTheme.numeric(theme, size: 15).copyWith(
-              fontWeight: status == ProductStockStatus.active
-                  ? FontWeight.w600
-                  : FontWeight.w700,
-              color: qtyColor,
-            ),
-          )),
-        ),
-      );
-      if (showUnit) {
-        cells.add(
-          cell(
-            i++,
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              child: _UnitPill(label: product.unit, loc: loc),
+    }
+
+    List<Widget> headerCells() => [
+          // Bulk selection: the header box acts on the CURRENT page only —
+          // never on hidden rows the operator cannot see.
+          SizedBox(
+            width: _selectionColumnWidth,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              child: _labelMode
+                  ? Checkbox(
+                      key: const Key('products-label-check-all'),
+                      tristate: true,
+                      value: _pageSelectionState(items),
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      visualDensity: VisualDensity.compact,
+                      onChanged: (_) => _toggleAllOnPage(items),
+                    )
+                  : Tooltip(
+                      message: AppStrings.t('bulk_select_all_page', loc),
+                      child: Checkbox(
+                        key: const Key('products-bulk-check-all'),
+                        tristate: true,
+                        value: _bulkPageSelectionState(items),
+                        materialTapTargetSize:
+                            MaterialTapTargetSize.shrinkWrap,
+                        visualDensity: VisualDensity.compact,
+                        onChanged: _bulkBusy
+                            ? null
+                            : (_) => _toggleBulkPage(items),
+                      ),
+                    ),
             ),
           ),
-        );
-      }
-      if (showStatus) {
-        cells.add(
-          cell(
-            i++,
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: _StatusBadge(status: status, loc: loc),
-              ),
-            ),
-          ),
-        );
-      }
-      if (showActions) {
-        cells.add(
+          for (var i = 0; i < specs.length; i++)
+            cell(i, _headerCell(specs[i], loc), header: true),
+        ];
+
+    List<Widget> dataCells(ProductModel product) {
+      final status = productStockStatus(product);
+      return [
+        selectionCell(product),
+        for (var i = 0; i < specs.length; i++)
           cell(
             i,
-            _rowActions(
+            _cellContent(
+              specs[i],
               product,
+              theme: theme,
               loc: loc,
+              status: status,
               canUpdate: canUpdate,
               canArchive: canArchive,
+              showCategory: showCategory,
             ),
           ),
-        );
-      }
-      return cells;
+      ];
     }
 
     return Column(
@@ -1507,13 +1433,14 @@ class _ProductsScreenState extends ConsumerState<ProductsScreen> {
             itemBuilder: (context, index) {
               final product = items[index];
               final highlighted = product.id == _scannedProductId;
+              final selected = _bulkSelected.containsKey(product.id);
               return Container(
                 key: highlighted
                     ? ValueKey('product-row-highlight-${product.id}')
                     : null,
                 color: highlighted
                     ? cs.primary.withValues(alpha: 0.10)
-                    : null,
+                    : (selected ? cs.primary.withValues(alpha: 0.06) : null),
                 child: _HoverRow(
                   key: ValueKey('product-row-${product.id}'),
                   minHeight: 56,
@@ -1528,6 +1455,501 @@ class _ProductsScreenState extends ConsumerState<ProductsScreen> {
           ),
         ),
       ],
+    );
+  }
+
+  /// One header label. Sortable columns are a button with a state icon:
+  /// ascending → descending → back to the catalog's default order.
+  Widget _headerCell(ProductColumnSpec spec, String loc) {
+    final cs = Theme.of(context).colorScheme;
+    final label = Text(
+      AppStrings.t(spec.labelKey, loc),
+      overflow: TextOverflow.ellipsis,
+    );
+    final field = spec.sortField;
+    if (field == null) return label;
+    final active = _sort.showsIndicatorOn(field);
+    final descending = _sort.isDescending;
+    return Tooltip(
+      message: !active
+          ? AppStrings.t('sort_ascending', loc)
+          : (descending
+              ? AppStrings.t('sort_clear', loc)
+              : AppStrings.t('sort_descending', loc)),
+      child: InkWell(
+        key: Key('products-sort-header-${spec.column.name}'),
+        onTap: () => _cycleSort(field),
+        borderRadius: BorderRadius.circular(6),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(child: label),
+            const SizedBox(width: 2),
+            Icon(
+              !active
+                  ? Icons.unfold_more
+                  : (descending ? Icons.arrow_downward : Icons.arrow_upward),
+              size: 14,
+              color: active
+                  ? cs.primary
+                  : cs.onSurface.withValues(alpha: 0.45),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// The body of one configured cell. Formatting, localization, colours and
+  /// cell keys are unchanged from the fixed-column table.
+  Widget _cellContent(
+    ProductColumnSpec spec,
+    ProductModel product, {
+    required ThemeData theme,
+    required String loc,
+    required ProductStockStatus status,
+    required bool canUpdate,
+    required bool canArchive,
+    required bool showCategory,
+  }) {
+    final cs = theme.colorScheme;
+    final qtyColor = switch (status) {
+      ProductStockStatus.out => AppColors.error,
+      ProductStockStatus.low => AppColors.warning,
+      _ => cs.onSurface,
+    };
+    switch (spec.column) {
+      case ProductColumn.name:
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _thumbnail(product, size: 40),
+            const SizedBox(width: 10),
+            Flexible(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    product.name,
+                    overflow: TextOverflow.ellipsis,
+                    // A name may take a second line; nothing else in the
+                    // row does, so a figure never reads as two values.
+                    maxLines: 2,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  if (!showCategory &&
+                      (product.categoryName?.isNotEmpty ?? false)) ...[
+                    const SizedBox(height: 2),
+                    _CategoryPill(
+                      label: product.categoryName!,
+                      color: categoryPillColor(
+                        product.categoryId ?? product.categoryName!,
+                      ),
+                      fontSize: 11.5,
+                      compact: true,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        );
+      case ProductColumn.sku:
+        final sku = product.sku;
+        return Text(
+          sku == null || sku.isEmpty ? '—' : sku,
+          key: Key('product-sku-${product.id}'),
+          overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.bodyMedium?.copyWith(
+            fontFamily: 'monospace',
+            fontSize: 13,
+            color: cs.onSurface.withValues(alpha: 0.78),
+          ),
+        );
+      case ProductColumn.barcode:
+        return Text(
+          product.barcode ?? '—',
+          overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.bodyMedium?.copyWith(
+            fontFamily: 'monospace',
+            fontSize: 13,
+            color: cs.onSurface.withValues(alpha: 0.78),
+          ),
+        );
+      case ProductColumn.category:
+        final name = product.categoryName;
+        if (name == null || name.isEmpty) {
+          return Text(
+            AppStrings.t('no_category', loc),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: cs.onSurface.withValues(alpha: 0.7),
+            ),
+          );
+        }
+        return _CategoryPill(
+          label: name,
+          color: categoryPillColor(product.categoryId ?? name),
+        );
+      case ProductColumn.price:
+        return _fitEnd(numericText(
+          formatGrouped(product.price),
+          // Tabular figures so prices line up down the column.
+          style: AppTheme.numeric(theme, size: 15).copyWith(
+            fontWeight: FontWeight.w700,
+          ),
+        ));
+      case ProductColumn.cost:
+        return _fitEnd(numericText(
+          formatGrouped(product.cost),
+          style: AppTheme.numeric(theme, size: 14).copyWith(
+            fontWeight: FontWeight.w500,
+            color: cs.onSurface.withValues(alpha: 0.75),
+          ),
+        ));
+      case ProductColumn.profit:
+        final (profit, _) = productProfitMarkup(product);
+        return _fitEnd(numericText(
+          profit == null ? '—' : formatGrouped(profit),
+          key: Key('product-profit-${product.id}'),
+          style: AppTheme.numeric(theme, size: 14).copyWith(
+            fontWeight: FontWeight.w600,
+            color: (profit?.startsWith('-') ?? false)
+                ? AppColors.error
+                : cs.primary,
+          ),
+        ));
+      case ProductColumn.markup:
+        final (_, markup) = productProfitMarkup(product);
+        return _fitEnd(numericText(
+          markup ?? '—',
+          key: Key('product-markup-${product.id}'),
+          style: AppTheme.numeric(theme, size: 14).copyWith(
+            fontWeight: FontWeight.w600,
+            color: cs.onSurface.withValues(alpha: 0.8),
+          ),
+        ));
+      case ProductColumn.wholesale:
+        final wholesale = product.wholesalePrice;
+        return _fitEnd(numericText(
+          wholesale == null ? '—' : formatGrouped(wholesale),
+          key: Key('product-wholesale-${product.id}'),
+          style: AppTheme.numeric(theme, size: 14).copyWith(
+            fontWeight: FontWeight.w500,
+            color: wholesale == null
+                ? cs.onSurface.withValues(alpha: 0.6)
+                : cs.onSurface.withValues(alpha: 0.8),
+          ),
+        ));
+      case ProductColumn.avgCost:
+        return _fitEnd(numericText(
+          formatGrouped(product.avgCost),
+          key: Key('product-avg-cost-${product.id}'),
+          style: AppTheme.numeric(theme, size: 14).copyWith(
+            fontWeight: FontWeight.w500,
+            color: cs.onSurface.withValues(alpha: 0.7),
+          ),
+        ));
+      case ProductColumn.quantity:
+        return _fitEnd(numericText(
+          formatGrouped(product.quantity),
+          key: Key('product-qty-${product.id}'),
+          style: AppTheme.numeric(theme, size: 15).copyWith(
+            fontWeight: status == ProductStockStatus.active
+                ? FontWeight.w600
+                : FontWeight.w700,
+            color: qtyColor,
+          ),
+        ));
+      case ProductColumn.unit:
+        return FittedBox(
+          fit: BoxFit.scaleDown,
+          child: _UnitPill(label: product.unit, loc: loc),
+        );
+      case ProductColumn.status:
+        return Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: _StatusBadge(status: status, loc: loc),
+          ),
+        );
+      case ProductColumn.actions:
+        return _rowActions(
+          product,
+          loc: loc,
+          canUpdate: canUpdate,
+          canArchive: canArchive,
+        );
+    }
+  }
+
+  // ── Header-click sorting ────────────────────────────────────
+  void _cycleSort(String field) {
+    final next = _sort.cycle(field);
+    setState(() => _sort = next);
+    ref.read(productsProvider.notifier).setSort(next.sortBy, next.sortOrder);
+  }
+
+  // ── Multi-selection + bulk actions ──────────────────────────
+  void _toggleBulkProduct(ProductModel product) {
+    setState(() {
+      if (_bulkSelected.containsKey(product.id)) {
+        _bulkSelected.remove(product.id);
+      } else {
+        // Keyed by id: a product can never be selected twice.
+        _bulkSelected[product.id] = product;
+      }
+    });
+  }
+
+  /// Tristate over the CURRENT page: all → true, none → false, mixed → null.
+  bool? _bulkPageSelectionState(List<ProductModel> items) {
+    if (items.isEmpty) return false;
+    final count =
+        items.where((p) => _bulkSelected.containsKey(p.id)).length;
+    if (count == 0) return false;
+    if (count == items.length) return true;
+    return null;
+  }
+
+  /// Select/deselect the visible page only — a select-all never reaches
+  /// rows the operator cannot see.
+  void _toggleBulkPage(List<ProductModel> items) {
+    final clear = _bulkPageSelectionState(items) == true;
+    setState(() {
+      for (final product in items) {
+        if (clear) {
+          _bulkSelected.remove(product.id);
+        } else {
+          _bulkSelected[product.id] = product;
+        }
+      }
+    });
+  }
+
+  void _clearBulkSelection() {
+    if (_bulkSelected.isEmpty) return;
+    setState(_bulkSelected.clear);
+  }
+
+  void _notify(String message, {bool error = false}) {
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor:
+            error ? Theme.of(context).colorScheme.error : null,
+      ),
+    );
+  }
+
+  Future<void> _assignCategoryToSelection() async {
+    if (_bulkBusy) return;
+    final loc = ref.read(localeProvider).flutterLocale.languageCode;
+    final ids = List<String>.of(_bulkSelected.keys);
+    if (ids.isEmpty) {
+      _notify(AppStrings.t('bulk_empty_selection', loc), error: true);
+      return;
+    }
+    // The category picker needs the active category list; the screen loads
+    // it on activation, but a fresh session may not have it yet.
+    if (ref.read(categoriesProvider).items.isEmpty) {
+      await ref.read(categoriesProvider.notifier).load(status: 'active');
+    }
+    if (!mounted) return;
+    final choice =
+        await showBulkCategoryDialog(context, productCount: ids.length);
+    if (choice == null || !mounted) return;
+
+    setState(() => _bulkBusy = true);
+    final outcome = await ref
+        .read(productsProvider.notifier)
+        .assignCategoryBulk(ids, choice.categoryId);
+    if (!mounted) return;
+    setState(() => _bulkBusy = false);
+
+    if (!outcome.ok) {
+      _notify(outcome.error!, error: true);
+      return;
+    }
+    if (outcome.succeeded == 0) {
+      _notify(AppStrings.t('bulk_all_missing', loc), error: true);
+      _clearBulkSelection();
+      return;
+    }
+    if (outcome.hasRejections) {
+      _notify(
+        AppStrings.t('bulk_partial_result', loc)
+            .replaceAll('{done}', '${outcome.succeeded}')
+            .replaceAll('{failed}', '${outcome.rejected.length}'),
+        error: true,
+      );
+    } else {
+      _notify(
+        AppStrings.t('bulk_category_success', loc)
+            .replaceAll('{count}', '${outcome.succeeded}'),
+      );
+    }
+    _clearBulkSelection();
+    // Category counts on the filter/manager reflect the new assignment.
+    await ref.read(categoriesProvider.notifier).load(status: 'active');
+  }
+
+  Future<void> _deleteSelection() async {
+    if (_bulkBusy) return;
+    final loc = ref.read(localeProvider).flutterLocale.languageCode;
+    final ids = List<String>.of(_bulkSelected.keys);
+    if (ids.isEmpty) {
+      _notify(AppStrings.t('bulk_empty_selection', loc), error: true);
+      return;
+    }
+    final confirmed =
+        await showBulkDeleteDialog(context, productCount: ids.length);
+    // A single product still needs an explicit confirmation.
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _bulkBusy = true);
+    final outcome =
+        await ref.read(productsProvider.notifier).archiveBulk(ids);
+    if (!mounted) return;
+    setState(() => _bulkBusy = false);
+
+    if (!outcome.ok) {
+      _notify(outcome.error!, error: true);
+      return;
+    }
+    if (outcome.succeeded == 0) {
+      _notify(AppStrings.t('bulk_all_missing', loc), error: true);
+      _clearBulkSelection();
+      return;
+    }
+    if (outcome.hasRejections) {
+      _notify(
+        AppStrings.t('bulk_partial_result', loc)
+            .replaceAll('{done}', '${outcome.succeeded}')
+            .replaceAll('{failed}', '${outcome.rejected.length}'),
+        error: true,
+      );
+    } else {
+      _notify(
+        AppStrings.t('bulk_delete_success', loc)
+            .replaceAll('{count}', '${outcome.succeeded}'),
+      );
+    }
+    _clearBulkSelection();
+    await ref.read(categoriesProvider.notifier).load(status: 'active');
+  }
+
+  /// The bulk-actions toolbar — rendered only while products are selected.
+  Widget _buildBulkBar(
+    ThemeData theme,
+    String loc,
+    ProductsLayoutMode mode, {
+    required bool canUpdate,
+    required bool canArchive,
+  }) {
+    final cs = theme.colorScheme;
+    final compact = mode == ProductsLayoutMode.narrow;
+    final count = _bulkSelected.length;
+
+    final actions = <Widget>[
+      if (canUpdate)
+        FilledButton.icon(
+          key: const Key('products-bulk-assign-category'),
+          onPressed: _bulkBusy ? null : _assignCategoryToSelection,
+          icon: const Icon(Icons.category_outlined, size: 18),
+          label: Text(AppStrings.t('bulk_assign_category', loc)),
+          style: FilledButton.styleFrom(
+            visualDensity: VisualDensity.compact,
+          ),
+        ),
+      if (canArchive)
+        OutlinedButton.icon(
+          key: const Key('products-bulk-delete'),
+          onPressed: _bulkBusy ? null : _deleteSelection,
+          icon: const Icon(Icons.delete_sweep_outlined, size: 18),
+          label: Text(AppStrings.t('bulk_delete_title', loc)),
+          style: OutlinedButton.styleFrom(
+            foregroundColor: AppColors.error,
+            visualDensity: VisualDensity.compact,
+            side: BorderSide(color: AppColors.error.withValues(alpha: 0.5)),
+          ),
+        ),
+      TextButton.icon(
+        key: const Key('products-bulk-clear'),
+        onPressed: _bulkBusy ? null : _clearBulkSelection,
+        icon: const Icon(Icons.close, size: 16),
+        label: Text(AppStrings.t('bulk_clear_selection', loc)),
+      ),
+    ];
+
+    return Material(
+      key: const Key('products-bulk-bar'),
+      color: cs.primaryContainer.withValues(alpha: 0.45),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(10),
+        side: BorderSide(color: cs.primary.withValues(alpha: 0.35)),
+      ),
+      child: Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: 12,
+          vertical: compact ? 6 : 8,
+        ),
+        child: Row(
+          children: [
+            if (_bulkBusy) ...[
+              SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: cs.primary,
+                ),
+              ),
+              const SizedBox(width: 10),
+            ] else ...[
+              Icon(Icons.check_circle_outline, size: 18, color: cs.primary),
+              const SizedBox(width: 8),
+            ],
+            Flexible(
+              child: Text(
+                _bulkBusy
+                    ? AppStrings.t('bulk_in_progress', loc)
+                    : AppStrings.t('bulk_selected_count', loc)
+                        .replaceAll('{count}', '$count'),
+                key: const Key('products-bulk-count'),
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                  color: cs.onSurface,
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  alignment: WrapAlignment.end,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: actions,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -1578,6 +2000,19 @@ class _ProductsScreenState extends ConsumerState<ProductsScreen> {
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    if (!_labelMode) ...[
+                      Checkbox(
+                        key: Key('product-bulk-check-${product.id}'),
+                        value: _bulkSelected.containsKey(product.id),
+                        onChanged: _bulkBusy
+                            ? null
+                            : (_) => _toggleBulkProduct(product),
+                        materialTapTargetSize:
+                            MaterialTapTargetSize.shrinkWrap,
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      const SizedBox(width: 8),
+                    ],
                     if (_labelMode) ...[
                       Checkbox(
                         key: Key('product-label-check-${product.id}'),
