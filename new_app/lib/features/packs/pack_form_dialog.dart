@@ -29,6 +29,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/barcode_scanner.dart';
 import '../../core/markup_percent.dart';
+import '../../core/money.dart';
 import '../../core/number_format.dart';
 import '../../core/numeric_text.dart';
 import '../../core/dialog_keyboard.dart';
@@ -108,6 +109,12 @@ String _fmt(double value) {
     text.replaceFirst(RegExp(r'0+$'), '').replaceFirst(RegExp(r'\.$'), ''),
   );
 }
+
+/// Display form of an exact thousandths amount, matching the rest of the
+/// app (`formatMoney`): trailing zeros trimmed and integer digits grouped —
+/// `800000` → `'800'`, `120500` → `'120.5'`. Presentation only.
+String _fmtMilli(int milli) =>
+    formatGrouped(milliToMoney(milli).replaceFirst(RegExp(r'\.?0+$'), ''));
 
 class PackFormDialog extends ConsumerStatefulWidget {
   final PackModel? pack;
@@ -305,6 +312,38 @@ class _PackFormDialogState extends ConsumerState<PackFormDialog> {
     }
     return _fmt(sum);
   }
+
+  // --------------------------------------------------------------------
+  // Bundle savings summary (customer-facing, live, never persisted)
+  // --------------------------------------------------------------------
+  // The individual total is the price the customer would pay for the very
+  // same goods bought one by one: each component's NORMAL selling price
+  // (`product_price`, never the cost / PMP) times its quantity resolved to
+  // BASE units (entered quantity × selected selling-unit multiplier) — the
+  // same basis as the informational sum-of-parts above, but in exact
+  // integer thousandths instead of doubles.
+
+  /// One component's quantity in BASE units, in thousandths.
+  int _baseQuantityMilli(_ComponentRow row) {
+    final entered = moneyToMilli(row.quantity.text.trim()) ?? 0;
+    final multiplier = moneyToMilli(_selectedOption(row).multiplier) ?? 1000;
+    return (entered * multiplier) ~/ 1000;
+  }
+
+  /// Σ(product selling price × base quantity) in thousandths.
+  int get _individualTotalMilli {
+    var total = 0;
+    for (final row in _components) {
+      final price = moneyToMilli(row.productPrice);
+      if (price == null) continue; // unparsable catalog value: skip the row
+      total += (price * _baseQuantityMilli(row) + 500) ~/ 1000;
+    }
+    return total;
+  }
+
+  /// The pack price as currently typed, in thousandths (`0` while the field
+  /// is empty or not yet a valid amount) — never persisted from here.
+  int get _packPriceMilli => moneyToMilli(_price.text.trim()) ?? 0;
 
   String? _validate(String loc) {
     if (_name.text.trim().isEmpty) return AppStrings.t('field_required', loc);
@@ -542,6 +581,8 @@ class _PackFormDialogState extends ConsumerState<PackFormDialog> {
                 label: Text(AppStrings.t('add_component', loc)),
               ),
               const SizedBox(height: 12),
+              _savingsBox(loc, theme),
+              const SizedBox(height: 8),
               _estimateBox(loc, theme),
               if (_error != null) ...[
                 const SizedBox(height: 12),
@@ -713,6 +754,141 @@ class _PackFormDialogState extends ConsumerState<PackFormDialog> {
                 ),
               ),
             ),
+        ],
+      ),
+    );
+  }
+
+  // --------------------------------------------------------------------
+  // Bundle savings summary (informational only — never persisted)
+  // --------------------------------------------------------------------
+
+  Widget _savingsBox(String loc, ThemeData theme) {
+    final individual = _individualTotalMilli;
+    final packPrice = _packPriceMilli;
+    final difference = individual - packPrice;
+    // Pack priced above the individual total is NOT a customer saving: it
+    // is shown as an additional amount / markup instead.
+    final isMarkup = difference < 0;
+    final currency = AppStrings.t('currency', loc);
+    final percent = markupPercent(
+      profitMilli: difference.abs(),
+      costMilli: individual,
+    );
+    // Never divide by zero: no base to compute a percentage from. Only a
+    // genuinely empty (0 vs 0) bundle reads as 0%.
+    final percentText = percent ?? (difference == 0 ? '0%' : '\u2014');
+    final accent =
+        isMarkup ? theme.colorScheme.tertiary : theme.colorScheme.primary;
+
+    Widget row(
+      String labelKey,
+      String valueKey,
+      String label,
+      String value, {
+      TextStyle? labelStyle,
+      TextStyle? valueStyle,
+    }) {
+      return Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Flexible(
+            child: Text(
+              label,
+              key: Key(labelKey),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: labelStyle ?? theme.textTheme.bodySmall,
+            ),
+          ),
+          const SizedBox(width: 8),
+          numericText(
+            value,
+            key: Key(valueKey),
+            style: valueStyle ??
+                theme.textTheme.bodySmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+          ),
+        ],
+      );
+    }
+
+    final amountStyle = theme.textTheme.bodyMedium?.copyWith(
+      fontWeight: FontWeight.w800,
+      color: accent,
+    );
+
+    return Container(
+      key: const Key('pack-savings-summary'),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color:
+            theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.35),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: accent.withValues(alpha: 0.35)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          row(
+            'pack-savings-individual-total-label',
+            'pack-savings-individual-total',
+            AppStrings.t('individual_total_prices', loc),
+            '${_fmtMilli(individual)} $currency',
+          ),
+          const SizedBox(height: 2),
+          row(
+            'pack-savings-pack-price-label',
+            'pack-savings-pack-price',
+            AppStrings.t('pack_price_summary', loc),
+            '${_fmtMilli(packPrice)} $currency',
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Divider(
+              height: 1,
+              thickness: 0.5,
+              color: theme.colorScheme.outlineVariant,
+            ),
+          ),
+          row(
+            'pack-savings-amount-label',
+            'pack-savings-amount',
+            AppStrings.t(
+              isMarkup ? 'pack_additional_amount' : 'customer_savings',
+              loc,
+            ),
+            '${_fmtMilli(difference.abs())} $currency',
+            labelStyle: theme.textTheme.bodyMedium?.copyWith(
+              fontWeight: FontWeight.w600,
+            ),
+            valueStyle: amountStyle,
+          ),
+          const SizedBox(height: 2),
+          row(
+            'pack-savings-percent-label',
+            'pack-savings-percent',
+            AppStrings.t(
+              isMarkup ? 'pack_markup_percent' : 'discount_percent',
+              loc,
+            ),
+            percentText,
+            labelStyle: theme.textTheme.bodyMedium?.copyWith(
+              fontWeight: FontWeight.w600,
+            ),
+            valueStyle: amountStyle,
+          ),
+          if (_components.isEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              AppStrings.t('pack_savings_empty_note', loc),
+              key: const Key('pack-savings-empty-note'),
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: theme.colorScheme.outline,
+              ),
+            ),
+          ],
         ],
       ),
     );

@@ -37,6 +37,14 @@ const _packKeys = <String>[
   'estimated_profit',
   'estimated_margin',
   'estimate_pmp_note',
+  // Bundle savings summary (customer evidence inside the pack dialog).
+  'individual_total_prices',
+  'pack_price_summary',
+  'customer_savings',
+  'discount_percent',
+  'pack_additional_amount',
+  'pack_markup_percent',
+  'pack_savings_empty_note',
 ];
 
 void main() {

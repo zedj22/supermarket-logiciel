@@ -944,6 +944,250 @@ void main() {
   });
 
   // ------------------------------------------------------------------
+  // Bundle savings summary: live customer savings / discount.
+  //
+  // `individual_total = Σ(product normal selling price × quantity)`,
+  // `savings = individual_total - pack_price`,
+  // `discount = savings / individual_total × 100`.
+  // Informational only — nothing here is persisted.
+  // ------------------------------------------------------------------
+  group('Pack form — bundle savings summary', () {
+    List<Map<String, dynamic>> catalog() => [
+      _productJson(id: 'prod-A', name: 'Product A', price: '400'),
+      _productJson(id: 'prod-B', name: 'Product B', price: '600'),
+    ];
+
+    Future<void> open(
+      WidgetTester tester, {
+      AppLocale locale = AppLocale.en,
+      PackModel? editPack,
+    }) async {
+      final products = catalog();
+      final dio = MockDio();
+      _mockDio(
+        dio,
+        getBodies: {
+          _searchPath: {'items': products, 'total': products.length},
+          // Edit fixture: Sugar pinned to its Box ×24 selling unit.
+          '/api/v1/products/$_prod1/selling-units': {
+            'items': _unitsBody(),
+            'total': 2,
+          },
+        },
+      );
+      await _pumpHost(tester, dio, locale: locale, editPack: editPack);
+      if (editPack == null) {
+        await _openCreateForm(tester);
+      } else {
+        await tester.tap(find.byKey(const Key('open-form-edit')));
+        await tester.pumpAndSettle();
+      }
+    }
+
+    Future<void> addProduct(WidgetTester tester, String id) async {
+      await tester.tap(find.byKey(const Key('pack-add-component')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(Key('pack-product-option-$id')));
+      await tester.pumpAndSettle();
+    }
+
+    String textOf(WidgetTester tester, String key) =>
+        tester.widget<Text>(find.byKey(Key(key))).data ?? '';
+
+    testWidgets('1 000 DA of products at 800 DA shows 200 DA / 20%', (
+      tester,
+    ) async {
+      await open(tester);
+      await addProduct(tester, 'prod-A'); // 400
+      await addProduct(tester, 'prod-B'); // 600
+      await tester.enterText(find.byKey(const Key('pack-price-field')), '800');
+      await tester.pump();
+
+      expect(find.byKey(const Key('pack-savings-summary')), findsOneWidget);
+      expect(textOf(tester, 'pack-savings-individual-total'), '1 000 DA');
+      expect(textOf(tester, 'pack-savings-pack-price'), '800 DA');
+      expect(textOf(tester, 'pack-savings-amount'), '200 DA');
+      expect(textOf(tester, 'pack-savings-percent'), '20.00%');
+      expect(textOf(tester, 'pack-savings-amount-label'), 'Customer savings');
+      expect(textOf(tester, 'pack-savings-percent-label'), 'Discount');
+      // Values render as standalone LTR paragraphs (bidi-safe amounts).
+      expect(
+        tester
+            .widget<Text>(find.byKey(const Key('pack-savings-amount')))
+            .textDirection,
+        TextDirection.ltr,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('quantities above one are multiplied into the total', (
+      tester,
+    ) async {
+      await open(tester);
+      await addProduct(tester, 'prod-A');
+      await addProduct(tester, 'prod-B');
+      // 2 × 400 + 3 × 600 = 2 600.
+      await tester.enterText(
+        find.byKey(const Key('pack-component-qty-0')),
+        '2',
+      );
+      await tester.enterText(
+        find.byKey(const Key('pack-component-qty-1')),
+        '3',
+      );
+      await tester.enterText(find.byKey(const Key('pack-price-field')), '2000');
+      await tester.pump();
+
+      expect(textOf(tester, 'pack-savings-individual-total'), '2 600 DA');
+      expect(textOf(tester, 'pack-savings-amount'), '600 DA');
+      expect(textOf(tester, 'pack-savings-percent'), '23.07%');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('an empty bundle shows zeros and never divides by zero', (
+      tester,
+    ) async {
+      await open(tester);
+
+      expect(textOf(tester, 'pack-savings-individual-total'), '0 DA');
+      expect(textOf(tester, 'pack-savings-pack-price'), '0 DA');
+      expect(textOf(tester, 'pack-savings-amount'), '0 DA');
+      expect(textOf(tester, 'pack-savings-percent'), '0%');
+      expect(find.byKey(const Key('pack-savings-empty-note')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a priced pack without components shows no percentage', (
+      tester,
+    ) async {
+      await open(tester);
+      await tester.enterText(find.byKey(const Key('pack-price-field')), '800');
+      await tester.pump();
+
+      expect(textOf(tester, 'pack-savings-individual-total'), '0 DA');
+      expect(textOf(tester, 'pack-savings-amount'), '800 DA');
+      // No base to divide by: an em dash, never a fabricated percentage.
+      expect(textOf(tester, 'pack-savings-percent'), '\u2014');
+      expect(textOf(tester, 'pack-savings-amount-label'), 'Additional amount');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('equal pack and individual totals → 0 DA / 0%', (
+      tester,
+    ) async {
+      await open(tester);
+      await addProduct(tester, 'prod-A');
+      await addProduct(tester, 'prod-B');
+      await tester.enterText(find.byKey(const Key('pack-price-field')), '1000');
+      await tester.pump();
+
+      expect(textOf(tester, 'pack-savings-amount'), '0 DA');
+      expect(textOf(tester, 'pack-savings-percent'), '0.00%');
+      expect(textOf(tester, 'pack-savings-amount-label'), 'Customer savings');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+      'a pack above the individual total shows a markup, never negative '
+      'savings',
+      (tester) async {
+        await open(tester);
+        await addProduct(tester, 'prod-A');
+        await addProduct(tester, 'prod-B');
+        await tester.enterText(
+          find.byKey(const Key('pack-price-field')),
+          '1200',
+        );
+        await tester.pump();
+
+        expect(textOf(tester, 'pack-savings-amount'), '200 DA');
+        expect(textOf(tester, 'pack-savings-amount-label'), 'Additional amount');
+        expect(textOf(tester, 'pack-savings-percent'), '20.00%');
+        expect(textOf(tester, 'pack-savings-percent-label'), 'Markup');
+        expect(find.text('Customer savings'), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets('recalculates live when quantity and pack price change', (
+      tester,
+    ) async {
+      await open(tester);
+      await addProduct(tester, 'prod-A');
+      await addProduct(tester, 'prod-B');
+      await tester.enterText(find.byKey(const Key('pack-price-field')), '800');
+      await tester.pump();
+
+      expect(textOf(tester, 'pack-savings-individual-total'), '1 000 DA');
+      expect(textOf(tester, 'pack-savings-amount'), '200 DA');
+      expect(textOf(tester, 'pack-savings-percent'), '20.00%');
+
+      // Quantity change: 2 × 400 + 600 = 1 400 → 600 saved (42.85%).
+      await tester.enterText(
+        find.byKey(const Key('pack-component-qty-0')),
+        '2',
+      );
+      await tester.pump();
+      expect(textOf(tester, 'pack-savings-individual-total'), '1 400 DA');
+      expect(textOf(tester, 'pack-savings-amount'), '600 DA');
+      expect(textOf(tester, 'pack-savings-percent'), '42.85%');
+
+      // Pack price change: 1 400 - 700 = 700 → exactly 50%.
+      await tester.enterText(find.byKey(const Key('pack-price-field')), '700');
+      await tester.pump();
+      expect(textOf(tester, 'pack-savings-pack-price'), '700 DA');
+      expect(textOf(tester, 'pack-savings-amount'), '700 DA');
+      expect(textOf(tester, 'pack-savings-percent'), '50.00%');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('edit mode derives the summary from the stored components', (
+      tester,
+    ) async {
+      // Stored pack: Sugar 2 Box ×24 = 48 pieces @ 10 → 480, pack 320.
+      await open(tester, editPack: _editPack());
+
+      expect(textOf(tester, 'pack-savings-individual-total'), '480 DA');
+      expect(textOf(tester, 'pack-savings-pack-price'), '320 DA');
+      expect(textOf(tester, 'pack-savings-amount'), '160 DA');
+      expect(textOf(tester, 'pack-savings-percent'), '33.33%');
+      expect(find.byKey(const Key('pack-savings-empty-note')), findsNothing);
+
+      // Editing the stored price updates the savings immediately.
+      await tester.enterText(find.byKey(const Key('pack-price-field')), '380');
+      await tester.pump();
+      expect(textOf(tester, 'pack-savings-amount'), '100 DA');
+      expect(textOf(tester, 'pack-savings-percent'), '20.83%');
+      expect(tester.takeException(), isNull);
+    });
+
+    for (final locale in [AppLocale.ar, AppLocale.fr, AppLocale.en]) {
+      testWidgets('summary labels resolve in $locale', (tester) async {
+        final code = locale.name;
+        await open(tester, locale: locale);
+
+        expect(
+          textOf(tester, 'pack-savings-individual-total-label'),
+          AppStrings.t('individual_total_prices', code),
+        );
+        expect(
+          textOf(tester, 'pack-savings-pack-price-label'),
+          AppStrings.t('pack_price_summary', code),
+        );
+        expect(
+          textOf(tester, 'pack-savings-amount-label'),
+          AppStrings.t('customer_savings', code),
+        );
+        expect(
+          textOf(tester, 'pack-savings-percent-label'),
+          AppStrings.t('discount_percent', code),
+        );
+        expect(tester.takeException(), isNull);
+      });
+    }
+  });
+
+  // ------------------------------------------------------------------
   // Bundle header + estimate box: where labels and numbers sit in RTL.
   //
   // The old header was ONE Text — `'<label>: <grouped sum>'` — so under

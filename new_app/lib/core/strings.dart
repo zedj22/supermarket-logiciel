@@ -885,6 +885,13 @@ class AppStrings {
     'estimated_profit': 'الربح المقدّر',
     'estimated_margin': 'الهامش المقدّر على التكلفة',
     'estimate_pmp_note': 'حساب تقديري حسب متوسط التكلفة المتحرك (PMP)',
+    'individual_total_prices': 'مجموع أسعار المنتجات',
+    'pack_price_summary': 'سعر الحزمة',
+    'customer_savings': 'التوفير',
+    'discount_percent': 'نسبة الخصم',
+    'pack_additional_amount': 'مبلغ إضافي على المجموع',
+    'pack_markup_percent': 'نسبة الزيادة',
+    'pack_savings_empty_note': 'أضف منتجاً لعرض التوفير',
     // ── Phase 11: Suppliers ──
     'suppliers': 'الموردون',
     'add_supplier': 'إضافة مورد',
@@ -2923,6 +2930,13 @@ class AppStrings {
     'estimated_margin': 'Marge estimée sur coût',
     'estimate_pmp_note':
         'Estimation basée sur le PMP actuel (coût moyen mobile)',
+    'individual_total_prices': 'Total des prix individuels',
+    'pack_price_summary': 'Prix du pack',
+    'customer_savings': 'Économie',
+    'discount_percent': 'Réduction',
+    'pack_additional_amount': 'Supplément sur le total',
+    'pack_markup_percent': 'Majoration',
+    'pack_savings_empty_note': "Ajoutez un produit pour voir l'économie",
     // ── Phase 11: Suppliers ──
     'suppliers': 'Fournisseurs',
     'add_supplier': 'Ajouter un fournisseur',
@@ -5006,6 +5020,13 @@ class AppStrings {
     'estimated_margin': 'Estimated markup on cost',
     'estimate_pmp_note':
         'Estimate based on the current moving average cost (PMP)',
+    'individual_total_prices': 'Individual total',
+    'pack_price_summary': 'Pack price',
+    'customer_savings': 'Customer savings',
+    'discount_percent': 'Discount',
+    'pack_additional_amount': 'Additional amount',
+    'pack_markup_percent': 'Markup',
+    'pack_savings_empty_note': 'Add a product to see the savings',
     // ── Phase 11: Suppliers ──
     'suppliers': 'Suppliers',
     'add_supplier': 'Add Supplier',
