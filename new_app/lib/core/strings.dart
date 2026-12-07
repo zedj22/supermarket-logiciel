@@ -1823,17 +1823,20 @@ class AppStrings {
     'audit_action_backup_download': 'تنزيل نسخة احتياطية',
     'audit_action_backup_upload': 'رفع نسخة احتياطية',
     'dt_hint':
-        'صدّر الكتالوج أو استورده من ملف CSV/XLSX، وعاين التغييرات قبل التطبيق.',
+        'صدّر الكتالوج في مصنّف Excel ‎(.xlsx)‎ أو استورده، وعاين التغييرات قبل التطبيق.',
     'dt_export_title': 'تصدير المنتجات',
     'dt_export_scope': 'النطاق',
     'dt_export_scope_all': 'كل المنتجات',
     'dt_export_scope_filtered': 'العرض المُصفّى الحالي',
     'dt_export_format': 'الصيغة',
+    'dt_format_xlsx': 'مصنّف Excel ‎(.xlsx)‎',
+    'dt_xlsx_only':
+        'لا يمكن استيراد إلا مصنّفات Excel ‎(.xlsx)‎. لم تعد ملفات CSV مدعومة — أعد تصدير الكتالوج وعدّل ملف ‎.xlsx‎.',
     'dt_export_run': 'تصدير',
     'dt_export_success': 'تم تحضير ملف التصدير',
     'dt_export_failed': 'فشل التصدير',
     'dt_import_title': 'استيراد المنتجات',
-    'dt_import_file': 'الملف (CSV أو XLSX)',
+    'dt_import_file': 'الملف (‎.xlsx‎)',
     'dt_import_pick': 'اختر ملفاً',
     'dt_import_dry_run': 'معاينة',
     'dt_import_apply': 'تطبيق الاستيراد',
@@ -1854,13 +1857,13 @@ class AppStrings {
     'pt_export_desc':
         'صدّر كل المنتجات في ملف واحد، عدّله في Excel ثم أعد استيراده.',
     'pt_import_desc':
-        'اختر ملف .xlsx أو .csv مُصدَّراً، راجع كل تغيير، ثم طبّقه.',
+        'اختر مصنّف ‎.xlsx‎ مُصدَّراً، راجع كل تغيير، ثم طبّقه.',
     'pt_choose_file': 'اختر ملفاً',
     'pt_workbook': 'الملف',
     'pt_preview_hint':
         'يُتحقق من الملف كاملاً قبل أي كتابة. كميات المخزون لا تُستورد أبداً.',
     'pt_encoding_help':
-        'تعذّرت قراءة هذا الملف كنص. في Excel اختر «حفظ باسم» ← «مصنّف Excel ‎(.xlsx)‎» ثم استورده، أو احفظه بصيغة «CSV UTF-8».',
+        'تعذّرت قراءة هذا الملف. في Excel اختر «حفظ باسم» ← «مصنّف Excel ‎(.xlsx)‎» ثم استورده.',
     'pt_to_update': 'للتحديث',
     'pt_to_create': 'للإنشاء',
     'pt_unchanged': 'بدون تغيير',
@@ -3894,17 +3897,20 @@ class AppStrings {
     'audit_action_backup_download': 'Téléchargement de sauvegarde',
     'audit_action_backup_upload': 'Envoi de sauvegarde',
     'dt_hint':
-        'Exportez le catalogue ou importez-le depuis un fichier CSV/XLSX, et prévisualisez les changements avant de les appliquer.',
+        'Exportez le catalogue dans un classeur Excel (.xlsx) ou réimportez-le, et prévisualisez les changements avant de les appliquer.',
     'dt_export_title': 'Exporter les produits',
     'dt_export_scope': 'Portée',
     'dt_export_scope_all': 'Tous les produits',
     'dt_export_scope_filtered': 'Vue filtrée actuelle',
     'dt_export_format': 'Format',
+    'dt_format_xlsx': 'Classeur Excel (.xlsx)',
+    'dt_xlsx_only':
+        'Seuls les classeurs Excel (.xlsx) peuvent être importés. Les fichiers CSV ne sont plus pris en charge — exportez à nouveau le catalogue et modifiez le fichier .xlsx.',
     'dt_export_run': 'Exporter',
     'dt_export_success': 'Fichier d\'export prêt',
     'dt_export_failed': 'Échec de l\'export',
     'dt_import_title': 'Importer des produits',
-    'dt_import_file': 'Fichier (CSV ou XLSX)',
+    'dt_import_file': 'Fichier (.xlsx)',
     'dt_import_pick': 'Choisir un fichier',
     'dt_import_dry_run': 'Prévisualiser',
     'dt_import_apply': 'Appliquer l\'importation',
@@ -3926,13 +3932,13 @@ class AppStrings {
     'pt_export_desc':
         'Téléchargez tous les produits dans un classeur, modifiez-les dans Excel, puis réimportez-le.',
     'pt_import_desc':
-        'Choisissez un fichier .xlsx ou .csv exporté, vérifiez chaque changement, puis appliquez.',
+        'Choisissez un classeur .xlsx exporté, vérifiez chaque changement, puis appliquez.',
     'pt_choose_file': 'Choisir un fichier',
     'pt_workbook': 'Classeur',
     'pt_preview_hint':
         'Tout le fichier est validé avant toute écriture. Les quantités en stock ne sont jamais importées.',
     'pt_encoding_help':
-        'Ce fichier n’a pas pu être lu comme du texte. Dans Excel, choisissez « Enregistrer sous » → « Classeur Excel (.xlsx) » puis importez ce fichier — ou enregistrez-le en « CSV UTF-8 ».',
+        'Ce fichier n’a pas pu être lu. Dans Excel, choisissez « Enregistrer sous » → « Classeur Excel (.xlsx) » puis importez ce fichier.',
     'pt_to_update': 'À mettre à jour',
     'pt_to_create': 'À créer',
     'pt_unchanged': 'Inchangés',
@@ -5961,17 +5967,20 @@ class AppStrings {
     'audit_action_backup_download': 'Download backup',
     'audit_action_backup_upload': 'Upload backup',
     'dt_hint':
-        'Export the catalogue or import it from a CSV/XLSX file, and preview changes before applying them.',
+        'Export the catalogue as an Excel workbook (.xlsx) or import one back, and preview the changes before applying them.',
     'dt_export_title': 'Export products',
     'dt_export_scope': 'Scope',
     'dt_export_scope_all': 'All products',
     'dt_export_scope_filtered': 'Current filtered view',
     'dt_export_format': 'Format',
+    'dt_format_xlsx': 'Excel workbook (.xlsx)',
+    'dt_xlsx_only':
+        'Only Excel workbooks (.xlsx) can be imported. CSV files are no longer supported — export the catalogue again and edit the .xlsx file.',
     'dt_export_run': 'Export',
     'dt_export_success': 'Export file ready',
     'dt_export_failed': 'Export failed',
     'dt_import_title': 'Import products',
-    'dt_import_file': 'File (CSV or XLSX)',
+    'dt_import_file': 'File (.xlsx)',
     'dt_import_pick': 'Choose file',
     'dt_import_dry_run': 'Preview',
     'dt_import_apply': 'Apply import',
@@ -5993,13 +6002,13 @@ class AppStrings {
     'pt_export_desc':
         'Download every product as a workbook, edit it in Excel, and import it back.',
     'pt_import_desc':
-        'Choose an exported .xlsx or .csv file, review every change, then apply.',
+        'Choose an exported .xlsx workbook, review every change, then apply.',
     'pt_choose_file': 'Choose file',
     'pt_workbook': 'Workbook',
     'pt_preview_hint':
         'The whole file is validated before anything is written. Stock quantities are never imported.',
     'pt_encoding_help':
-        'This file could not be read as text. In Excel choose “Save As” → “Excel Workbook (.xlsx)” and import that file — or save it as “CSV UTF-8”.',
+        'This file could not be read. In Excel choose “Save As” → “Excel Workbook (.xlsx)” and import that file.',
     'pt_to_update': 'To update',
     'pt_to_create': 'To create',
     'pt_unchanged': 'Unchanged',

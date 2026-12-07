@@ -131,6 +131,7 @@ class _FakeFilePicker extends FilePicker {
 
   int pickCount = 0;
   int saveCount = 0;
+  List<String>? lastExtensions;
   String? lastFileName;
   Uint8List? lastBytes;
 
@@ -150,6 +151,7 @@ class _FakeFilePicker extends FilePicker {
     bool readSequential = false,
   }) async {
     pickCount++;
+    lastExtensions = allowedExtensions;
     return pickResult;
   }
 
@@ -175,6 +177,15 @@ FilePickerResult _xlsxPick() => FilePickerResult(<PlatformFile>[
         name: 'products.xlsx',
         size: 42,
         bytes: Uint8List.fromList(utf8.encode('PK-fake-workbook')),
+      ),
+    ]);
+
+/// A CSV a user could still reach by typing the name in the picker.
+FilePickerResult _csvPick() => FilePickerResult(<PlatformFile>[
+      PlatformFile(
+        name: 'catalog.csv',
+        size: 21,
+        bytes: Uint8List.fromList(utf8.encode('name,barcode\nWidget,1\n')),
       ),
     ]);
 
@@ -404,6 +415,62 @@ void main() {
     expect(find.byKey(const Key('product-transfer-tab-export')), findsNothing);
     expect(find.byKey(const Key('product-transfer-tab-import')), findsNothing);
     expect(adapter.requests, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the export format is fixed to XLSX and the picker accepts '
+      '.xlsx only', (tester) async {
+    final adapter = _adapter();
+    final picker = _FakeFilePicker(pickResult: _xlsxPick());
+    FilePicker.platform = picker;
+    addTearDown(() => FilePicker.platform = FilePickerIO());
+
+    await _pump(tester, adapter: adapter);
+
+    expect(find.byKey(const Key('pt-format-xlsx')), findsOneWidget);
+    expect(find.text(AppStrings.t('dt_format_xlsx', 'en')), findsOneWidget);
+    expect(find.text(AppStrings.t('export_csv', 'en')), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('pt-format')),
+        matching: find.byType(DropdownButtonFormField<String>),
+      ),
+      findsNothing,
+      reason: 'the format is read-only: there is nothing to choose',
+    );
+
+    await _tap(tester, find.byKey(const Key('product-transfer-tab-import')));
+    await _tap(tester, find.byKey(const Key('product-transfer-pick')));
+    expect(
+      picker.lastExtensions,
+      <String>['xlsx'],
+      reason: 'the file picker must filter CSV out',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a CSV picked by name is explained and never uploaded',
+      (tester) async {
+    final adapter = _adapter();
+    final picker = _FakeFilePicker(pickResult: _csvPick());
+    FilePicker.platform = picker;
+    addTearDown(() => FilePicker.platform = FilePickerIO());
+
+    await _pump(tester, adapter: adapter);
+    await _tap(tester, find.byKey(const Key('product-transfer-tab-import')));
+    await _tap(tester, find.byKey(const Key('product-transfer-pick')));
+
+    expect(find.text(AppStrings.t('dt_xlsx_only', 'en')), findsOneWidget);
+    expect(find.text('catalog.csv'), findsNothing);
+    expect(
+      adapter.requests.where((r) => r.path == '/api/v1/products/import'),
+      isEmpty,
+      reason: 'a CSV must never reach the importer',
+    );
+    final apply = tester.widget<FilledButton>(
+      find.byKey(const Key('product-transfer-apply')),
+    );
+    expect(apply.onPressed, isNull);
     expect(tester.takeException(), isNull);
   });
 }

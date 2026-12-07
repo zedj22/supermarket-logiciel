@@ -1,15 +1,16 @@
 // Objective 1 — product import / export UI.
 //
 // Export: `POST /api/v1/products/export` (JSON body) → bytes → the save
-// dialog; Import: pick a CSV/XLSX → dry-run preview (report) → apply
-// (report). The page itself is gated on `product_view` — the same scope
+// dialog; Import: pick an .xlsx workbook → dry-run preview (report) → apply
+// (report). XLSX is the only format offered: a CSV has no cell types, so
+// Excel turns barcode / SKU into numbers as soon as it opens one. The page itself is gated on `product_view` — the same scope
 // the nav entry uses — and each section renders only with its own scope
 // (`export_data`, `product_create`), while the backend enforces the
 // scopes again on every request: a hidden button is never the security
 // boundary (§10).
 //
 // Every user-visible string goes through AppStrings.t; format/scope/
-// policy labels are existing keys (`export_csv`, `dt_policy_*`, ...).
+// policy labels are existing keys (`dt_format_xlsx`, `dt_policy_*`, ...).
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -28,6 +29,11 @@ import '../auth/auth_provider.dart';
 import '../auth/permission_helpers.dart';
 import '../pos/pos_toast.dart';
 
+/// Only an .xlsx workbook can be imported: a CSV has no cell types, so
+/// Excel converts barcode / SKU to numbers (losing leading zeros and long
+/// digits) the moment it opens the file.
+bool _isWorkbook(String name) => name.toLowerCase().endsWith('.xlsx');
+
 class DataTransferScreen extends ConsumerStatefulWidget {
   const DataTransferScreen({super.key});
 
@@ -39,7 +45,8 @@ class DataTransferScreen extends ConsumerStatefulWidget {
 class _DataTransferScreenState extends ConsumerState<DataTransferScreen> {
   final TextEditingController _search = TextEditingController();
 
-  String _format = 'csv';
+  /// XLSX is the only product transfer format — there is nothing to pick.
+  static const String _format = 'xlsx';
   String _scope = 'all';
   String _status = 'active';
   String _policy = 'skip';
@@ -93,6 +100,9 @@ class _DataTransferScreenState extends ConsumerState<DataTransferScreen> {
           'format': _format,
           'scope': _scope,
           'status': _status,
+          // The Instructions sheet is written in the language the operator
+          // is reading right now.
+          'locale': loc,
           if (_scope == 'filtered' && _search.text.trim().isNotEmpty)
             'search': _search.text.trim(),
         },
@@ -147,12 +157,24 @@ class _DataTransferScreenState extends ConsumerState<DataTransferScreen> {
     final loc = _loc();
     final result = await FilePicker.platform.pickFiles(
       type: FileType.custom,
-      allowedExtensions: const <String>['csv', 'xlsx'],
+      allowedExtensions: const <String>['xlsx'],
       withData: true,
     );
     if (result == null || result.files.isEmpty) return; // cancelled
     final picked = result.files.first;
     if (!mounted) return;
+    if (!_isWorkbook(picked.name)) {
+      // The picker filters to .xlsx, but a typed name can still be a CSV:
+      // say why instead of uploading a file the importer cannot honour.
+      setState(() {
+        _fileBytes = null;
+        _filePath = null;
+        _fileName = null;
+        _report = null;
+        _fileError = AppStrings.t('dt_xlsx_only', loc);
+      });
+      return;
+    }
     setState(() {
       _fileBytes = picked.bytes;
       _filePath = picked.path;
@@ -280,34 +302,22 @@ class _DataTransferScreenState extends ConsumerState<DataTransferScreen> {
         },
       );
 
-  Widget _formatField(String loc) => DropdownButtonFormField<String>(
-        key: ValueKey<String>('dt-format-$_format'),
-        initialValue: _format,
-        isExpanded: true,
+  /// XLSX is fixed: a product transfer only ever produces an .xlsx
+  /// workbook, so the field is read-only and there is no CSV option to
+  /// pick by mistake.
+  Widget _formatField(String loc) => InputDecorator(
+        key: const Key('dt-format'),
         decoration: InputDecoration(
           labelText: AppStrings.t('dt_export_format', loc),
           isDense: true,
           border: const OutlineInputBorder(),
         ),
-        items: [
-          DropdownMenuItem(
-            value: 'csv',
-            child: Text(
-              AppStrings.t('export_csv', loc),
-              key: const Key('dt-format-item-csv'),
-            ),
-          ),
-          DropdownMenuItem(
-            value: 'xlsx',
-            child: Text(
-              AppStrings.t('export_xlsx', loc),
-              key: const Key('dt-format-item-xlsx'),
-            ),
-          ),
-        ],
-        onChanged: (value) {
-          if (value != null) setState(() => _format = value);
-        },
+        child: Text(
+          AppStrings.t('dt_format_xlsx', loc),
+          key: const Key('dt-format-xlsx'),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
       );
 
   Widget _statusField(String loc) => DropdownButtonFormField<String>(
@@ -413,7 +423,7 @@ class _DataTransferScreenState extends ConsumerState<DataTransferScreen> {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 SizedBox(width: 210, child: _scopeField(loc)),
-                SizedBox(width: 170, child: _formatField(loc)),
+                SizedBox(width: 210, child: _formatField(loc)),
                 SizedBox(width: 150, child: _statusField(loc)),
                 if (_scope == 'filtered')
                   SizedBox(

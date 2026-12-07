@@ -3,9 +3,10 @@
 One module owns both directions so an exported file is guaranteed to be
 a file this importer understands.
 
-**Export** — CSV (UTF-8 with BOM so Excel opens Arabic correctly) or
-XLSX (openpyxl, already a project dependency for report exports). The
-scope of the run (``all`` / ``filtered`` / ``selected``) is echoed back
+**Export** — XLSX by default and from every UI surface (openpyxl, already
+a project dependency for report exports); CSV (UTF-8 with BOM so Excel
+opens Arabic correctly) is still rendered when an older API client asks
+for ``format="csv"`` explicitly. The scope of the run (``all`` / ``filtered`` / ``selected``) is echoed back
 to the caller and recorded in the audit row, so the operator always
 knows whether a file holds the whole catalogue or only the filtered
 subset. Nothing secret is ever written: no tokens, no password hashes,
@@ -30,6 +31,25 @@ Identity is never the product NAME: a row matches by immutable
 matches nothing is a create row; a row that matches an existing product
 is an update that only writes the fields present in the file. Blank
 cells are "not provided" — they never overwrite a stored value.
+
+``barcode`` and ``sku`` are identifiers, not numbers: they are written as
+Excel TEXT cells (number format ``@``) and read back as exact strings, so
+``6135390000000`` never turns into ``6.13539E+12`` and
+``0012345678901`` keeps its leading zero through export → import. A value
+a spreadsheet has already damaged (scientific notation, a number cell
+that dropped its leading zeros, more than Excel's 15 significant digits)
+is reported as a validation issue — it is never guessed back.
+
+**XLSX is the only format the application offers.** Both UI surfaces
+send and accept ``.xlsx`` only: a CSV has no cell types, so Excel turns
+``barcode`` / ``sku`` into numbers (dropping leading zeros and rounding
+digits beyond 15) as soon as it opens the file. The API still renders and
+parses CSV for older clients, and the same protections apply there.
+
+When a row matches a stored product and the imported identifier is
+exactly that stored identifier without its leading zeros, the row is
+flagged for review instead of overwriting the code — nothing is restored
+and nothing is guessed.
 
 Stock is never touched: ``current_stock`` is exported as information and
 *ignored* on import — quantities move exclusively through the inventory
@@ -345,6 +365,119 @@ def _format_decimal(value: Decimal) -> str:
     return format(value.normalize(), "f")
 
 
+def _identifier_cell(value: Any) -> str:
+    """Identifier as plain text for an Excel TEXT cell (never a number)."""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return _csv_safe(value)
+    return _csv_safe(_cell_to_raw(value))
+
+
+#: Excel keeps at most 15 significant digits; a longer integer stored in a
+#: number cell has already been rounded and cannot be restored.
+_EXCEL_SIGNIFICANT_DIGITS = 15
+
+#: What a spreadsheet leaves behind after turning an identifier into a
+#: number: ``6.13539E+12`` (Excel) / ``1,2345E+15`` (locale decimal comma) /
+#: ``1E+15``. A plain ``12E34`` is *not* treated as damage: real identifiers
+#: may contain those characters; a decimal separator or a signed exponent
+#: is what a spreadsheet always writes.
+_SCIENTIFIC_TEXT = re.compile(
+    r"^[+-]?\d+(?:[.,]\d+[eE][+-]?\d+|[eE][+-]\d+)$"
+)
+
+#: Identifier columns: exact text only, never a number.
+_IDENTIFIER_FIELDS: tuple[str, ...] = ("barcode", "sku")
+
+
+def _identifier_problem(
+    field_name: str, raw: str, column: int | None, numeric_columns: set[int]
+) -> str | None:
+    """Why one identifier cell cannot be trusted (``None`` = exact text).
+
+    A barcode/SKU is an identifier, not a quantity: ``6135390000000`` must
+    never become ``6.13539E+12`` and ``0012345678901`` must keep its
+    leading zeros. Excel does both to a numeric cell and neither is
+    reversible, so such a value is reported instead of imported.
+    """
+    if not raw:
+        return None
+    if _SCIENTIFIC_TEXT.match(raw):
+        return (
+            f"{field_name} '{raw}' was turned into a number by the "
+            "spreadsheet (scientific notation), so the original value "
+            "cannot be recovered. Format the column as Text and re-enter "
+            "the exact value."
+        )
+    digits = raw.lstrip("+-")
+    if column is not None and column in numeric_columns and digits.isdigit():
+        if len(digits) > _EXCEL_SIGNIFICANT_DIGITS:
+            return (
+                f"{field_name} '{raw}' was stored as a number and Excel "
+                f"keeps only {_EXCEL_SIGNIFICANT_DIGITS} significant digits, "
+                "so digits have been rounded away. Format the column as "
+                "Text and re-enter the exact value."
+            )
+    return None
+
+
+def _numeric_identifier_warning(field_name: str) -> str:
+    """Advisory for a numeric identifier cell whose digits are intact."""
+    return (
+        f"{field_name} was read from a number cell; leading zeros cannot be "
+        "preserved. Format the column as Text in Excel."
+    )
+
+
+def _long_csv_identifier_warning(
+    table: ParsedTable, mapping: dict[str, int]
+) -> str | None:
+    """File-level warning for a CSV identifier Excel cannot keep intact.
+
+    A CSV has no cell types, so an identifier longer than Excel's 15
+    significant digits can be silently rounded on open — that damage is
+    indistinguishable from an edit, which is the one CSV case this
+    importer cannot detect. The operator is told to use the workbook.
+    """
+    if table.format != "csv":
+        return None
+    for _, cells in table.rows:
+        for field_name in _IDENTIFIER_FIELDS:
+            raw = _csv_unsafe(_cell_at(cells, mapping, field_name)).strip()
+            digits = raw.lstrip("+-")
+            if digits.isdigit() and len(digits) > _EXCEL_SIGNIFICANT_DIGITS:
+                return (
+                    f"{field_name} '{raw}' has more than "
+                    f"{_EXCEL_SIGNIFICANT_DIGITS} digits; a CSV has no cell "
+                    "types, so Excel may round it when the file is opened. "
+                    "Use the .xlsx export to keep every digit exact."
+                )
+    return None
+
+
+def _leading_zero_loss(incoming: str, stored: str | None) -> bool:
+    """True when ``incoming`` is exactly ``stored`` minus leading zeros.
+
+    This is the signature Excel leaves behind when it opens a numeric
+    identifier as a number and saves the file again — it is the same in a
+    CSV (no cell types to inspect) and in an XLSX number cell. The rule is
+    deliberately exact: the stored value must start with ``0`` and the
+    imported value must be that stored value with every leading zero
+    removed. Any other difference is a real edit and is left alone, so a
+    genuine identifier change is never blocked.
+    """
+    left = incoming.strip()
+    right = (stored or "").strip()
+    if not left or not right or left == right:
+        return False
+    if not (left.isdigit() and right.isdigit()):
+        return False
+    if not right.startswith("0"):
+        return False
+    return left == right.lstrip("0")
+
+
 def parse_decimal(raw: str) -> Decimal | None:
     """Parse a money/quantity cell.
 
@@ -484,6 +617,10 @@ class ParsedTable:
     rows: list[tuple[int, list[str]]]  # (1-based data row, cells)
     format: ExportFormat
     blank_rows: int = 0
+    #: Data row → column indexes whose cell was a NUMERIC Excel cell.
+    #: Identifiers must be text, so these cells are the ones a spreadsheet
+    #: may have reformatted (scientific notation, dropped leading zeros).
+    numeric_cells: dict[int, set[int]] = dataclass_field(default_factory=dict)
 
 
 #: Byte-order marks an uploaded file may start with. UTF-32 must be
@@ -730,7 +867,10 @@ def _parse_xlsx(filename: str, content: bytes) -> ParsedTable:
         ) from exc
     try:
         sheet = workbook.worksheets[0]
-        rows_iter = sheet.iter_rows(values_only=True)
+        # Cells (not values_only): the Python type of each value tells an
+        # identifier written as TEXT from one Excel already turned into a
+        # number, which is exactly the case this importer must refuse.
+        rows_iter = sheet.iter_rows()
         try:
             header_row = next(rows_iter)
         except StopIteration:
@@ -738,7 +878,7 @@ def _parse_xlsx(filename: str, content: bytes) -> ParsedTable:
                 "The file is empty.", code="IMPORT_EMPTY_FILE"
             ) from None
         headers = [
-            str(cell).strip() if cell is not None else ""
+            str(cell.value).strip() if cell.value is not None else ""
             for cell in (header_row or ())
         ]
         if not any(headers):
@@ -747,21 +887,35 @@ def _parse_xlsx(filename: str, content: bytes) -> ParsedTable:
                 code="IMPORT_MISSING_HEADER",
             )
         rows: list[tuple[int, list[str]]] = []
+        numeric_cells: dict[int, set[int]] = {}
         blank = 0
         for row_number, cells in enumerate(rows_iter, start=1):
             if len(rows) >= MAX_IMPORT_ROWS:
                 raise _too_many_rows()
-            values = [_cell_to_raw(cell) for cell in (cells or ())]
+            row_cells = list(cells or ())
+            values = [_cell_to_raw(cell.value) for cell in row_cells]
             if not any(value.strip() for value in values):
                 blank += 1
                 continue
             padded = values[: len(headers)]
             padded += [""] * (len(headers) - len(padded))
             rows.append((row_number, padded))
+            numeric = {
+                index
+                for index, cell in enumerate(row_cells)
+                if isinstance(cell.value, (int, float))
+                and not isinstance(cell.value, bool)
+            }
+            if numeric:
+                numeric_cells[row_number] = numeric
     finally:
         workbook.close()
     return ParsedTable(
-        headers=headers, rows=rows, format="xlsx", blank_rows=blank
+        headers=headers,
+        rows=rows,
+        format="xlsx",
+        blank_rows=blank,
+        numeric_cells=numeric_cells,
     )
 
 
@@ -1111,14 +1265,23 @@ class ProductTransferService(BaseService):
             values = self._row_values(product)
             cells = []
             for name in EXPORT_FIELDS:
+                if name in self._TEXT_COLUMNS:
+                    # Identifiers are TEXT cells pinned to Excel's Text
+                    # number format: 6135390000000 stays 6135390000000
+                    # (never 6.13539E+12) and 0012345678901 keeps its
+                    # leading zero through edit -> save -> import.
+                    cell = WriteOnlyCell(
+                        sheet, value=_identifier_cell(values.get(name))
+                    )
+                    cell.number_format = "@"
+                    cells.append(cell)
+                    continue
                 cell = WriteOnlyCell(
                     sheet, value=self._xlsx_cell(values.get(name))
                 )
                 fmt = self._NUMBER_FORMATS.get(name)
                 if fmt:
                     cell.number_format = fmt
-                elif name in self._TEXT_COLUMNS:
-                    cell.number_format = "@"
                 cells.append(cell)
             sheet.append(cells)
 
@@ -1255,6 +1418,10 @@ class ProductTransferService(BaseService):
                     "import never changes stock quantities"
                 )
 
+        long_identifier = _long_csv_identifier_warning(table, clean_mapping)
+        if long_identifier:
+            warnings.append(long_identifier)
+
         plans = self._plan(table, clean_mapping, on_conflict)
         all_warnings = warnings + _row_warnings(table)
 
@@ -1342,6 +1509,39 @@ class ProductTransferService(BaseService):
             plan.name = (values.get("name") or "").strip() or None
             plan.barcode = (values.get("barcode") or "").strip() or None
             sku = (values.get("sku") or "").strip()
+
+            # -- identifier cells must be exact text ----------------------
+            # A barcode/SKU is an identifier: a cell Excel reformatted is
+            # reported, never used to match or to overwrite a stored code.
+            numeric_columns = table.numeric_cells.get(row_number, set())
+            problems = [
+                problem
+                for problem in (
+                    _identifier_problem(
+                        field_name,
+                        (values.get(field_name) or "").strip(),
+                        mapping.get(field_name),
+                        numeric_columns,
+                    )
+                    for field_name in _IDENTIFIER_FIELDS
+                )
+                if problem
+            ]
+            if problems:
+                plan.action = "failed"
+                plan.messages.extend(problems)
+                plans.append(plan)
+                continue
+            for field_name in _IDENTIFIER_FIELDS:
+                column = mapping.get(field_name)
+                if (
+                    column is not None
+                    and column in numeric_columns
+                    and (values.get(field_name) or "").strip()
+                ):
+                    plan.messages.append(
+                        _numeric_identifier_warning(field_name)
+                    )
 
             # -- identity (file id first, then barcode, then SKU) ---------
             raw_id = (values.get("product_id") or "").strip()
@@ -1433,6 +1633,31 @@ class ProductTransferService(BaseService):
                         )
                         plans.append(plan)
                         continue
+
+            # The stored identifier with its leading zeros dropped is what
+            # Excel writes back after opening a numeric cell — in an XLSX
+            # number cell AND in a CSV, where no cell type survives to tell
+            # an edit from that damage. Flag the row for review; never
+            # overwrite the code and never restore the zeros ourselves.
+            if existing is not None:
+                for field_name in _IDENTIFIER_FIELDS:
+                    incoming = (values.get(field_name) or "").strip()
+                    stored = (getattr(existing, field_name, None) or "").strip()
+                    if not _leading_zero_loss(incoming, stored):
+                        continue
+                    plan.action = "failed"
+                    plan.messages.append(
+                        f"{field_name} '{incoming}' is the stored "
+                        f"'{stored}' with its leading zeros removed — Excel "
+                        "does that to a numeric cell, so the intended value "
+                        "cannot be recovered automatically and the row was "
+                        "not applied. Confirm the exact identifier; CSV has "
+                        "no cell types, so edit the .xlsx export to keep "
+                        "identifiers as text."
+                    )
+                if plan.action == "failed":
+                    plans.append(plan)
+                    continue
 
             plan.existing_archived = bool(
                 existing is not None and existing.archived_at is not None
@@ -2213,6 +2438,11 @@ _IMPORT_RULES: dict[str, tuple[str, ...]] = {
         "8. The whole file is validated (preview) before anything is "
         "written; applying runs in one transaction, so a critical database "
         "failure leaves the catalogue untouched.",
+        "9. barcode and SKU are identifiers stored as TEXT (cell format "
+        "@). Do not convert these columns to numbers and do not change "
+        "their cell format: Excel would drop leading zeros and round "
+        "digits beyond 15. An identifier that arrives damaged is reported "
+        "for review, never applied.",
     ),
     "fr": (
         "1. Ordre d'appariement : product_id (immuable), puis code-barres, "
@@ -2232,6 +2462,11 @@ _IMPORT_RULES: dict[str, tuple[str, ...]] = {
         "7. Les categories sont appariees par nom et doivent deja exister.",
         "8. Tout le fichier est valide (apercu) avant toute ecriture ; "
         "l'application est transactionnelle.",
+        "9. barcode et SKU sont des identifiants stockes en TEXTE (format "
+        "de cellule @). Ne convertissez pas ces colonnes en nombres et ne "
+        "changez pas leur format : Excel supprimerait les zeros initiaux "
+        "et arrondirait les chiffres au-dela de 15. Un identifiant "
+        "endommage est signale pour verification, jamais applique.",
     ),
     "ar": (
         "1. \u062a\u0631\u062a\u064a\u0628 \u0627\u0644\u0645\u0637\u0627\u0628\u0642\u0629: "
@@ -2267,6 +2502,10 @@ _IMPORT_RULES: dict[str, tuple[str, ...]] = {
         "\u0642\u0628\u0644 \u0627\u0644\u0643\u062a\u0627\u0628\u0629\u061b "
         "\u0648\u0627\u0644\u062a\u0637\u0628\u064a\u0642 \u062f\u0627\u062e\u0644 "
         "\u0645\u0639\u0627\u0645\u0644\u0629 \u0648\u0627\u062d\u062f\u0629.",
+        "9. الباركود و SKU معرّفان مخزّنان كنص (تنسيق الخلية @). "
+        "لا تحوّل هذين العمودين إلى أرقام ولا تغيّر تنسيقهما: "
+        "سيُسقِط Excel الأصفار البادئة ويقرّب الأرقام بعد 15 خانة. "
+        "أي معرّف يصل تالفاً يُعرض للمراجعة ولا يُطبّق.",
     ),
 }
 

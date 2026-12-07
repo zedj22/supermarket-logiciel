@@ -33,6 +33,10 @@ from pydantic import Field, model_validator
 
 from app.schemas.common import StrictBaseModel
 
+#: Both values stay addressable so an older API client gets a real CSV file
+#: instead of a 422, but XLSX is the default and the only format either UI
+#: surface offers: a CSV has no cell types, and Excel turns barcode / SKU
+#: into numbers (dropping leading zeros and long digits) when it opens one.
 ExportFormat = Literal["csv", "xlsx"]
 ExportScope = Literal["all", "filtered", "selected"]
 ExportLocale = Literal["en", "fr", "ar"]
@@ -94,7 +98,7 @@ class ProductExportRequest(StrictBaseModel):
     itself (names, categories, descriptions) is never translated.
     """
 
-    format: ExportFormat = "csv"
+    format: ExportFormat = "xlsx"
     scope: ExportScope = "all"
     search: str | None = Field(default=None, max_length=200)
     category_id: uuid.UUID | None = None

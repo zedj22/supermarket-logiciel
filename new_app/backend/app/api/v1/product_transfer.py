@@ -1,6 +1,7 @@
 """Product import / export API endpoints (Objective 1).
 
-- GET  /api/v1/products/import/template — header-only CSV/XLSX template
+- GET  /api/v1/products/import/template — header-only XLSX template
+  (``?format=csv`` is still served for older clients)
 - POST /api/v1/products/export          — download the catalogue (export_data)
 - POST /api/v1/products/import          — preview (dry run) or apply a file
 
@@ -62,8 +63,11 @@ def _read_upload(file: UploadFile) -> bytes:
     response_class=Response,
 )
 def import_template(
+    #: XLSX is the application's only product transfer format; "csv" is
+    #: still accepted here for older clients and must be asked for
+    #: explicitly.
     format: str = Query(
-        default="csv", pattern="^(csv|xlsx)$", description="csv or xlsx"
+        default="xlsx", pattern="^(csv|xlsx)$", description="xlsx or csv"
     ),
     locale: str = Query(
         default="en", pattern="^(en|fr|ar)$", description="column docs language"

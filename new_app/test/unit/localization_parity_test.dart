@@ -312,7 +312,10 @@ void main() {
       // dialog, the header-sort affordances and the multi-selection bulk
       // toolbar (columns / sort / bulk-* families) in all three maps —
       // 30 keys (1809 → 1839).
-      expect(_map('en').keys.length, 1839);
+      // The XLSX-only product transfer pass replaced the format
+      // dropdown with a read-only label and added the "only .xlsx"
+      // refusal shown by both surfaces — 2 keys (1839 → 1841).
+      expect(_map('en').keys.length, 1841);
       expect(_map('ar').keys.length, _map('en').keys.length);
       expect(_map('fr').keys.length, _map('en').keys.length);
     });

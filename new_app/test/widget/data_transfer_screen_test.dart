@@ -30,8 +30,8 @@ import '../helpers/settings_fake_adapter.dart';
 const _importReport = <String, Object>{
   'dry_run': true,
   'applied': false,
-  'filename': 'catalog.csv',
-  'format': 'csv',
+  'filename': 'catalog.xlsx',
+  'format': 'xlsx',
   'total_rows': 4,
   'created': 1,
   'updated': 1,
@@ -156,6 +156,7 @@ class _FakeFilePicker extends FilePicker {
 
   int pickCount = 0;
   int saveCount = 0;
+  List<String>? lastExtensions;
   String? lastTitle;
   String? lastFileName;
   Uint8List? lastBytes;
@@ -176,6 +177,7 @@ class _FakeFilePicker extends FilePicker {
     bool readSequential = false,
   }) async {
     pickCount++;
+    lastExtensions = allowedExtensions;
     return pickResult;
   }
 
@@ -197,6 +199,15 @@ class _FakeFilePicker extends FilePicker {
   }
 }
 
+FilePickerResult _xlsxPick() => FilePickerResult(<PlatformFile>[
+      PlatformFile(
+        name: 'catalog.xlsx',
+        size: 42,
+        bytes: Uint8List.fromList(<int>[0x50, 0x4b, 0x03, 0x04]),
+      ),
+    ]);
+
+/// A CSV a user could still reach by typing the name in the picker.
 FilePickerResult _csvPick() => FilePickerResult(<PlatformFile>[
       PlatformFile(
         name: 'catalog.csv',
@@ -302,13 +313,15 @@ void main() {
       expect(posts.single.path, '/api/v1/products/export');
       final body = posts.single.data;
       expect(body, isA<Map<String, dynamic>>());
-      expect((body as Map)['format'], 'csv');
+      expect((body as Map)['format'], 'xlsx');
+      expect(body['locale'], 'en',
+          reason: 'the Instructions sheet follows the UI language');
       expect(body['scope'], 'all');
       expect(body['status'], 'active');
       expect(body.containsKey('search'), isFalse);
 
       expect(picker.saveCount, 1);
-      expect(picker.lastFileName, 'products.csv');
+      expect(picker.lastFileName, 'products.xlsx');
       expect(picker.lastBytes, isNotNull);
 
       expect(find.text(AppStrings.t('dt_export_success', 'en')), findsOneWidget);
@@ -389,13 +402,13 @@ void main() {
     testWidgets('a dry-run posts the picked file and renders the report '
         'without ever claiming an apply', (tester) async {
       final adapter = _adapter();
-      final picker = _FakeFilePicker(pickResult: _csvPick());
+      final picker = _FakeFilePicker(pickResult: _xlsxPick());
       FilePicker.platform = picker;
       addTearDown(() => FilePicker.platform = FilePickerIO());
       await _pump(tester, user: _manager, adapter: adapter);
 
       await _tap(tester, find.byKey(const Key('data-transfer-pick')));
-      expect(find.text('catalog.csv'), findsOneWidget);
+      expect(find.text('catalog.xlsx'), findsOneWidget);
 
       await _tap(tester, find.byKey(const Key('data-transfer-preview')));
 
@@ -414,7 +427,7 @@ void main() {
         form.fields.any((f) => f.key == 'on_conflict' && f.value == 'skip'),
         isTrue,
       );
-      expect(form.files.single.value.filename, 'catalog.csv');
+      expect(form.files.single.value.filename, 'catalog.xlsx');
       expect(
         imports.single.headers['content-type'],
         startsWith('multipart/form-data'),
@@ -450,7 +463,7 @@ void main() {
     testWidgets('a failed apply says failed with the reason and never says '
         'applied', (tester) async {
       final adapter = _adapter(failImport: true);
-      final picker = _FakeFilePicker(pickResult: _csvPick());
+      final picker = _FakeFilePicker(pickResult: _xlsxPick());
       FilePicker.platform = picker;
       addTearDown(() => FilePicker.platform = FilePickerIO());
       await _pump(tester, user: _manager, adapter: adapter);
@@ -479,7 +492,7 @@ void main() {
 
     testWidgets('a refused preview says preview failed', (tester) async {
       final adapter = _adapter(failImport: true);
-      final picker = _FakeFilePicker(pickResult: _csvPick());
+      final picker = _FakeFilePicker(pickResult: _xlsxPick());
       FilePicker.platform = picker;
       addTearDown(() => FilePicker.platform = FilePickerIO());
       await _pump(tester, user: _manager, adapter: adapter);
@@ -527,6 +540,64 @@ void main() {
       await tester.tapAt(const Offset(790, 30));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('XLSX only', () {
+    testWidgets('the format is fixed to XLSX and the picker accepts .xlsx '
+        'only', (tester) async {
+      final adapter = _adapter();
+      final picker = _FakeFilePicker(pickResult: _xlsxPick());
+      FilePicker.platform = picker;
+      addTearDown(() => FilePicker.platform = FilePickerIO());
+      await _pump(tester, user: _manager, adapter: adapter);
+
+      expect(find.byKey(const Key('dt-format-xlsx')), findsOneWidget);
+      expect(find.text(AppStrings.t('dt_format_xlsx', 'en')), findsOneWidget);
+      expect(
+        find.byKey(const Key('dt-format-item-csv')),
+        findsNothing,
+        reason: 'CSV must not be selectable anywhere in the screen',
+      );
+      expect(find.text(AppStrings.t('export_csv', 'en')), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('dt-format')),
+          matching: find.byType(DropdownButtonFormField<String>),
+        ),
+        findsNothing,
+        reason: 'the format is read-only: there is nothing to choose',
+      );
+
+      await _tap(tester, find.byKey(const Key('data-transfer-pick')));
+      expect(
+        picker.lastExtensions,
+        <String>['xlsx'],
+        reason: 'the file picker must filter CSV out',
+      );
+      expect(tester.takeException(), isNull);
+      await _drainToasts(tester);
+    });
+
+    testWidgets('a CSV picked by name is explained and never uploaded',
+        (tester) async {
+      final adapter = _adapter();
+      final picker = _FakeFilePicker(pickResult: _csvPick());
+      FilePicker.platform = picker;
+      addTearDown(() => FilePicker.platform = FilePickerIO());
+      await _pump(tester, user: _manager, adapter: adapter);
+
+      await _tap(tester, find.byKey(const Key('data-transfer-pick')));
+
+      expect(find.text(AppStrings.t('dt_xlsx_only', 'en')), findsOneWidget);
+      expect(find.text('catalog.csv'), findsNothing);
+      expect(
+        adapter.requests.where((r) => r.path == '/api/v1/products/import'),
+        isEmpty,
+        reason: 'a CSV must never reach the importer',
+      );
+      expect(tester.takeException(), isNull);
+      await _drainToasts(tester);
     });
   });
 }

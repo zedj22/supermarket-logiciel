@@ -7,6 +7,10 @@
 // only applies after confirmation. Stock is never imported — the backend
 // ignores quantity columns and this dialog says so.
 //
+// XLSX is the only format: a CSV has no cell types, so Excel turns barcode /
+// SKU into numbers as soon as it opens one. A CSV picked by name is refused
+// with an explanation instead of being uploaded.
+//
 // The backend enforces every rule again; this dialog only renders the
 // report and never decides what is valid.
 import 'dart:io';
@@ -27,6 +31,9 @@ import '../auth/permission_helpers.dart';
 import '../pos/pos_toast.dart';
 import 'products_providers.dart';
 
+/// Only an .xlsx workbook can be imported (see the file comment above).
+bool _isWorkbook(String name) => name.toLowerCase().endsWith('.xlsx');
+
 /// Opens the import / export dialog from the Products screen.
 Future<void> showProductTransferDialog(BuildContext context) {
   return showDialog<void>(
@@ -46,8 +53,8 @@ class ProductTransferDialog extends ConsumerStatefulWidget {
 class _ProductTransferDialogState extends ConsumerState<ProductTransferDialog> {
   final TextEditingController _search = TextEditingController();
 
-  // Export state
-  String _format = 'xlsx';
+  // Export state — the format is fixed to the workbook.
+  static const String _format = 'xlsx';
   String _scope = 'all';
   String _status = 'active';
   bool _exportBusy = false;
@@ -175,11 +182,23 @@ class _ProductTransferDialogState extends ConsumerState<ProductTransferDialog> {
     final loc = _loc();
     final result = await FilePicker.platform.pickFiles(
       type: FileType.custom,
-      allowedExtensions: const <String>['xlsx', 'csv'],
+      allowedExtensions: const <String>['xlsx'],
       withData: true,
     );
     if (result == null || result.files.isEmpty) return; // cancelled
     final picked = result.files.first;
+    if (!mounted) return;
+    if (!_isWorkbook(picked.name)) {
+      // The picker filters to .xlsx, but a typed name can still be a CSV:
+      // explain it here instead of uploading a file the importer cannot use.
+      setState(() {
+        _fileName = null;
+        _fileBytes = null;
+        _report = null;
+        _fileError = AppStrings.t('dt_xlsx_only', loc);
+      });
+      return;
+    }
     Uint8List? bytes = picked.bytes;
     if (bytes == null && picked.path != null) {
       try {
@@ -640,29 +659,20 @@ class _ProductTransferDialogState extends ConsumerState<ProductTransferDialog> {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             SizedBox(
-              width: 190,
-              child: DropdownButtonFormField<String>(
-                key: ValueKey<String>('pt-format-$_format'),
-                initialValue: _format,
-                isExpanded: true,
+              width: 200,
+              child: InputDecorator(
+                key: const Key('pt-format'),
                 decoration: InputDecoration(
                   labelText: AppStrings.t('dt_export_format', loc),
                   isDense: true,
                   border: const OutlineInputBorder(),
                 ),
-                items: [
-                  DropdownMenuItem(
-                    value: 'xlsx',
-                    child: Text(AppStrings.t('export_xlsx', loc)),
-                  ),
-                  DropdownMenuItem(
-                    value: 'csv',
-                    child: Text(AppStrings.t('export_csv', loc)),
-                  ),
-                ],
-                onChanged: (value) {
-                  if (value != null) setState(() => _format = value);
-                },
+                child: Text(
+                  AppStrings.t('dt_format_xlsx', loc),
+                  key: const Key('pt-format-xlsx'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
             ),
             SizedBox(
