@@ -4,6 +4,7 @@
 // search, stale-response guarding) — the PackProductPicker pattern —
 // so the purchase editor's draft state is never mutated by navigation.
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -15,6 +16,7 @@ import '../../network/api_client.dart';
 import '../auth/auth_provider.dart';
 import '../products/models.dart';
 import '../suppliers/supplier_models.dart';
+import 'purchase_category_filter.dart';
 
 const Duration kPurchasePickerDebounce = Duration(milliseconds: 300);
 
@@ -215,6 +217,9 @@ class _PurchaseProductPickerState extends ConsumerState<PurchaseProductPicker> {
   bool _loading = false;
   String? _error;
 
+  /// Selected category id; `null` = All products.
+  String? _categoryId;
+
   @override
   void initState() {
     super.initState();
@@ -250,6 +255,15 @@ class _PurchaseProductPickerState extends ConsumerState<PurchaseProductPicker> {
     unawaited(_load(code));
   }
 
+  /// Category change is scoped to THIS picker: it only reloads the list and
+  /// never touches the caller's staged lines, quantities or prices.
+  void _onCategoryChanged(String? value) {
+    if (value == _categoryId) return;
+    setState(() => _categoryId = value);
+    _debounce?.cancel();
+    _load(_search.text);
+  }
+
   Future<void> _load(String query) async {
     final requestId = ++_requestId;
     setState(() {
@@ -257,14 +271,33 @@ class _PurchaseProductPickerState extends ConsumerState<PurchaseProductPicker> {
       _error = null;
     });
     final dio = ref.read(apiClientProvider).dio;
+    final trimmed = query.trim();
     try {
-      final response = await dio.get(
-        '/api/v1/products/search',
-        queryParameters: {
-          if (query.trim().isNotEmpty) 'q': query.trim(),
-          'limit': 40,
-        },
-      );
+      // All products keep the bounded picker search it has always used. A
+      // selected category is filtered SERVER-side through the catalog
+      // endpoint, which accepts `search` + `category_id` together — so a
+      // search stays inside the category and is not cut off by the 40-row
+      // bounded-search cap.
+      final response = _categoryId == null
+          ? await dio.get(
+              '/api/v1/products/search',
+              queryParameters: {
+                if (trimmed.isNotEmpty) 'q': trimmed,
+                'limit': 40,
+              },
+            )
+          : await dio.get(
+              '/api/v1/products',
+              queryParameters: {
+                'page': 1,
+                'page_size': 40,
+                'status': 'active',
+                'sort_by': 'name',
+                'sort_order': 'asc',
+                if (trimmed.isNotEmpty) 'search': trimmed,
+                'category_id': _categoryId,
+              },
+            );
       if (requestId != _requestId || !mounted) return;
       final data = response.data as Map<String, dynamic>? ?? const {};
       setState(() {
@@ -294,6 +327,12 @@ class _PurchaseProductPickerState extends ConsumerState<PurchaseProductPicker> {
   Widget build(BuildContext context) {
     final loc = Localizations.localeOf(context).languageCode;
     final theme = Theme.of(context);
+    // The added category row must not push the list (or the actions) out of
+    // a short laptop window; the list shrinks instead.
+    final listHeight = math.min(
+      300.0,
+      math.max(140.0, MediaQuery.sizeOf(context).height - 360),
+    );
 
     return AlertDialog(
       key: const Key('purchase-product-picker'),
@@ -316,8 +355,14 @@ class _PurchaseProductPickerState extends ConsumerState<PurchaseProductPicker> {
               onChanged: _onChanged,
             ),
             const SizedBox(height: 8),
+            PurchaseCategoryFilter(
+              value: _categoryId,
+              onChanged: _onCategoryChanged,
+              testKey: 'purchase-product-picker-category',
+            ),
+            const SizedBox(height: 8),
             SizedBox(
-              height: 300,
+              height: listHeight,
               child: _loading
                   ? const Center(child: CircularProgressIndicator())
                   : _error != null

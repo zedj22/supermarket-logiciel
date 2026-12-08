@@ -16,6 +16,7 @@ import '../../core/strings.dart';
 import '../../network/api_client.dart';
 import '../auth/auth_provider.dart';
 import '../products/models.dart';
+import 'purchase_category_filter.dart';
 
 const Duration kPurchaseMultiPickerDebounce = Duration(milliseconds: 300);
 
@@ -50,6 +51,9 @@ class _PurchaseProductMultiPickerState
   bool _loading = false;
   String? _error;
 
+  /// Selected category id; `null` = All products.
+  String? _categoryId;
+
   /// Selection in pick order (`LinkedHashMap` insertion order) so the
   /// staged invoice keeps the operator's sequence.
   final Map<String, ProductModel> _selected = {};
@@ -74,6 +78,16 @@ class _PurchaseProductMultiPickerState
     _debounce = Timer(kPurchaseMultiPickerDebounce, () => _load(value));
   }
 
+  /// Category change reloads the visible rows only. [_selected] is left
+  /// untouched, so products picked under a previous category stay staged
+  /// (and the caller's already-entered quantities are never rebuilt).
+  void _onCategoryChanged(String? value) {
+    if (value == _categoryId) return;
+    setState(() => _categoryId = value);
+    _debounce?.cancel();
+    _load(_search.text);
+  }
+
   Future<void> _load(String query) async {
     final requestId = ++_requestId;
     setState(() {
@@ -81,14 +95,32 @@ class _PurchaseProductMultiPickerState
       _error = null;
     });
     final dio = ref.read(apiClientProvider).dio;
+    final trimmed = query.trim();
     try {
-      final response = await dio.get(
-        '/api/v1/products/search',
-        queryParameters: {
-          if (query.trim().isNotEmpty) 'q': query.trim(),
-          'limit': 40,
-        },
-      );
+      // All products keep the bounded picker search it has always used. A
+      // selected category is filtered SERVER-side through the catalog
+      // endpoint, which accepts `search` + `category_id` together — so the
+      // search never leaves the category or the 40-row bounded-search cap.
+      final response = _categoryId == null
+          ? await dio.get(
+              '/api/v1/products/search',
+              queryParameters: {
+                if (trimmed.isNotEmpty) 'q': trimmed,
+                'limit': 40,
+              },
+            )
+          : await dio.get(
+              '/api/v1/products',
+              queryParameters: {
+                'page': 1,
+                'page_size': 40,
+                'status': 'active',
+                'sort_by': 'name',
+                'sort_order': 'asc',
+                if (trimmed.isNotEmpty) 'search': trimmed,
+                'category_id': _categoryId,
+              },
+            );
       if (requestId != _requestId || !mounted) return;
       final data = response.data as Map<String, dynamic>? ?? const {};
       setState(() {
@@ -164,7 +196,7 @@ class _PurchaseProductMultiPickerState
     // laptop window instead of pushing the dialog off the screen.
     final listHeight = math.min(
       320.0,
-      math.max(180.0, MediaQuery.sizeOf(context).height - 300),
+      math.max(160.0, MediaQuery.sizeOf(context).height - 390),
     );
 
     return AlertDialog(
@@ -186,6 +218,12 @@ class _PurchaseProductMultiPickerState
                 isDense: true,
               ),
               onChanged: _onChanged,
+            ),
+            const SizedBox(height: 8),
+            PurchaseCategoryFilter(
+              value: _categoryId,
+              onChanged: _onCategoryChanged,
+              testKey: 'purchase-product-multi-picker-category',
             ),
             const SizedBox(height: 4),
             Row(
