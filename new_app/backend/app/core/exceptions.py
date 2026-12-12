@@ -12,7 +12,13 @@ import structlog
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from sqlalchemy.exc import IntegrityError, NoResultFound
+from sqlalchemy.exc import (
+    DisconnectionError,
+    IntegrityError,
+    InterfaceError,
+    NoResultFound,
+    OperationalError,
+)
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 logger = structlog.get_logger(__name__)
@@ -191,6 +197,16 @@ def translate_db_error(exc: Exception) -> AppError:
     """
     logger.warning("database_exception", exc_type=type(exc).__name__, exc_message=str(exc))
 
+    # F-07 / outage recovery: "cannot reach PostgreSQL" is a TEMPORARY
+    # availability problem, never a server bug.  It must surface as 503 so
+    # the desktop client shows its localized recovery strip and retries
+    # instead of the generic 500 "unexpected error" surface.
+    if isinstance(exc, (OperationalError, InterfaceError, DisconnectionError)):
+        return ServiceUnavailableError(
+            message="The database is temporarily unavailable",
+            details={"type": "database_unavailable"},
+        )
+
     if isinstance(exc, IntegrityError):
         kind = _integrity_kind(exc)
         message = "A database constraint was violated"
@@ -294,6 +310,45 @@ def register_exception_handlers(app: FastAPI) -> None:
                 }
             },
         )
+
+    # ── Database unavailability (outage recovery) ────────────────────
+    #
+    # Raised by the request-scoped session (including the auth dependency,
+    # which touches the database outside any service transaction), by
+    # ``pool_pre_ping`` when a pooled socket died, or by a service that did
+    # not use ``transaction()``.  All three mean the same thing to the
+    # operator: PostgreSQL is not answering right now.
+    #
+    # 503 + Retry-After, never 500: the client classifies this as a
+    # transient outage, shows the localized recovery indicator and lets the
+    # backend watchdog start the service.  The body stays free of the DSN,
+    # the driver message and the traceback.
+    def _database_unavailable_response(request: Request, exc: Exception) -> JSONResponse:
+        request_id = getattr(request.state, "request_id", None)
+        logger.error(
+            "database_unavailable",
+            exc_type=type(exc).__name__,
+            path=request.url.path,
+            method=request.method,
+            request_id=request_id,
+        )
+        return JSONResponse(
+            status_code=503,
+            headers={"Retry-After": "2"},
+            content={
+                "error": {
+                    "code": "SERVICE_UNAVAILABLE",
+                    "message_key": "errors.serviceUnavailable",
+                    "message": "The database is temporarily unavailable",
+                    "details": {"type": "database_unavailable"},
+                    "request_id": request_id,
+                }
+            },
+        )
+
+    app.add_exception_handler(OperationalError, _database_unavailable_response)
+    app.add_exception_handler(InterfaceError, _database_unavailable_response)
+    app.add_exception_handler(DisconnectionError, _database_unavailable_response)
 
     @app.exception_handler(AppError)
     async def app_error_handler(request: Request, exc: AppError) -> JSONResponse:

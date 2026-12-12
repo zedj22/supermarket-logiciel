@@ -128,6 +128,74 @@ class PurchaseUpdateRequest(StrictBaseModel):
     device_id: str | None = Field(default=None, max_length=100)
 
 
+class PurchaseReturnLineRequest(StrictBaseModel):
+    """One line of a partial purchase return.
+
+    ``quantity`` is in the ORIGINAL purchase line's document unit (packages
+    for a package line), never in base units chosen by the client.
+    """
+
+    purchase_line_id: uuid.UUID
+    quantity: Decimal = Field(..., gt=0, le=QTY_MAX)
+
+
+class PurchaseReturnCreateRequest(StrictBaseModel):
+    """POST /api/v1/purchases/{id}/returns."""
+
+    client_request_id: str = Field(..., min_length=1, max_length=100)
+    lines: list[PurchaseReturnLineRequest] = Field(..., min_length=1)
+    reason: str | None = Field(default=None, max_length=50)
+    note: str | None = Field(default=None, max_length=2000)
+    device_id: str | None = Field(default=None, max_length=100)
+
+
+class PurchaseReturnLineResponse(StrictBaseModel):
+    id: uuid.UUID
+    purchase_line_id: uuid.UUID
+    product_id: uuid.UUID
+    variant_id: uuid.UUID | None = None
+    product_name: str
+    product_sku: str | None = None
+    product_barcode: str | None = None
+    product_unit: str
+    purchase_unit_name: str | None = None
+    unit_multiplier: Decimal | None = None
+    quantity: Decimal
+    quantity_base: Decimal
+    unit_cost: Decimal
+    line_total: Decimal
+    affects_inventory: bool = True
+
+
+class PurchaseReturnResponse(StrictBaseModel):
+    id: uuid.UUID
+    return_number: str
+    purchase_id: uuid.UUID
+    invoice_number: str
+    supplier_id: uuid.UUID | None = None
+    supplier_name: str | None = None
+    user_id: uuid.UUID | None = None
+    reason: str | None = None
+    subtotal: Decimal
+    total: Decimal
+    #: Return value applied to the supplier payable.
+    payable_reduction: Decimal = Decimal("0")
+    #: Return value not applied because no payable remained. The current
+    #: model has no supplier credit/refund account, so this stays explicit.
+    unapplied_amount: Decimal = Decimal("0")
+    note: str | None = None
+    device_id: str | None = None
+    client_request_id: str | None = None
+    return_date: datetime
+    lines: list[PurchaseReturnLineResponse] = Field(default_factory=list)
+    idempotent_replay: bool = False
+
+
+class PurchaseReturnListResponse(StrictBaseModel):
+    items: list[PurchaseReturnResponse]
+    total: int
+
+
 class PurchaseLineResponse(StrictBaseModel):
     """Stored purchase line with historical snapshots (GATE 15)."""
 
@@ -149,6 +217,17 @@ class PurchaseLineResponse(StrictBaseModel):
     selling_price: Decimal | None = None
     # FALSE = financial-only line (recorded on the invoice, never stocked).
     affects_inventory: bool = True
+    # Partial-return tracking (detail endpoint; 0 on list payloads).
+    #: Sum of CONFIRMED return-document quantities for this line.
+    returned_quantity: Decimal = Decimal("0")
+    #: ``quantity - returned_quantity`` — the remaining quantity.
+    remaining_returnable_quantity: Decimal = Decimal("0")
+    #: ``returned_quantity × unit_cost`` — the value deducted by returns.
+    returned_line_amount: Decimal = Decimal("0")
+    #: ``line_total - returned_line_amount`` — never negative.
+    net_line_total: Decimal = Decimal("0")
+    #: Derived purchase subtotal for this line (stored line_total).
+    original_line_total: Decimal = Decimal("0")
 
 
 class PurchaseResponse(StrictBaseModel):
@@ -182,6 +261,27 @@ class PurchaseResponse(StrictBaseModel):
     created_at: datetime | None = None
     updated_at: datetime | None = None
     lines: list[PurchaseLineResponse] = Field(default_factory=list)
+    # Partial returns: totals and the return history (detail endpoint).
+    #: Sum of all CONFIRMED return documents (never just the latest one).
+    returned_total: Decimal = Decimal("0")
+    #: ``total - returned_total`` — the net purchase value after returns.
+    net_total: Decimal = Decimal("0")
+    #: Quantity totals in DOCUMENT units (what the lines store).
+    original_quantity_total: Decimal = Decimal("0")
+    returned_quantity_total: Decimal = Decimal("0")
+    remaining_quantity_total: Decimal = Decimal("0")
+    #: Sum of the returns' ``payable_reduction`` — money taken off the
+    #: supplier payable by the confirmed returns.
+    applied_payable_reduction: Decimal = Decimal("0")
+    #: Sum of the returns' ``unapplied_amount`` — return value with no
+    #: payable left to reduce. No supplier credit/refund exists, so this
+    #: is listed as its own figure and never treated as paid money.
+    unapplied_return_amount: Decimal = Decimal("0")
+    #: ``max(total - paid - applied_payable_reduction, 0)`` — what is
+    #: still owed to the supplier AFTER the returns were applied. It is
+    #: separate from ``remaining`` (the untouched original document).
+    net_remaining: Decimal = Decimal("0")
+    returns: list[PurchaseReturnResponse] = Field(default_factory=list)
     idempotent_replay: bool = False
 
 

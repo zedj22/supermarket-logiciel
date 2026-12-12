@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Least-privilege ACLs for the Supermarket Pro data root (R2/R5).
 
@@ -68,6 +68,9 @@ $SID_LOCAL_SERVICE = '*S-1-5-19'
 
 #: Directories this script configures, relative to the data root.  An
 #: ACL is applied to each one individually; nothing below them is touched.
+#: `license` is kept for the service account's inheritable Modify right; its
+#: protected DACL is set by app.core.acl (license_dir_spec) and is never
+#: re-enabled here.
 $DataSubdirs = @('config', 'license', 'data', 'backups', 'logs', 'installers')
 
 #: Never touched: PostgreSQL owns these ACLs (initdb / pg_ctl set them).
@@ -79,14 +82,20 @@ $SkippedSubdirs = @('postgres')
 #: `icacls <data root> /inheritance:r /T`), and a new inheritable grant on the
 #: parent directory does NOT reach such a child.  Measured 2026-11-29 under
 #: S-1-5-20 with the NetworkService harness: after this script plus the
-#: installer's per-file pass, license\trial.state, license\hmac.key,
-#: backups\*.bak and data\server_id were still PermissionError for the
-#: service - i.e. the trial state could not be saved after the upgrade.
-#: Re-enabling inheritance (existing explicit ACEs are kept, the data root's
-#: grants are re-attached) repairs them.  `config` and `logs` are excluded on
-#: purpose: app.core.acl sets those files individually, with a read-only
-#: contract for the credentials.
-$InheritanceRepairDirs = @('license', 'backups', 'data', 'installers')
+#: installer's per-file pass, backups\*.bak and data\server_id were still
+#: PermissionError for the service - i.e. a backup could not be written after
+#: the upgrade.  Re-enabling inheritance (existing explicit ACEs are kept, the
+#: data root's grants are re-attached) repairs them.  `config` and `logs` are
+#: excluded on purpose: app.core.acl sets those files individually, with a
+#: read-only contract for the credentials.
+#:
+#: `license` is excluded too, and for a stronger reason: app.core.acl now owns
+#: license\ with its OWN protected DACL (app.core.acl.license_dir_spec).
+#: /inheritance:e there would re-attach the C:\ProgramData ACEs ordinary users
+#: inherit, i.e. it would undo the protection that keeps trial.state and
+#: license.state from being replaced or deleted by a non-admin account.  The
+#: service keeps its Modify right from the per-directory grant below.
+$InheritanceRepairDirs = @('backups', 'data', 'installers')
 
 function Resolve-AccountSid {
     param([string]$Name)

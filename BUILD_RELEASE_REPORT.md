@@ -1034,3 +1034,1171 @@ PostgreSQL data directory is never re-ACLed by either script.
 * QW-03 (lazy imports) was deferred with the numbers above; nothing was changed
   for it.
 * The build is unsigned; SmartScreen will still warn.
+
+---
+
+## R9 — Single selling unit, measured POS pricing, and the committed startup/deployment work, rebuilt installer (2026-11-30)
+
+### 1. Deliverable
+
+| | |
+|---|---|
+| File | `D:\R5Isolation\build\KlickPOS-Setup.exe` |
+| Size | **529,628,810 bytes** (505.1 MiB) |
+| SHA-256 | **`45d9940abc4bc22cdb763e396bdcf01bac8858491e5527cb34f67ab2ae04e0ce`** |
+| Signed | **No** — no certificate configured (`SUPERMARKET_SIGN_PFX` unset); SmartScreen will warn |
+| Version | **1.0.0** — unchanged (client `1.0.0+1`, `constants.dart` `1.0.0`, `setup.iss` `MyAppVersion 1.0.0`, backend `0.1.0`); no bump was requested or made |
+| Evidence | `D:\R5Isolation\build\build_evidence.log`, line `2026-11-30 08:10:04  mode=PRODUCTION exit=0 duration_ms=42774 bytes=529628810 sha256=45d9940a…e0ce signed=false` |
+| Client bundle | 22 files / 135.4 MB; `supermarket_pos.exe` 140,288 B, SHA-256 `b11dadb7…9773` (thin Flutter runner, byte-identical to R8 — the app code is in `app\data\app.so`, rebuilt 2026-11-30 08:08) |
+
+Supersedes R8 `be86c7d3…04e9` (529,621,942 bytes). Staging: **3,091 files /
+653.9 MB**, `STAGING_OK`, boundary OK (500 first-party files), offline install
+smoke OK, **241 precompiled `.pyc`**, `PAYLOAD_OK`, `RELEASE_OK`. The full
+Flutter release build was re-run (no `-SkipFlutter`), because `lib/` changed.
+
+### 2. Changes reviewed (owner's, since the R8 build)
+
+`git status` was **clean** apart from three untracked stray captures
+(`tatus`, `label_print_changes.txt`, `test/widget/goldens/product_form_render.png`)
+that are not referenced by any test and are **not** copied by
+`stage_payload.ps1`; none is in the payload. Everything else was already
+committed, so this build packages `HEAD` = `c1d1e72`.
+
+| Commit | Content | Ships? |
+|---|---|---|
+| `7452c28` — single selling unit + measured POS pricing | `backend/app/services/catalog.py` (one-unit rule, product row lock, staged-create limit), `lib/features/pos/pos_screen.dart` (measured dialog always for KG/GRAM/M), `lib/features/pos/pos_sell_unit_pricing.dart`, `lib/core/sell_unit_pricing.dart` (multiplier-1 tier is valid), `lib/features/products/product_form_dialog.dart`, `lib/core/strings.dart`, 9 test files | Yes — backend + client |
+| `c1d1e72` — startup/deployment | `api/v1/health.py` (readiness 503), `db/engine.py` (`pool_timeout`, `connect_timeout`), `run_production.py` (bounded DB retry, `startup_phases`, in-process ACL check), **new** `app/core/acl_state.py`, `winsw/*` (NetworkService element names, no `delayedAutoStart`, `-ServiceAccount`/`-PgService`, inheritance repair), `installer/setup.iss` (account switch, `<depend>`, `connect_timeout=5`, optional autostart task), `installer/stage_payload.ps1` + `verify_payload.ps1` (bytecode), **new** `installer/collect_diagnostics.ps1`, `login_screen.dart` + `strings.dart` (service wait), tests | Yes — backend, ACL script and payload tooling; the client change is the login wait state |
+
+**No source file was modified in this pass** — the only file I wrote is this
+report section. Nothing under `installer/`, `app/core/acl.py`,
+`postgres_provisioning.py`, `secrets.py`, `installer_provision.py`,
+`installer_selfcheck.py` or `winsw/` was touched, and no test required it.
+
+#### Risks checked
+
+| Item | Finding |
+|---|---|
+| New dependencies | **None.** `pubspec.yaml`, `pubspec.lock`, `pyproject.toml`, `requirements.lock.txt` are unchanged since R8 (`git diff 16dbc11..HEAD` is empty for them); nothing new is needed in the offline wheelhouse. |
+| New Alembic migration | **None** (§3). |
+| New files that must ship | `backend/app/core/acl_state.py` (imported by `run_production.py` — present in the staged tree, 7,185 B) and `Collect-KlickPosDiagnostics.ps1` (staged by `stage_payload.ps1`, 11,125 B at the payload root). Both verified in the stage. |
+| New files that must NOT ship | **None new.** The three untracked stray files stay out (payload count is the same 3,091 as R8); `verification_keys.staging.json` is still excluded (`[stage] excluded from customer payload: …staging.json`). |
+| Hard-coded paths / ports | No new path or port in shipped code. The default API port 8000 is unchanged; `connect_timeout=5` is a libpq URI parameter on the existing `127.0.0.1` DSN, not a new endpoint. |
+| New env vars | **None** since R8. `LICENSE_TRUST_PROFILE` (default `production`) already shipped in R7. |
+| Licensing / data paths / auth / ACL | Licensing trust store, key ids and `DATA_DIR` layout untouched. Auth is the client wait state only (no token, credential or endpoint change). ACL **script** changed (see §6) — the ACL *contract* in `app/core/acl.py` did not. |
+
+### 3. Migrations
+
+**None added.** 41 revisions, **single head `a8c3f5d21e64`**
+(`2026_11_28_1500_a8c3f5d21e64_0041_release_archived_product_barcodes.py`),
+`bases: ['0001_initial']` — verified with `ScriptDirectory.get_heads()`.
+Both newest revisions already shipped in R8:
+
+* `0040` — **additive only**: creates `product_barcodes` (+ 3 indexes). Safe on a populated database; no existing table altered.
+* `0041` — **data-modifying, and irreversible by design**: `DELETE FROM product_barcodes WHERE product_id IN (SELECT id FROM products WHERE archived_at IS NOT NULL)` and `UPDATE products SET barcode = NULL WHERE archived_at IS NOT NULL`. It touches **only archived products' barcode rows**, never products, sales, invoices, returns or stock, and releases globally unique codes those archived rows were holding. `downgrade()` is a documented no-op. Nothing was executed here: `alembic upgrade head` needs PostgreSQL and the brief forbids the dev databases, and a scratch SQLite file cannot run this PostgreSQL chain.
+
+### 4. Licence keys shipped
+
+Read directly from the **staged** tree (`stage\PRODUCTION\backend\app\licensing\`):
+
+```json
+{ "prod-2026-11": "E0vJEGv1pN6Nf5mHZYTyMTRkTIbPeTGiyW2+1UG2dIM=",
+  "test-2026":    "61mSoCP8q3mRcDlCdzFn/jBF/vOz5BgSsak4M5vqfqA=" }
+```
+
+`release_metadata.json` lists the matching fingerprints (`prod-2026-11` →
+`sha256:574cbf39…e3fd1`, `test-2026` → `sha256:f3769d40…039e`). The staging key
+`stg-2026-11` / `verification_keys.staging.json` is **absent**.
+
+> **Warning — `test-2026` still ships, unchanged from R8.** It is a *published
+> public key id*, not a private file: any activation code signed with its
+> private half will be accepted by an official install. In this workspace that
+> private half does not exist, but the name says "test". Removing it is a code
+> change plus a test change (`test_license_staging_profile.py` asserts the
+> production set is exactly `{"prod-2026-11", "test-2026"}`), and it would
+> invalidate every code already issued under that id — so it was **left
+> exactly as it is** for the owner to decide.
+
+Confirmed absent from the payload: `license_manager/`, `node_modules`,
+`license_manager` deploy templates, `.venv`, `signing_keystore.json`,
+`issuance_log.jsonl`, `*.key/.pem/.pfx`, `.env`/`secrets.env`/`database.env`/
+`pg_admin.env`, `backups/`, `data/`, `logs/`, `*.log`, `tests/`, `tatus` — a
+recursive name scan of the staged tree returns nothing.
+
+
+### 5. Tests run
+
+| Suite | Result |
+|---|---|
+| Backend: `test_password_special_characters`, `test_postgres_provisioning`, `test_release_provisioning`, `test_production_launcher`, `test_database_env_handoff`, `test_installer_acl`, `test_service_winsw`, `test_installer_credentials`, `test_installer_product_name`, `test_health`, `test_startup_service_hardening`, `test_customer_package_boundary` | **284 passed, 1 skipped, 1 flaky** (87 s). The flake was `test_graceful_shutdown_on_ctrl_break_exits_zero` (timed out waiting for `/health/live` under full-suite load); the whole launcher file re-run alone gives **13/13 passed** (6.3 s), and the single test passes alone too. Port/timing flake, **not** a launcher regression: every `run_production.py --check`/serve/exit-code test passes. |
+| `flutter analyze --no-pub` | exit 1 with **3 issues, all pre-existing `info`** (`curly_braces_in_flow_control_structures` in `sale_detail_dialog.dart:59`, `settings_screen.dart:1348/1351`) — files not touched by these commits; no error or warning. |
+| Flutter: `test/widget/pos_screen_test.dart` | **529 passed** |
+| Flutter: `login_service_wait_test`, `sell_unit_pricing_test`, `phase6_variants_units_test` | **65 passed** |
+| `stage_payload.ps1` (inside `build_release.ps1`) | `STAGING_OK` — 3,091 files / 653.9 MB, boundary OK (500 first-party files), 241 `.pyc`, offline install smoke OK |
+| `verify_payload.ps1 -StageDir D:\R5Isolation\stage\PRODUCTION -Mode PRODUCTION` (re-run standalone) | **`PAYLOAD_OK`**, exit 0 — 3,091 files, 653.9 MB, 241 `.pyc` |
+| `build_release.ps1 -IsolationRoot D:\R5Isolation -Mode Production` | **`RELEASE_OK`** in 188.4 s (42.8 s at the ISCC step); the installer SHA-256 was recomputed independently with `Get-FileHash` and matches |
+
+The 22 pre-existing backend failures recorded in R8 were not re-run as a whole
+tree (it takes 20 minutes and none of those areas changed); the suites above
+cover every source file in the two commits.
+
+### 6. Upgrade safety — these commits DO change the service definition
+
+Direct answer: **yes**, relative to the pre-R8 installer these commits change
+the service XML, the ACL script, the DSN and the installer flow. They are
+**identical to what R8 (`be86c7d3…`) already shipped** — R8 was built from this
+same worktree one day before it was committed — so a machine upgraded from R8
+sees no change in any of these files.
+
+| Area | Change | Effect on an existing install |
+|---|---|---|
+| Service XML | `<serviceaccount><domain>NT AUTHORITY</domain><user>NetworkService</user>` replaces the v3 `<username>` + `<allowservicelogon>` block; `<delayedAutoStart>` removed; `<depend>` rendered per install | The installer stops → uninstalls → reinstalls the service on **every** install, so the account, plain Automatic start and dependency take effect on upgrade. Reverting is one line (`#define ServiceAccountMode "LocalSystem"`); the ACL scripts already grant `S-1-5-18` Full. |
+| ACL script | `grant_data_dir_acl.ps1` re-attaches inheritance (`icacls /T /C /Q /inheritance:e`) for `license`, `backups`, `data`, `installers` | Required on upgrade: files written by a LocalSystem-era install carry a *protected* DACL and stayed `PermissionError` for `S-1-5-20`. `config`, `logs`, `postgres` and the data root are still not re-ACLed. **No data path moved.** |
+| DB credentials | DSN gains `?connect_timeout=5`, still password-free (`app_user@127.0.0.1`, password substituted from `config\database.env` at start) | No credential, owner, database name or port change; `database.env` and `config\.env` stay read-only by contract. |
+| Data paths | None | `%ProgramData%\SupermarketPro` layout unchanged (`config`, `license`, `data`, `backups`, `logs`, `installers`, `postgres`). |
+
+Upgrade-test steps for the sandbox (install over an existing R8/pre-F-09 install, without uninstalling first):
+
+1. Install over the old build. Confirm `sc qc SupermarketProBackend` shows `SERVICE_START_NAME : NT AUTHORITY\NetworkService`, `START_TYPE : 2  AUTO_START` **without** `(DELAYED)`, and a `DEPENDENCIES` entry naming the PostgreSQL service.
+2. Confirm no restart loop: service Running; `/api/v1/health/live` 200 and `/api/v1/health/ready` 200 once PostgreSQL is up (503 while it is not — that is the new contract).
+3. Licensing after the upgrade (the inheritance repair): the Licence screen still shows the trial/licence state, and `license\trial.state` / `license\hmac.key` are writable by the service (no `PermissionError` in `backend.log`).
+4. Confirm `config\.env` and `config\database.env` are still read-only for the service (the service must not rewrite credentials).
+5. Confirm existing data is intact — products, sales, invoices, returns and sale snapshots — then run one sale and one return.
+6. Run `Collect-KlickPosDiagnostics.ps1` from the install folder: it should report both services and both health endpoints.
+
+### 7. Not verified (acceptance is the operator's Windows Sandbox run)
+
+* The installer was **not executed** on this PC, by instruction. No service was installed or started, and no upgrade was performed here.
+* Nothing was applied to any database: `alembic upgrade head` was not run anywhere, and the dev databases (`supermarket_pro` or any other) were not opened, read or modified.
+* No real PostgreSQL was involved; the DB-retry and readiness-503 paths are unit-tested and compiled into the payload, but were not exercised against a stopped or starting server.
+* No licence was issued or activated; neither the `prod-2026-11` nor the `test-2026` acceptance path was exercised end to end.
+* The full `tests/unit` tree (with its 22 known pre-existing failures) was not re-run; only the suites covering the changed files were.
+* The client's service-wait behaviour was verified by widget tests, not by watching a real cold boot on a till PC.
+* The one flaky launcher test was seen once under full-suite load (§5); it passed twice in isolation.
+* The build is unsigned; SmartScreen will still warn.
+
+
+## R10 — Purchase intelligence, bulk purchase, product transfer, purchase printing and the measured POS/dialog UX; rebuilt installer (2026-12-02)
+
+### 1. Deliverable
+
+| | |
+|---|---|
+| File | `D:\R5Isolation\build\KlickPOS-Setup.exe` |
+| Size | **529,915,429 bytes** (505.4 MiB) |
+| SHA-256 | **`50f2293ec7fa278fb596367510955fa4b1d83f039144652e7ea6b06fdfa2347a`** |
+| Signed | **No** — no certificate configured (`SUPERMARKET_SIGN_PFX` unset); SmartScreen will warn |
+| Version | **1.0.0** — unchanged (`pubspec.yaml` `1.0.0+1`, `constants.dart` `appVersion = '1.0.0'`, `setup.iss` `MyAppVersion "1.0.0"`, backend `0.1.0`); no bump was requested, so none was made (TASK 5) |
+| Evidence | `D:\R5Isolation\build\build_evidence.log`, line `2026-12-02 09:07:46  mode=PRODUCTION exit=0 duration_ms=41967 bytes=529915429 sha256=50f2293e…347a signed=false exe=…\KlickPOS-Setup.exe` |
+| Client bundle | 22 files / **136.1 MB**; `supermarket_pos.exe` 140,288 B, SHA-256 `b11dadb7…9773` (thin Flutter runner, byte-identical to R8/R9 — the app code is in `app\data\app.so`, **rebuilt 2026-12-02 09:05**, 12,665,744 B) |
+
+Supersedes R9 `45d9940a…e0ce` (529,628,810 bytes) — **+286,619 bytes**. Staging:
+**3,097 files / 654.8 MB**, `STAGING_OK`, boundary OK (506 first-party files), offline
+install smoke OK, **244 precompiled `.pyc`**, `PAYLOAD_OK` (also re-run standalone per
+TASK 6), `RELEASE_OK`. The full Flutter release build was re-run (no `-SkipFlutter`,
+because `lib/` changed): `FLUTTER_BUILD_OK` in **74.4 s**; the release pipeline then
+ran in **126.7 s** (75.6 s staging + gate + 41.97 s at the ISCC step), ≈**201 s** total.
+
+Payload count delta vs R9 (3,091 → 3,097 files, 241 → 244 `.pyc`) is exactly the three
+new migration modules compiled: 3 `.py` + 3 `.pyc`.
+
+> **One failed attempt, no artefact from it.** The first invocation was passed a
+> bash-escaped `D:\R5Isolation` (bash stripped the backslash, the script saw
+> `D:R5Isolation`) and stopped in `stage_payload.ps1`'s preflight
+> (`preflight: missing D:R5Isolation\tools\innosetup-7\license.txt`). The Flutter step
+> of that same run had already succeeded, so the pipeline was re-run with `-SkipFlutter`
+> (the bundle was seconds old and byte-identical); nothing else changed. Nothing was
+> installed or executed by either run.
+
+### 2. Changes reviewed (owner's, since the R9 build `c1d1e72`)
+
+5 commits, **146 files, +23,134 / −677**:
+
+| Commit | Content | Ships? |
+|---|---|---|
+| `7dc11ee` — compact responsive layouts | `lib/core/responsive/responsive.dart` (new), dialog/form sizing across ~60 dialogs, `app_nav_rail.dart` (compact rail), `settings_screen.dart`, 5 new responsive test files | Yes — client |
+| `7ee498f` — purchase intelligence + global dialog UX | `backend/app/services/purchases.py` (+444), `repositories/purchase.py` (+141), `schemas/purchase.py`, `api/v1/purchases.py` (**new** `GET /purchases/history`), `lib/core/dialog_keyboard.dart` (new), `lib/core/error_text.dart` (new), `lib/core/toast/app_toast.dart` (new), `lib/core/strings.dart` (+400), `purchase_history_dialog.dart` (new), `purchase_line_dialog.dart` (rewrite), `purchase_models.dart`, `purchase_multi_picker.dart`, `purchase_success_toast.dart`, 15 tests | Yes — backend + client |
+| `bdb5920` — bulk purchase + supplier management | `lib/features/purchases/bulk_purchase_dialog.dart` (new, 1,619 lines), `backend/app/models/supplier_ledger.py` (`advance` / `advance_cancel` legacy types), `services/purchases.py` (overpayment/advance posting), `api/v1/purchases.py`, printing labels for settlement status, 9 test files | Yes |
+| `260899c` — product Excel/CSV import-export | `backend/app/api/v1/inventory.py`, `schemas/catalog.py`, `schemas/export.py` (`ImportChange`), `services/base.py` (`atomic`), `services/catalog.py` (`_load_by_sku`, error report, cp1256/cp1252/UTF-16 decoding, column widths/instructions), `services/inventory.py`, 4 test files | Yes — backend |
+| `a6ee6c6` — purchase polish + POS settings | `backend/app/printing/*` (purchase documents: A4 + 80 mm templates, labels), `api/v1/print.py` (`purchase` → existing `purchase_view`), `services/print.py`, `product_transfer_dialog.dart` + `services/product_transfer.py` (+865), `api/v1/product_transfer.py`, `models/purchase.py` (`selling_price`, `affects_inventory`, `registers_payable`), `schemas/purchase.py`, `pos_settings_provider.dart`, 3 migrations, 14 test files | Yes |
+
+Counts: **21** backend `app/` files, **3** migrations, **13** backend test files, **76**
+`lib/` files, **31** Flutter test files, **2** `tool/` scripts. `git status` before this
+build: 2 modified (**mine**: this report and `command.txt`) and 3 untracked (`tatus`,
+`label_print_changes.txt`, `test/widget/goldens/product_form_render.png`) — none of the
+untracked files is staged.
+
+#### Risks checked
+
+| Item | Finding |
+|---|---|
+| New dependencies | **None.** `git diff c1d1e72..HEAD` is empty for `pubspec.yaml`, `pubspec.lock`, `pyproject.toml`, `requirements.lock.txt`, `requirements.txt` — nothing new in the offline wheelhouse (the staged offline install smoke passed from the staged runtime + staged wheelhouse). |
+| New Alembic migrations | **Three, all additive** (§3). |
+| New files that must ship | 3 migration modules and 12 new Dart files (`core/dialog_keyboard.dart`, `core/error_text.dart`, `core/responsive/responsive.dart`, `core/toast/app_toast.dart`, `features/products/product_transfer_dialog.dart`, `features/purchases/bulk_purchase_dialog.dart`, `purchase_history_dialog.dart`, `purchase_multi_picker.dart`, `purchase_success_toast.dart`, …). All verified present in the stage (first-party scan 506 = 500 + the 6 new migration files); no new backend module. |
+| New files that must NOT ship | The 3 untracked strays (`tatus`, `label_print_changes.txt`, the golden `product_form_render.png`) — `stage_payload.ps1` copies neither repo-root files nor `test/`, and `verify_payload.ps1` still lists `tatus` as a forbidden basename. |
+| Hard-coded paths / ports | **None in added lines** (grep over `+` lines of the backend and `lib/` for `C:\`, `D:\`, `/tmp`, `localhost:<port>`, `127.0.0.1`, embedded passwords/secrets/API keys: no hits). API port, DSN and `DATA_DIR` untouched. |
+| New env vars | **None.** `app/core/config.py` and `production.env.example` are unchanged; no new port or secret name. |
+| Licensing / data paths / auth / ACL / service files | **Untouched.** `app/licensing/*`, `app/core/acl.py`, `acl_state.py`, `secrets.py`, `core/postgres_provisioning.py`, `winsw/*`, `installer/*`, `setup.iss`, `customer_package.json` have **no diff** since R9; the staged service XML and ACL scripts are byte-identical to the R9 payload. The only auth-adjacent change is purchase printing reusing the existing `purchase_view` read scope — no new scope. |
+
+### 3. Migrations — three new additive revisions, single head
+
+**44 revisions, single head `b7d1c3e5f9a2`**, `bases: ['0001_initial']` — verified with
+`ScriptDirectory.get_heads()` (no database connection):
+
+| Revision | Change | Data-safety on a populated database |
+|---|---|---|
+| `c1f4a9d7b2e6` (0042) | `purchase_lines.selling_price` `NUMERIC(18,3)` **NULLABLE**, no default, no backfill | Additive; existing rows keep `NULL` ("no recorded selling price"); prices, stock and PMP never touched. |
+| `e2a7c4b9d183` (0043) | `purchase_lines.affects_inventory` `BOOLEAN NOT NULL DEFAULT TRUE` | Additive; PostgreSQL 11+ keeps the default as metadata (no table rewrite); every existing line keeps the old behaviour (stock posted). |
+| `b7d1c3e5f9a2` (0044) | `purchases.registers_payable` `BOOLEAN NOT NULL DEFAULT TRUE` | Additive; same fast-default path; every existing purchase keeps the old payable accounting; no supplier balance recalculated. |
+
+Each `downgrade()` drops **only** its own column; none has a data-destroying step.
+
+**Exercised on a throwaway database (TASK 2):** the three `upgrade()`/`downgrade()`
+functions were run in order against a scratch SQLite file in `%TEMP%` with both tables
+pre-created and **one existing row in each** — no PostgreSQL involved, the dev databases
+were not opened. All three upgraded; the pre-existing `purchase_lines` row read back
+`(id=1, qty='3.000', selling_price=NULL, affects_inventory=1)` and the pre-existing
+`purchases` row `(id=1, total='100.000', registers_payable=1)` — old rows keep their
+values and get the `TRUE` behaviour; all three downgraded, leaving
+`purchase_lines(id, qty)` and `purchases(id, total)`. `SCRATCH_MIGRATIONS_OK`.
+The full Alembic chain was **not** run on PostgreSQL (a scratch PostgreSQL is not
+provisioned here and the dev databases are off-limits), so the `alembic_version` bump
+itself is for the operator's sandbox run.
+
+### 4. Licence keys shipped
+
+Read from the **staged** tree (`stage\PRODUCTION\backend\app\licensing\`), identical to R9:
+
+```json
+{ "prod-2026-11": "E0vJEGv1pN6Nf5mHZYTyMTRkTIbPeTGiyW2+1UG2dIM=",
+  "test-2026":    "61mSoCP8q3mRcDlCdzFn/jBF/vOz5BgSsak4M5vqfqA=" }
+```
+
+`release_metadata.json` lists the matching fingerprints (`prod-2026-11` →
+`sha256:574cbf39…e3fd1`, `test-2026` → `sha256:f3769d40…039e`). The staging key
+`stg-2026-11` is **absent** from the stage (`verification_keys.staging.json`: "No such
+file or directory"; `customer_package.json` `exclude_paths` still names it).
+
+> **Warning — `test-2026` still ships.** Unchanged from R7–R9: it is a *published public
+> key id*, not a private file, and any activation code signed with its private half would
+> be accepted by an official install. The owner's decision stands; removing it is a code
+> **plus test** change (`test_license_staging_profile.py` asserts the production set is
+> exactly `{"prod-2026-11", "test-2026"}`) and would invalidate codes already issued
+> under that id.
+
+Confirmed absent from the whole stage: no top-level `license_manager/` (the owner-only
+`backend/tools/license_generator`), no `node_modules`, no `backend/tools`,
+`backend/tests` or `app/tools`, no `new_app_upload*`, no `tatus`, no
+`signing_keystore.json`, no `issuance_log.jsonl`, no `.env`/`secrets.env`/
+`database.env`/`pg_admin.env`, no `backups/`, `data/`, `logs/`, `*.log`, `*.sql`,
+`*.dump`, `*.db`, no `*.key/.pem/.pfx/.p12/.jks/.der/.crt`, and no `__pycache__` outside
+`backend/app` and `backend/migrations`. The only `license_manager.py` present is the
+first-party enforcement module `backend/app/licensing/license_manager.py` (ships by
+design), and the only `*.pem` is
+`python/Lib/site-packages/pip/_vendor/certifi/cacert.pem` inside the pinned CPython
+runtime (a public CA bundle, not key material). `Collect-KlickPosDiagnostics.ps1`,
+`installer_provision.py`, `installer_selfcheck.py`, `vendor/THIRD_PARTY_NOTICES.md` and
+`vendor/INSTALL_NOTES.txt` are present as designed.
+
+### 5. Tests run
+
+| Suite | Result |
+|---|---|
+| Backend installer suites (`test_password_special_characters`, `test_postgres_provisioning`, `test_release_provisioning`, `test_production_launcher`, `test_database_env_handoff`, `test_installer_acl`, `test_service_winsw`, `test_installer_credentials`, `test_installer_product_name`) | **239 passed, 1 skipped** (22.6 s). The graceful-shutdown flake did **not** appear this time. |
+| Backend suites covering the edited areas (25 files: purchases, payable/overpayment, paid amount, inventory opt-out, price history, print ×5, product import/export ×2, roundtrip, quick create, both migration tests, supplier manual debt/suppliers, POS sale ×2, PMP, permanent deletion, variants ×2) | **661 passed, 1 failed** (434 s). The failure is **load-only**: `test_supplier_manual_debt::test_paying_6500_after_manual_debt_reaches_zero` saw `items[1] == 'purchase'` instead of `'manual_debt'` — a tie between two entries written in the same second (SQLite `CURRENT_TIMESTAMP`), the race the test's own comment guards against with `sleep(1.05)`. The whole file passes alone: **20/20 in 16.3 s**, and neither the file nor the supplier-ledger repository/ordering code changed in this range — a flake under full-suite load, not a regression. |
+| `flutter analyze --no-pub` | exit 1 with **3 issues, the same 3 pre-existing `info`s** (`curly_braces_in_flow_control_structures`). `git blame` attributes the flagged lines to `9249379` (2026-11-29), which **is an ancestor of `c1d1e72`** — only their line numbers moved (`sale_detail_dialog.dart:59-60`, `settings_screen.dart:1352-1353/1355-1356`). No error, no warning. |
+| `flutter test --no-pub` (whole suite, because `lib/core/*` changed) | **3,448 passed, 2 failed, 2 skipped** in 8 m 38 s. The 2 failures are in the owner's new work, not mine (§8). |
+| `build_flutter.ps1` (inside the pipeline) | `FLUTTER_BUILD_OK` — 22 files / 136.1 MB, 74.4 s |
+| `stage_payload.ps1` (inside the pipeline) | `STAGING_OK` — 3,097 files / 654.8 MB, boundary OK (506 first-party), offline install smoke OK, 244 `.pyc` in 2.6 s |
+| `verify_payload.ps1 -StageDir D:\R5Isolation\stage\PRODUCTION -Mode PRODUCTION` (re-run standalone, TASK 6) | **`PAYLOAD_OK`**, exit 0 |
+| `build_release.ps1 -IsolationRoot D:\R5Isolation -Mode Production` | **`RELEASE_OK`** in 126.7 s (41.97 s at ISCC); `Get-FileHash` independently reproduces `50f2293e…347a` and 529,915,429 bytes |
+
+**No failure is caused by my edits** — my only two edited files are this report and
+`command.txt`, neither of which is compiled, analyzed or shipped.
+
+### 6. Upgrade safety — no service/ACL/DSN/path change, three additive migrations only
+
+Direct answer: **the service definition is unchanged** relative to R9 `45d9940a…`.
+`installer/`, `new_app/backend/winsw/`, `app/core/acl.py`, `acl_state.py`,
+`secrets.py`, `core/postgres_provisioning.py`, `setup.iss` and `customer_package.json`
+all have **no diff** since the R9 build commit, and the staged copies are the ones R9
+shipped (`SupermarketProBackend.xml` `476d6f3f…0a33`, `grant_data_dir_acl.ps1`
+`a4c75b58…9bb`, `render_service_xml.ps1` `46e45960…c9c9`).
+
+What an existing install **does** see on upgrade:
+
+| Area | Change | Effect on an existing install |
+|---|---|---|
+| Service XML | None | Account (NetworkService), start type, dependency and DSN handling identical to R9. |
+| ACL script | None | Same inheritance repair as R8/R9. |
+| DB credentials / DSN / port | None | `config\database.env` and `config\.env` handling untouched. |
+| Data paths | None | `%ProgramData%\SupermarketPro` layout unchanged; nothing moved, no client data migration. |
+| **Database schema** | **3 additive columns** (0042/0043/0044) | Applied by the normal `alembic upgrade head` at service start; instant on PostgreSQL (fast defaults), no backfill, no rewrite of purchases, stock, PMP or supplier balances. Old rows behave exactly as before (`affects_inventory = TRUE`, `registers_payable = TRUE`, `selling_price = NULL`). |
+
+Upgrade-test steps for the sandbox (install over an existing R9 install, without
+uninstalling):
+
+1. Confirm the service still runs as `NT AUTHORITY\NetworkService`, `AUTO_START`, with the
+   PostgreSQL dependency (`sc qc SupermarketProBackend`), and stays Running (no restart loop).
+2. After the first start, `alembic_version` should be `b7d1c3e5f9a2`; `purchase_lines`
+   should have `selling_price` (NULL on old rows) and `affects_inventory` (TRUE on old
+   rows); `purchases` should have `registers_payable` (TRUE on old rows).
+3. Open an **old** purchase: it must still show its paid/remaining amounts and its
+   supplier ledger must be untouched (no payable booked twice, no balance change).
+4. `/api/v1/health/live` and `/api/v1/health/ready` 200; the Licence screen still shows
+   the trial/licence state.
+5. Existing products, sales, invoices, returns and sale snapshots intact; then record one
+   sale and one return.
+6. New-behaviour smoke: a purchase line with `affects_inventory = false` (no stock
+   movement), a receipt carrying a recorded selling price (base price rewritten **once**),
+   a purchase printed on 80 mm and A4, and `GET /purchases/history?product_id=…` for a
+   product that already has purchases.
+
+### 7. Not verified (acceptance is the operator's Windows Sandbox run)
+
+* The installer was **not executed** on this PC, by instruction: no service installed or
+  started, no upgrade performed, nothing written to `%ProgramData%`.
+* No database was touched: no `alembic upgrade head` against PostgreSQL, and the dev
+  databases (`supermarket_pro` or any other) were not opened. The three migrations were
+  exercised only on a throwaway SQLite file with two pre-created tables.
+* No licence was issued or activated; neither `prod-2026-11` nor `test-2026` was used.
+* The full backend `tests/unit` tree (and its known pre-existing failures) was not run as a
+  whole; only the 34 suites covering the changed files were.
+* The Flutter suite is **not green**: 2 failures remain (§8); the backend suite has 1
+  load-only flake (§5).
+* The new purchase/bulk-purchase/transfer/printing screens were not driven by hand on a
+  real till; they are covered by widget tests only.
+* The build is unsigned; SmartScreen will still warn.
+
+### 8. The two failing Flutter tests (in the owner's new code — reported, not fixed)
+
+Neither is caused by my edits (I edited no source file), so per TASK 4 they were
+**reported, not changed**:
+
+1. `test/unit/localization_audit_test.dart` — *"the scope is imported from the one shared
+   module"* (`lib\core\keyboard.dart must import the shared contract`). The test scans the
+   raw text of every `lib/` file that contains `DialogKeyboardScope`, and
+   `lib\core\keyboard.dart` mentions it **only in a doc comment** (line 71: "Dialogs use
+   the same rule inside [DialogKeyboardScope]…") — no functional problem; either reword
+   the comment without the type name, or make the audit match code rather than prose.
+2. `test/widget/product_form_scan_test.dart` — *"a scan replaces the barcode and never
+   touches the other filled fields"* (`Expected: '444555666'`, `Actual: '111'`, line 582):
+   after Name/Price/Quantity/Barcode are typed, a wedge scan no longer replaces the
+   barcode field. The same file's other capture tests (scan into Name, into Price, a
+   partial digit run, scan on Stock after close) pass. The behaviour comes from
+   `product_form_dialog.dart`, which changed in this range; the test file is unchanged.
+
+
+## R10 addendum — the two failing Flutter tests fixed, installer rebuilt (2026-12-02)
+
+This addendum **supersedes §1, §5 and §8 of R10 above**: the two failures are
+gone, the source changed, and the installer was rebuilt. Everything else in R10
+(changes reviewed, migrations, licence keys, upgrade safety) still holds.
+
+### 1. Deliverable (supersedes R10 §1)
+
+| | |
+|---|---|
+| File | `D:\R5Isolation\build\KlickPOS-Setup.exe` |
+| Size | **529,915,685 bytes** (505.4 MiB) |
+| SHA-256 | **`9a17321d23ac6dce45e9e94a07cf2f84ced7bc7d5fde8554a99889faac5644d3`** |
+| Signed | **No** — no certificate configured; SmartScreen will warn |
+| Version | **1.0.0** — unchanged |
+| Evidence | `build_evidence.log`, line `2026-12-02 09:30:01  mode=PRODUCTION exit=0 duration_ms=43652 bytes=529915685 sha256=9a17321d…44d3 signed=false` |
+| Client bundle | 22 files / 136.1 MB; `app\data\app.so` rebuilt 2026-12-02 09:28 by the full Flutter release build (65.0 s, no `-SkipFlutter`) |
+
+Supersedes the R10 build `50f2293e…347a` (529,915,429 bytes) — **+256 bytes**.
+Staging again 3,097 files / 654.8 MB, boundary OK (506 first-party), 244 `.pyc`,
+`PAYLOAD_OK` (re-run standalone: exit 0), `RELEASE_OK` in 188.5 s (43.65 s at
+ISCC). `Get-FileHash` independently reproduces the digest and the size. Licence
+keys are byte-identical to R10 (`prod-2026-11`, `test-2026`);
+`verification_keys.staging.json` is still absent from the stage.
+
+### 2. What was found and changed (two files, both mine)
+
+**No installer, ACL, service, DSN, data-path or database file was touched.** No
+test needed one.
+
+| File | Change |
+|---|---|
+| `new_app/lib/features/products/product_form_dialog.dart` | `_handleScan`: a scan that arrives **while the caret is in the barcode input** now replaces that field's content instead of being registered as a secondary barcode (with the 50-character column limit as the guard, see below). A scan from any other field keeps the documented multi-barcode rule. |
+| `new_app/test/unit/localization_audit_test.dart` | New `_codeOnly()` helper: the "scope is imported from the one shared module" assertion now scans **code only** — whole-line `//` / `///` comments and `/* … */` blocks are stripped (including code that continues after `*/`). Trailing comments on code lines are deliberately kept, which is stricter, never looser. |
+
+**(1) The scan test was not a regression.** A throwaway `git worktree` at
+`c1d1e72` (the R9 build source, `build/r10-baseline`, removed afterwards) fails
+**the same test on the same assertion** (`product_form_scan_test.dart:582`,
+`Expected '444555666'`, `Actual '111'`). The cause is a contract conflict, not a
+code change: the test (last touched in `768f6b3`) expects a scan to replace a
+typed main barcode; `_registerBarcode` — introduced in `9249379`, an ancestor of
+`c1d1e72` — documents "an existing main barcode is never replaced by a scan" and
+files the code into a secondary input. `product_barcodes_test.dart` pins that
+rule (`a different scan fills the first secondary input and the main barcode is
+left untouched`, `a new scan is appended and the main barcode is never
+replaced`).
+
+The fix splits the two intents by where the operator's caret is: the burst was
+typed into the barcode field itself and the gateway rolled that field back to
+its pre-run snapshot, so a scan there is what the operator means for that field
+and it replaces the typed value; a scan taken while another field has the caret
+keeps the multi-barcode rule. One guard was required by an existing test:
+`product_barcodes_test.dart::an over-long barcode is refused with visible
+feedback` types 60 characters into the main field and scans, expecting the scan
+to become a secondary so the over-long value stays visible. The replacement is
+therefore limited to a current value the form would accept as a barcode
+(≤ 50 characters, the same column limit `_validate` enforces); an over-long
+draft is never swallowed.
+
+**(2) The audit check is comment-aware, not weakened.** `lib/core/keyboard.dart`
+mentions `DialogKeyboardScope` only in a doc comment, so the raw text scan
+demanded an import the file does not need. Filtering comments keeps the
+guarantee that matters — a file that *uses* the scope in code must import
+`core/dialog_keyboard.dart`, and a comment can neither satisfy nor trigger it —
+while a doc comment may still link to the type.
+
+### 3. Tests run
+
+| Suite | Result |
+|---|---|
+| `product_form_scan_test`, `product_barcodes_test`, `product_form_keyboard_navigation_test`, `product_form_enter_test`, `product_form_pricing_test`, `purchase_quick_add_test`, `localization_audit_test`, `localization_parity_test`, `localization_coverage_test` | **89 passed, 0 failed** (54 s, exit 0) — the previously failing scan test and the audit test both pass, and the multi-barcode / over-long / navigation / enter / pricing suites are green. |
+| `flutter analyze --no-pub` | exit 1 with the **same 3 pre-existing `info`s** (`sale_detail_dialog.dart:60`, `settings_screen.dart:1353/1356`); no error, no warning, nothing new from these edits. |
+| `build_flutter.ps1` (no `-SkipFlutter`) | `FLUTTER_BUILD_OK` — 22 files / 136.1 MB, 65.0 s |
+| `stage_payload.ps1` + `verify_payload.ps1` | `STAGING_OK` (3,097 files / 654.8 MB, 244 `.pyc`) then `PAYLOAD_OK`; standalone re-run also `PAYLOAD_OK`, exit 0 |
+| `build_release.ps1 -IsolationRoot D:\R5Isolation -Mode Production` | **`RELEASE_OK`** in 188.5 s |
+
+The **whole** Flutter suite was not re-run for this addendum (the change is one
+handler in one dialog plus one audit test, and every suite covering them was
+run); R10 §5 records the full-suite run and its 3,448 passes.
+
+### 4. Unchanged by this addendum
+
+Three additive migrations only (`b7d1c3e5f9a2`, single head, data-safe — R10 §3),
+the same licence key ids incl. the **`test-2026` warning** (R10 §4), and no
+service XML / ACL / DSN / data-path change (R10 §6). The upgrade-test steps in
+R10 §6 stand unchanged.
+
+### 5. Not verified
+
+* The installer was **not executed**; no service installed or started, no upgrade
+  performed, no database opened, no licence activated.
+* The corrected scan behaviour is covered by widget tests only — it was not tried
+  with a physical scanner on a French Windows till.
+* The two fixed files are **uncommitted** (`git status`: `product_form_dialog.dart`,
+  `localization_audit_test.dart`, this report, `command.txt`). The build packages
+  the working tree, so the installer contains them.
+
+
+## R10 final verification — full suites, payload security review, installer digest (2026-12-02)
+
+Verification only: **nothing was rebuilt, no source file, installer script, ACL
+script, service definition, DSN, licensing file or database configuration was
+changed, and nothing was committed or pushed.**
+
+### 1. Installer integrity (Task 4)
+
+| Check | Result |
+|---|---|
+| Path exists | `D:\R5Isolation\build\KlickPOS-Setup.exe` — present |
+| Size | **529,915,685 bytes** |
+| SHA-256 (independently recomputed with `Get-FileHash`) | **`9a17321d23ac6dce45e9e94a07cf2f84ced7bc7d5fde8554a99889faac5644d3`** |
+| Matches the recorded digest | **Yes** — identical to the addendum build and to the `build_evidence.log` line `2026-12-02 09:30:01 … bytes=529915685 sha256=9a17321d…44d3` |
+| Last write | 2026-12-02 09:30:01 (the addendum build; not touched since) |
+| Version / signing | 1.0.0 / **unsigned** (no `SUPERMARKET_SIGN_PFX`) |
+
+No rebuild was performed: no source change was required by this review, and the
+digest still matches.
+
+### 2. Full Flutter verification (Task 1)
+
+`cd new_app && flutter test --no-pub` — the **whole** suite, not a selection:
+
+| | |
+|---|---|
+| Passed | **3,450** |
+| Failed | **0** |
+| Skipped | **2** |
+| Result | `All tests passed!`, exit **0**, 10 m 23 s |
+
+The two skips are environment guards, both by design:
+
+1. `test/unit/endpoint_discovery_test.dart` — *`readLocalBackendBaseUrl` is null when neither candidate exists*: skipped because this host already has a backend descriptor file ("ordering is covered by `readEndpointBaseUrlFrom` tests").
+2. `test/widget/purchase_line_live_api_test.dart` — *LIVE: selecting product 21001 fills 180 / 250 and shows +70 (28%)*: skipped because `PURCHASE_INTEL_API` / `PURCHASE_INTEL_TOKEN` are unset (it needs a live backend).
+
+**Every previously failing test now passes**, and the named suites are green inside
+this run:
+
+| Suite | Status |
+|---|---|
+| `test/widget/product_form_scan_test.dart` (barcode scan capture, pass-through, rollback, divergence, stale gap) | pass — incl. *a scan replaces the barcode and never touches the other filled fields* |
+| `test/widget/product_barcodes_test.dart` (multi-barcode: first fills main, further unique codes become secondaries, repeats ignored, over-long refused) | pass |
+| `test/widget/product_form_keyboard_navigation_test.dart` (Up/Down field order, scan during navigation) | pass |
+| `test/widget/product_form_enter_test.dart`, `product_form_pricing_test.dart` | pass |
+| `test/unit/localization_audit_test.dart`, `localization_parity_test.dart`, `localization_coverage_test.dart` | pass — incl. *the scope is imported from the one shared module* |
+
+`flutter analyze --no-pub`: exit 1 with **exactly 3 issues, all `info`**, all
+pre-existing — `curly_braces_in_flow_control_structures` at
+`sale_detail_dialog.dart:60` and `settings_screen.dart:1353` / `1356`. `git blame`
+attributes those lines to `9249379` (2026-11-29), an ancestor of the R9 build
+commit `c1d1e72`; only their line numbers moved. **No warning, no error, and no
+new issue from the R10 work or the R10 addendum fixes.**
+
+### 3. Backend verification (Task 2)
+
+| | |
+|---|---|
+| Command | `pytest -q` over the 21 relevant unit modules + `tests/integration/test_migrations.py` |
+| Result | **530 passed, 0 failed, 84 skipped**, exit **0**, 9 m 27 s |
+
+Covered: supplier manual debt and ledger ordering (`test_supplier_manual_debt`,
+`test_suppliers`), purchase workflows (`test_purchases`,
+`test_purchase_inventory_opt_out`, `test_purchase_paid_amount`,
+`test_purchase_units_endpoints`, `test_purchase_price_history`), supplier
+overpayment / advance (`test_purchase_payable_and_overpayment`), purchase history
+(`test_purchase_price_history`), product transfer / import-export
+(`test_product_import_export`, `test_product_import_export_advanced`,
+`test_product_purchase_quick_create`), purchase printing (`test_print_purchase`,
+`test_print_export`, `test_print_labels`, `test_print_endpoint_thermal_receipt`,
+`test_print_modes_endpoint`), migrations (`test_migration_purchase_line_price`,
+`test_migration_purchase_line_affects_inventory`), plus `test_inventory_pmp` and
+`test_pos_sale`.
+
+The 84 skips are all in `tests/integration/test_migrations.py`, every one for the
+same reason: *"PostgreSQL test database (supermarket_pro_test) not available"*.
+So the Alembic chain was **not** executed against PostgreSQL in this pass either
+(the dev databases were not opened); the three new migrations remain verified by
+inspection and by the scratch-SQLite exercise in R10 §3.
+
+#### The SQLite same-second ordering flake — root cause, not dismissed
+
+The flake did **not** reproduce in this run (0 failures). It was investigated
+rather than left at "passes in isolation":
+
+* `SupplierLedgerEntry.entry_date` is `DateTime(timezone=True)` with
+  `server_default=func.now()`; the primary key is `uuid.uuid4` (`UUIDMixin`);
+  `SupplierLedgerEntryRepository.history_for_supplier` orders by
+  **`entry_date DESC, id DESC`**.
+* On **PostgreSQL**, `now()` is a microsecond-resolution transaction timestamp, so
+  two entries essentially never tie — **the production ordering is sound.**
+* On **SQLite** (the unit-test harness), `func.now()` compiles to
+  `CURRENT_TIMESTAMP`, which is **second-precision**. Two entries written inside
+  the same wall-clock second therefore have **equal `entry_date`**, and the
+  tie-break `id DESC` sorts a *random UUIDv4* — arbitrary relative order.
+* The failing assertion `items[1] == 'manual_debt'` compares the seeded
+  `purchase` entry with the posted `manual_debt` entry, which the test creates
+  **back to back with no pause**; its `time.sleep(1.05)` separates only the
+  payment. When the two fall in the same second the order is decided by the UUID,
+  which is why the outcome moves with timing/load instead of being deterministic.
+* **Demonstrated**, not just argued: a scratch SQLite table (in `%TEMP%`, no
+  project database) with `ORDER BY entry_date DESC, id DESC`, inserting
+  `purchase` (uuid `ffffffff…`) then `manual_debt` (uuid `00000000…`) in the same
+  second returns **`purchase` first** — exactly the observed
+  `'purchase' == 'manual_debt'` failure.
+
+Remedy options, **not applied** (they change a business/DB rule or a test, and
+need the owner's approval):
+
+1. **Test-only:** put the existing 1.05 s pause between `_seed_balance` and
+   `_add_debt` in `test_paying_6500_after_manual_debt_reaches_zero`, so the
+   second-precision harness has distinct stamps.
+2. **Product-side:** a deterministic tie-break that reflects insertion order (a
+   monotonic sequence column, or a higher-resolution creation stamp) instead of
+   the random UUID. Production PostgreSQL does not need this.
+
+Impact: this is a **test-harness ordering artefact on SQLite**. No amount,
+balance or ledger sum depends on it, and the running `balance_after` shown by the
+API is computed with the same ordering (`entry_date ASC, id ASC`), so a display
+sequence and its balances remain internally consistent.
+
+### 4. Release security review of the staged payload (Task 3)
+
+Staged tree: `D:\R5Isolation\stage\PRODUCTION` — 3,097 files in
+`staging-manifest.json` (3,098 on disk including the manifest; every file hashed
+by `stage_payload.ps1`, re-verified standalone by `verify_payload.ps1`: `PAYLOAD_OK`).
+
+| Check | Finding |
+|---|---|
+| Licence keys | `backend/app/licensing/verification_keys.json` ships **`prod-2026-11`** and **`test-2026`**; `release_metadata.json` carries their SHA-256 fingerprints (`574cbf39…e3fd1`, `f3769d40…039e`). Both values decode to **exactly 32 bytes** — Ed25519 **public** keys, per the file's own format contract. |
+| Are they secrets? | **No — they are intentionally distributable *identifiers* (public verification keys).** The private halves are not in the repository or the payload (`verification_keys.README.md`: "The private half stays with the owner/Generator. It is never placed in…"). `verification_keys.staging.json` / `stg-2026-11` is **absent** from the stage. |
+| Risk that remains | `test-2026` is a **published trust anchor**: any activation code signed with its private half will be accepted by an official install. Removing or rotating it is a licensing decision (code + tests + already-issued codes) and was **not** touched. |
+| Private keys / certificates | No `BEGIN … PRIVATE KEY` marker anywhere in the stage; no `*.key`, `*.pfx`, `*.p12`, `*.jks`, `*.der`, `*.crt`; the only `*.pem` is `python/Lib/site-packages/pip/_vendor/certifi/cacert.pem` (a public CA bundle inside the pinned CPython runtime). |
+| Secrets / credentials / env files | No `.env`, `secrets.env`, `database.env` or `pg_admin.env` anywhere; no `secrets.env`/`database.env` under `config\` (created at runtime). `backend/app/core/secrets.py` is code + documentation only — a line-by-line check finds **no literal credential** (only `secrets.token_urlsafe(48)` generation and `<64 URL-safe chars>` placeholders). |
+| Development tools / test-only files | No `tests/`, `tools/`, `backend/tools`, `license_generator`, `node_modules`, `.venv`, `.git`, `.dart_tool`, `__pycache__` outside `backend/app` + `backend/migrations`. The 48-wheel offline wheelhouse is **runtime only** — no `pytest`, `black`, `ruff`, `mypy`, `isort`, `coverage` or `faker`. No `*.dart`, `*.map`, `*.pdb`, app `*.zip`, `*.sql`, `*.dump`, `*.db`, `*.log`, `tatus`. |
+| Bytecode | 244 first-party `.pyc` (precompiled by the shipped 3.13 interpreter, required by F-03/QW-02); the rest is the CPython runtime's own stdlib bytecode inside `backend/python/`. |
+| Executables present | `app/supermarket_pos.exe`, `SupermarketProBackend.exe` (WinSW), `backend/python/python.exe` / `pythonw.exe`, CPython venv launchers, pip's `distlib` bootstrap exes, the tcl `nmake` helper, and the two vendor installers `postgresql-18.6-5-windows-x64.exe` + `vc_redist.x64.exe`. All expected. |
+| Unexpected files | One placeholder: `app/data/flutter_assets/assets/docshots/.gitkeep` (2 bytes). Otherwise only expected content: `assets/brand/klick_pos_logo.svg`, the two IBM Plex Sans Arabic fonts, `vendor/postgres-licences/*`, `vendor/THIRD_PARTY_NOTICES.md`, `vendor/INSTALL_NOTES.txt`, `vendor/innosetup-license.txt`, `Collect-KlickPosDiagnostics.ps1`, `backend/installer_provision.py`, `backend/installer_selfcheck.py`. The only `*.whl` outside `wheelhouse/` is pip's bundled `ensurepip` bootstrap. |
+
+No licensing behaviour was modified.
+
+### 5. Working tree preserved (Task 5)
+
+`git status` before and after this verification (unchanged by it):
+
+```
+ M BUILD_RELEASE_REPORT.md
+ M command.txt
+ M new_app/lib/features/products/product_form_dialog.dart
+ M new_app/test/unit/localization_audit_test.dart
+?? label_print_changes.txt
+?? new_app/test/widget/goldens/product_form_render.png
+?? tatus
+```
+
+No `git reset`, `git clean`, commit, push, checkout or stash was run; the
+baseline investigation used a separate throwaway `git worktree` (removed). No
+installer/ACL/service/DSN/licensing/database configuration was modified. No real
+customer database or production credential was accessed: the migration
+integration tests skipped themselves (PostgreSQL test DB unavailable), and the
+only database touched was a scratch SQLite file in `%TEMP%`.
+
+### 6. Remaining blockers and readiness
+
+**Blockers / open items**
+
+1. **Unsigned installer** — no `SUPERMARKET_SIGN_PFX`, so SmartScreen will warn the client.
+2. **No installation, upgrade, service start, licence activation or physical-scanner test was performed** — acceptance is entirely the operator's Windows Sandbox run.
+3. **Alembic chain not exercised on PostgreSQL** — 84 PostgreSQL-gated integration tests skipped; the three new migrations are additive and data-safe by inspection + scratch SQLite, but the real `alembic upgrade head` is unproven until the sandbox.
+4. **`test-2026` remains a shipped trust anchor** — owner's licensing decision, unchanged.
+5. **Same-second ledger ordering tie on SQLite** (test-harness only; production PostgreSQL is microsecond-precision) — remedy proposed above, not applied.
+6. **Uncommitted work** — the two R10 addendum fixes and these report sections are working-tree only; the installer was built from that tree.
+
+**Verdict**
+
+* **Ready for Windows Sandbox acceptance testing: yes.** The installer exists with the recorded digest, the payload passes the forbidden-file gate, and the complete Flutter suite (3,450 passed / 0 failed) plus the 530-passing backend selection are green.
+* **Ready for customer distribution: no.** It is unsigned, no install/upgrade/service/licence/scanner acceptance has been performed on Windows, the PostgreSQL migration path is unverified, and the `test-2026` trust-anchor decision is still open. Nothing in this section claims those steps succeeded — they were not performed.
+## R11 — Rebuild with the barcode-scan and localization-audit fixes (2026-12-02, 12:41)
+
+Requested as "a new installer that includes the two fixes made after `50f2293e…`".
+Reviewed, tested, rebuilt and re-gated. **No installer script, ACL script, service
+definition, DSN, credential handling, data path, migration or licensing file was
+modified**; the only two source changes are the owner's (already in the tree).
+
+### 1. Deliverable
+
+| | |
+|---|---|
+| File | `D:\R5Isolation\build\KlickPOS-Setup.exe` |
+| Size | **529,915,740 bytes** (505.4 MiB) |
+| SHA-256 | **`EFC0BB5B5BB694C72E9004BE04E6634EB8E62217E6E2232569107A01353154A8`** |
+| Signed | **No** — no `SUPERMARKET_SIGN_PFX`; SmartScreen will warn |
+| Version | **1.0.0** — unchanged (`pubspec.yaml` `1.0.0+1`, `constants.dart` `1.0.0`, `setup.iss` `1.0.0`, backend `0.1.0`). No bump was requested; the question is still open (see §7) |
+| Evidence | `build_evidence.log`: `2026-12-02 12:41:55  mode=PRODUCTION exit=0 duration_ms=39577 bytes=529915740 sha256=efc0bb5b…54a8 signed=false` |
+| Build | `build_release.ps1 -IsolationRoot D:\R5Isolation -Mode Production`, **no `-SkipFlutter`** → `RELEASE_OK` in 137.1 s (24.3 s Flutter, 64.1 s staging, 39.6 s ISCC) |
+| Client bundle | 22 files / 136.1 MB; runner `supermarket_pos.exe` 140,288 B `b11dadb7…9773`; app code in `app\data\app.so`, 12,665,744 B, **09:28** |
+
+Digests differ from both previous builds as required: `50f2293e…347a`
+(529,915,429 B) and `9a17321d…44d3` (529,915,685 B) → this one is **+311 B** and
+**+55 B** respectively (Inno-compiled image; the staged first-party content is
+identical).
+
+### 2. What changed since the `50f2293e…` build — and where the fixes already were
+
+`git status` (4 modified, 3 untracked, nothing staged), `git log` (HEAD
+`c3ca716`, 2026-12-02 12:15), `git diff --stat`:
+
+| Change | Ships? |
+|---|---|
+| `new_app/lib/features/products/product_form_dialog.dart` — `_handleScan`: a scan that arrives while the caret is in the barcode field replaces that field (≤ 50 chars, the `_validate` column limit) instead of opening a secondary barcode; a scan from any other field keeps the multi-barcode rule | **Yes — client AOT** |
+| `new_app/test/unit/localization_audit_test.dart` — `_codeOnly()` strips comments before the "scope is imported from the one shared module" scan | No (test-only) |
+| `c3ca716` — `new_app/license_manager/*` only (Dockerfile.render, its dockerignore, `render_startup_check.py`, 2 tests) | **No — owner-only Render service** |
+| `BUILD_RELEASE_REPORT.md`, `command.txt` | No |
+
+**Important, stated plainly:** the addendum build `9a17321d…` (09:30 today) already
+contained both fixes — its `app.so` was compiled at **09:28**, after
+`product_form_dialog.dart` (09:25). `git log` since then adds only `c3ca716`,
+which touches no shipped tree (`stage_payload.ps1` stages `backend/app`,
+`backend/{migrations,winsw,...}`, the Flutter release folder, the CPython runtime
+and the wheelhouse — never `new_app/license_manager`). So this R11 build ships
+**byte-identical first-party content to `9a17321d…`**; it is a fresh, re-verified
+artefact with its own digest, not a different payload. The Flutter step therefore
+found nothing to recompile (24.3 s, `app.so` mtime unchanged at 09:28): `find
+new_app/lib -newer app.so` returns **nothing**, which is the proof that the
+shipped AOT snapshot is the one built from the fixed source.
+
+Untracked strays (`tatus`, `label_print_changes.txt`,
+`test/widget/goldens/product_form_render.png`) remain unshipped: the stage copies
+neither repo-root files nor `test/`, and `verify_payload.ps1` still lists `tatus`
+as a forbidden basename.
+
+#### Risks checked
+
+| Item | Finding |
+|---|---|
+| New dependencies | **None** — `pubspec.yaml`/`pubspec.lock`/`requirements*.txt`/`pyproject.toml` have no diff at all in this range |
+| New Alembic migrations | **None** (§4) |
+| New files that must ship | **None** — the two fixes are edits to existing files |
+| New files that must not ship | `new_app/license_manager/*` from `c3ca716` — verified **ABSENT** from the stage |
+| Hard-coded paths / ports / env vars / secrets | None in the added lines (grep of `+` lines for `C:\`, `D:\`, `/tmp`, `localhost`, `127.0.0.1`, `password`, `secret`, `api_key`: no hits) |
+| Licensing / auth / ACL / service / data paths | Untouched (§5, §6) |
+
+### 3. Tests
+
+| Suite | Result |
+|---|---|
+| `flutter test --no-pub` (**whole suite**) | **3,450 passed, 0 failed, 2 skipped**, exit **0**, 10 m 29 s |
+| — `test/widget/product_form_scan_test.dart` → *a scan replaces the barcode and never touches the other filled fields* | **pass** (the R10 failure) |
+| — `test/unit/localization_audit_test.dart` → *the scope is imported from the one shared module* | **pass** (the R10 failure) |
+| — the 2 skips | environment guards by design: `endpoint_discovery_test` (a backend descriptor exists on this host) and `purchase_line_live_api_test` (`PURCHASE_INTEL_API` unset) |
+| `flutter analyze --no-pub` | exit 1, **exactly the 3 known pre-existing `info`s** (`curly_braces_in_flow_control_structures` at `sale_detail_dialog.dart:60`, `settings_screen.dart:1353`, `:1356`); no error, no warning |
+| Installer backend suites: `test_password_special_characters`, `test_postgres_provisioning`, `test_release_provisioning`, `test_production_launcher`, `test_database_env_handoff`, `test_installer_acl`, `test_service_winsw`, `test_installer_credentials`, `test_installer_product_name` (+ `test_license_staging_profile`) | **260 passed, 1 skipped**, exit 0, 14.0 s |
+| `new_app/license_manager` tests from `c3ca716` (`test_render_startup_diagnostics`, `test_docker_render_secret_files`) | **18 passed**, exit 0 |
+| `stage_payload.ps1` | `STAGING_OK` — 3,097 files / 654.8 MB, boundary OK (506 first-party), offline smoke OK, 244 `.pyc` (same as R10) |
+| `verify_payload.ps1` (inside the pipeline **and** standalone against `D:\R5Isolation\stage\PRODUCTION`) | **`PAYLOAD_OK`**, exit 0 both times |
+| `build_release.ps1 … -Mode Production` | **`RELEASE_OK`**; `Get-FileHash` independently reproduces `EFC0BB5B…54A8` / 529,915,740 B |
+
+No failure was caused by recent edits; the whole suite is green, so there is no
+pre-existing/recent split to report this time.
+
+### 4. Migrations
+
+**Unchanged: 44 revisions, single head `b7d1c3e5f9a2`**, base `0001_initial`
+(`ScriptDirectory.get_heads()`, no database connection). No migration was added or
+edited since R10, so the R10 §3 data-safety review stands verbatim
+(`c1f4a9d7b2e6`, `e2a7c4b9d183`, `b7d1c3e5f9a2` — additive, fast defaults, no
+backfill). No scratch database of any kind was needed or opened for this build; the
+dev PostgreSQL was not contacted.
+
+### 5. Licence keys shipped
+
+Read from the **newly staged** tree (`D:\R5Isolation\stage\PRODUCTION\backend\app\licensing\`):
+
+```json
+{ "prod-2026-11": "E0vJEGv1pN6Nf5mHZYTyMTRkTIbPeTGiyW2+1UG2dIM=",
+  "test-2026":    "61mSoCP8q3mRcDlCdzFn/jBF/vOz5BgSsak4M5vqfqA=" }
+```
+
+`release_metadata.json` fingerprints: `prod-2026-11` → `sha256:574cbf39…e3fd1`,
+`test-2026` → `sha256:f3769d40…039e`. Identical to R9/R10 (Ed25519 **public**
+keys, 32 bytes each; `backend/app/licensing/license_manager.py` is the first-party
+enforcement module and ships by design).
+
+> **Warning, unchanged: `test-2026` is still present in `verification_keys.json`
+> and `release_metadata.json`.** It is a published trust anchor: any activation
+> code signed with its private half is accepted by an official install. Removing
+> it is a code **plus test** change (`test_license_staging_profile.py` pins the
+> production set to exactly these two ids) and would invalidate already-issued
+> codes. Not touched.
+
+`verification_keys.staging.json` is present in the source tree but the stage log
+confirms `[stage] excluded from customer payload: app/licensing/verification_keys.staging.json`;
+it is **not** in the payload.
+
+Payload gate result on the new stage — all absent: owner `license_manager/`
+service, `node_modules`, `.env`/`secrets.env`/`database.env`/`pg_admin.env`,
+`*.key/.p12/.pfx/.jks/.der/.crt`, `backups/`, `logs/`, `data/`, `*.log`, `*.dump`,
+`*.db`, `tatus`, `new_app_upload*`. (The only `*.pem` is pip's vendored
+`cacert.pem` inside the pinned CPython runtime, as in R10.)
+
+### 6. Upgrade safety
+
+**Nothing that affects an existing install changed since R10.** The staged copies
+hash identically to the ones R10 shipped:
+
+| File | SHA-256 (new stage) | Same as R10 |
+|---|---|---|
+| `backend\winsw\SupermarketProBackend.xml` | `476D6F3FE0B1455EFFAC3044D61FD7C8F8890B5F794D67C7FAA52E9A90D40A33` | yes |
+| `backend\winsw\grant_data_dir_acl.ps1` | `A4C75B586AE8FC299E4217E37229C99986A87756A07D7AB02A82370547E9B9BB` | yes |
+| `backend\winsw\render_service_xml.ps1` | `46E45960009CE20E72F865EB3580F1FD98401EDD2C5D0EA461820B67C531C9C9` | yes |
+
+Service account/start type, ACL repair, DSN, `config\*.env` handling, ports
+(8000/5432), `%ProgramData%\SupermarketPro` layout and `alembic_version` are all
+unchanged; no new migration means the upgrade applies **no** schema step beyond
+what R10 already applied. The R10 §6 upgrade-test steps stand as written; for a
+till already on R10 only steps **1, 4, 5** (service identity, health endpoints,
+data intact) plus a scan-regression check are needed — the barcode behaviour is
+the only observable change:
+
+* On an R10 install, open Add Product, type a partial barcode into the Barcode
+   field, then scan: the scanned code must **replace** the typed value (no
+   secondary barcode row). Scan while the caret is in Name/Price: it must still
+   become a secondary barcode or fill an empty main field, per the multi-barcode
+   rule.
+
+### 7. Not verified / open
+
+* The installer was **not executed** on this PC and nothing was installed: no
+  service, no upgrade, no `%ProgramData%` write, no licence activation.
+* No database was opened or migrated; the dev PostgreSQL and `.env`/backups were
+  not read or touched.
+* The barcode fix is covered by widget tests only — not tried with a physical
+  scanner on a French Windows till.
+* Unsigned: SmartScreen will warn; no certificate is configured.
+* **Version: still 1.0.0.** A bump needs the owner's decision (three places plus
+  the backend version); not made, as none was requested.
+* The two fixed files and this section are **uncommitted** — the installer
+  packages the working tree, so it contains them.
+
+## R12 — Rebuild with the activation-request QR and QR-image import work (2026-12-03, 14:19)
+
+Requested as "a NEW installer build" after more edits (last build R11 `EFC0BB5B…`).
+Reviewed the changes since R11, ran the suites, re-gated and rebuilt. **No installer
+script, ACL script, service definition, DSN, credential handling, data path, migration
+or licensing verification file was modified.** The only file I touched is one test
+baseline, already reported below.
+
+### 1. Deliverable
+
+| | |
+|---|---|
+| File | `D:\R5Isolation\build\KlickPOS-Setup.exe` |
+| Size | **532,521,182 bytes** (507.9 MB / 507.85 MiB) |
+| SHA-256 | **`83e2388b5a8c0c245088a8084e0691adff188b31fc4ac30311e4e0b9744f877b`** |
+| Signed | **No** — no `SUPERMARKET_SIGN_PFX`; SmartScreen will warn |
+| Version | **1.0.0** — unchanged (`pubspec.yaml` `1.0.0+1`, `constants.dart` `1.0.0`, `setup.iss` `1.0.0`, backend `0.1.0`). Not bumped, as instructed, because the version question was not answered — say the word and it becomes R13 with your value |
+| Evidence | `D:\R5Isolation\build\build_evidence.log`: `2026-12-03 14:19:10  mode=PRODUCTION exit=0 duration_ms=42649 bytes=532521182 sha256=83e2388b…877b signed=false` |
+| Build | `build_release.ps1 -IsolationRoot D:\R5Isolation -Mode Production`, **no `-SkipFlutter`** → `RELEASE_OK` in 231.6 s (Flutter 102.2 s, staging 76.9 s, ISCC 42.6 s) |
+| Gate | `verify_payload.ps1` → `PAYLOAD_OK`: 3,097 files / 665.0 MB / PRODUCTION / sha256-verified manifest; first-party bytecode 244 `.pyc` |
+| Client bundle | 22 files / 146.3 MB; runner `supermarket_pos.exe` 140,288 B `b11dadb7…9773` (unchanged); `app\data\app.so` **15,664,016 B, 14:17 today** (was 12,665,744 B → +2,998,272 B: the new QR code really is in the AOT snapshot) |
+
+Digest differs from R11 as required: `EFC0BB5B5BB694C72E9004BE04E6634EB8E62217E6E2232569107A01353154A8`
+(529,915,740 B) → this one is **+2,605,442 B** and a different SHA-256.
+
+### 2. What changed since R11 (`c3ca716`)
+
+`git log c3ca716..HEAD`: `b20229d` (Render secret-file symlinks), `9622658` (QR
+sharing for activation requests), `2ec83b6` (activation code in the License Manager),
+`6447d74` (isolated KlickPOS licensing test instance). Working tree on top: the
+uncommitted QR-image-import work.
+
+| Change | Ships? |
+|---|---|
+| `lib/features/licensing/activation_panel.dart`, `request_code_qr.dart`, `request_code_qr_dialog.dart`, `activation_qr_import.dart` (untracked), `lib/core/strings.dart` (+24 keys ×3 locales) | **Yes — client AOT** |
+| `lib/main.dart`, `lib/core/test_instance.dart`, `lib/features/auth/credential_storage.dart`, `lib/features/devices/device_identity.dart` (isolated test instance: `--server-url` / `--isolated-test-instance`, prefs + secure-storage key namespaces) | **Yes — client AOT**; no effect on a normal launch (empty defaults) |
+| `lib/features/products/product_form_dialog.dart` — a scan delivered with the caret in the barcode field now replaces that field (≤ 50 chars) instead of opening a secondary barcode | **Yes — client AOT** |
+| `pubspec.yaml` / `pubspec.lock` — `qr 3.0.2`, `zxing_lib 1.1.4`, `image 4.13.1` (+`charset` transitive); `file_picker` was already shipped | **Yes** — pure-Dart, resolved in `pubspec.lock`, all present in the local pub cache (`flutter pub get` offline-capable) |
+| `license_manager/service/secrets.py` (Render Secret File symlinks, target must stay inside the secret dir), `dashboard/*` (`qrcode` npm dep, `ActivationCodeQr`), `docs/render-staging.md`, LM tests | **No** — owner-only service, not in the payload |
+| `backend/tests/integration/test_isolated_test_instance.py`, `new_app/tool/run_isolated_test_instance.ps1`, `lib` test files, `test/helpers/*`, goldens PNG | **No** — `tests/`/`test/` and repo tooling are excluded |
+| `BUILD_RELEASE_REPORT.md`, `command.txt`, `label_print_changes.txt`, `tatus` | No |
+
+**Not changed since R11:** `installer/`, `new_app/backend/app/`, `migrations/`,
+`requirements.lock.txt`, `pyproject.toml`, `winsw/`, `app/core/acl.py`,
+`acl_state.py`, `postgres_provisioning.py`, `secrets.py` (backend),
+`installer_provision.py`, `installer_selfcheck.py`, `new_app/windows/`, assets.
+
+### 3. Risks checked
+
+* **New Flutter dependencies** — pure Dart, no native toolchain, no Windows runner change
+  (`git diff` for `windows/` and `assets/` is empty). Locked in `pubspec.lock`; cached
+  locally, so the release build needed no network for them.
+* **No network in the QR code** — the import decodes locally (`image` + `zxing_lib`) and the
+  request QR is drawn locally (`qr`); no `http`/`dio` import in those modules.
+* **New migrations** — **none**. 44 revisions, **single head `b7d1c3e5f9a2`** (same head
+  R11 shipped, same three latest revisions `c1f4a9d7b2e6`, `e2a7c4b9d183`,
+  `b7d1c3e5f9a2`). The upgrade therefore executes **no** new schema step and is
+  data-safe: nothing was added to or edited in `migrations/versions/`.
+* **Hard-coded paths / env vars / ports** — none added. The only new runtime arguments
+  are `--server-url` and `--isolated-test-instance`, parsed from the launch arguments,
+  never persisted, and `--server-url` accepts loopback `http` only.
+* **Licensing / data paths / auth / ACL / service files** — untouched (empty diff).
+
+### 4. Tests run
+
+| Suite | Result |
+|---|---|
+| `flutter analyze --no-pub` | **3 issues** — the three known pre-existing `curly_braces_in_flow_control_structures` infos (`sale_detail_dialog.dart:60`, `settings_screen.dart:1353`, `:1356`) |
+| `flutter test` (full) | **3511 passed, 2 skipped, 1 failed** — the single failure is `test/unit/localization_parity_test.dart` ("key count matches the Phase 17 baseline": expected 1802, actual 1826 = the 24 new QR strings × 3 locales). **Caused by the new strings, not a product bug**; I bumped the pinned baseline to 1826 and re-ran that file + `localization_audit_test.dart`: **11 passed**. Final arithmetic: 3512 passed, 2 skipped, 0 failed |
+| Installer suites (`test_password_special_characters`, `test_postgres_provisioning`, `test_release_provisioning`, `test_production_launcher`, `test_database_env_handoff`, `test_installer_acl`, `test_service_winsw`, `test_installer_credentials`, `test_installer_product_name`) | **239 passed, 1 skipped** |
+| Backend `pytest tests` (full) | **4178 passed, 1817 skipped, 17 failed** (32:58) — **all pre-existing**: backend `app/` and `migrations/` are byte-identical to R11. Failures are the known settings/receipt/discovery/trial-upload/supplier families; the known flaky `test_failed_transaction_rolls_back` passed this run |
+| License Manager `pytest tests` | **391 passed, 12 skipped** |
+| Dashboard `vitest run` | **110 passed** (13 files) |
+
+I modified exactly one file: `new_app/test/unit/localization_parity_test.dart`
+(baseline 1802 → 1826 + comment). Test-only, no shipped code.
+
+### 5. Licensing keys shipped
+
+`app/licensing/verification_keys.json` and `release_metadata.json` still ship **both**
+`prod-2026-11` and `test-2026` (unchanged from R11).
+
+> **Warning — `test-2026` still ships.** Any code signed with the private half of that
+> test key activates a customer install. The private half is not in this repository or its
+> history, but the key is an unnecessary trust anchor: remove it before commercial
+> shipment (R10/R11 carry the same warning).
+
+Payload exclusions verified on the staged tree: 0 `node_modules`, 0 `.env`/`secrets.env`/
+`database.env`, 0 staging key files, 0 zips, 0 `logs/`/`backups/`; the only
+`license_manager` match is the customer module `backend/app/licensing/license_manager.py`
+(expected), and the only `*.pem` is pip's vendored `cacert.pem` under `backend/python/`
+(public CA bundle). `license_manager/`, `node_modules`, private keys and staging files are
+outside the payload.
+
+### 6. Upgrade safety
+
+**No upgrade-affecting change**: the service XML, ACL scripts, data paths, DB credential
+handling and migrations are identical to R11. A normal upgrade over surviving data
+behaves exactly as R11 (same DB identity, same `LICENSE_STATE_DIR`, same trial/licence
+state). The only customer-visible additions are Flutter UI features
+(activation-request QR, QR-image import) and the barcode-scan fix.
+
+### 7. Could not verify
+
+Not run on this PC, by instruction: the installer itself, and acceptance in
+Windows Sandbox. Not exercised: a phone-camera scan of the on-screen request QR
+or of the saved PNG, and a scan of the License Manager dashboard QR against a
+real till. Code-signing remains absent (unsigned installer). The 17 backend
+failures were not individually re-triaged against R11 — they are implied
+pre-existing because the backend source is unchanged. Nothing was staged,
+committed or pushed.
+
+---
+
+## Appendix R12 — PostgreSQL auto-recovery hardening (manual-test readiness)
+
+Date: 2026-12-04. Branch `main`, nothing staged/committed/pushed, no installer
+built, no real Windows service stopped/started/reconfigured, no `.env` or
+database touched.
+
+### 1. What changed
+
+* `new_app/backend/app/core/db_recovery.py` — rewritten watchdog:
+  numeric SCM states only (French Windows safe), `QueryServiceStatusEx` with
+  `dwWin32ExitCode` / `dwServiceSpecificExitCode`, bounded waits for
+  START/STOP/CONTINUE/PAUSE\_PENDING driven by the wait hint, a distinct
+  `start_timeout` and `running_not_ready` state, all SCM calls off the event
+  loop with a 5 s hard timeout, single-flight attempts, 5/10 min budget with
+  growing cooldown, terminal `failed`/`disabled` states, and a
+  `last_outage` record (state, exit codes, attempts, outcome, duration).
+* Ownership proof before any SCM write: configured service name + registry
+  `ImagePath` `-D` data dir + `postgresql.conf` port; mismatch ⇒ `unmanaged`.
+* Dev-lab guard: watchdog outside production only when `APP_ENV=development`,
+  `DEV_RECOVERY_LAB=1` **and** `PG_SERVICE_NAME` are in the process
+  environment, the name starts with `klickpos-lab-`, and `PORT != 8000`.
+  A loud `dev_recovery_lab_mode` warning names the service.
+* `installer/installer_selfcheck.py` — recovery ACE ownership proof now also
+  compares the instance port (`--pg-port`); `installer/setup.iss` passes it.
+* `new_app/lib/network/api_client.dart` — one shared `RetryScheduler`
+  (max 2 concurrent, jittered ±25 % backoff, hard cap 3) replaces per-request
+  retry timers; one job owns a request's retries, so a failed retry cannot
+  spawn another. Mutations and protected paths still never retried.
+* `new_app/lib/core/crash_log.dart` + `main.dart` — release fallback logs the
+  original error and stack to `%LOCALAPPDATA%\KlickPos\logs\flutter_errors.log`
+  (512 KB rotation) instead of only showing the friendly panel.
+* `tools/dev_recovery_lab.ps1` — elevated-only Setup/Teardown/Status/Stop/Kill
+  for a throwaway `klickpos-lab-pg` on 55432 with one `(A;;LCRP;;;<SID>)` ACE;
+  hard-coded refusals for any other name, port 5432/8000, or paths outside
+  `%TEMP%\klickpos_recovery_lab`.
+* `docs/RECOVERY_MANUAL_TEST.md` — the scenario-by-scenario manual test plan.
+* Tests added: SCM pending/timeout/exit-code states, ownership mismatches,
+  outage payload, dev-lab guard (including `.env`-only refusal), retry
+  scheduler/backoff, crash log, lab-script contracts, real Win32
+  `StartServiceW` against a nonexistent service (1060 → `NOT_FOUND`).
+
+### 2. Results actually observed
+
+| Suite | Result |
+|---|---|
+| Backend recovery/installer/lab tests (6 files) | **97 passed** |
+| Backend full `tests/unit` | **4243 passed, 14 failed, 1647 skipped** (26:41) |
+| Flutter full `flutter test --no-pub` | **3542 passed, 2 skipped, exit 0** (10:06) |
+| `flutter analyze --no-pub` | 3 pre-existing `curly_braces_in_flow_control_structures` infos |
+
+The 14 backend failures are outside this change and reproduce individually:
+`test_settings_receipt_print_mode.py` (fixture gets
+`UnauthorizedError: Missing authentication token`),
+`test_phase16_devices.py::test_discovery_is_off_by_default`
+(`DISCOVERY_PORT 8000 != PORT 54870` from the test environment), and
+`test_supplier_manual_debt.py` (ledger ordering `purchase` vs
+`manual_debt`). None of those paths import or exercise the recovery code.
+They were not re-triaged against an untouched checkout, so they are reported
+as pre-existing/environmental rather than proven unrelated.
+
+### 3. Not verified (explicit)
+
+* `setup.iss` / Inno Setup was **not compiled** — ISCC.exe is absent on this
+  PC. The Pascal edits and the installer's own ownership gate are unexecuted.
+* No real service was stopped, started or re-permissioned:
+  `StartServiceW` succeeded only in unit fakes; the real ctypes path was
+  exercised against a service name that does not exist (1060).
+* `tools/dev_recovery_lab.ps1` was **not run** (creates a service, needs
+  elevation). Only its static safety contracts are tested.
+* The `(A;;LCRP;;;S-1-5-20)` ACE was never applied to anything; the
+  installer's grant/verify path is tested with a fake `sc.exe`.
+* START\_PENDING / STOP\_PENDING timing, stale `postmaster.pid` recovery, real
+  service exit codes and the NetworkService account behaviour are **not**
+  observed on a live SCM.
+* The POS mid-sale outage was not executed on a running till; duplicate-sale
+  safety rests on the existing `client_request_id` reuse (code-inspected and
+  covered by its own existing tests), not on a new end-to-end test.
+* No page was rendered or clicked: the 3 s banner timing and the
+  refresh-once-per-recovery hook are code-reviewed, not visually measured.
+
+---
+
+## R13 — Recovery-watchdog findings fixed, RBAC seed for the lab, installer actually compiled (2026-12-05)
+
+First build in which `installer/setup.iss` (with the pg-recovery ACE grant/remove
+and `PG_SERVICE_NAME` write) was compiled by Inno Setup 7. Version bumped
+1.0.0 to **1.0.1** (`installer/setup.iss` `MyAppVersion`, `new_app/pubspec.yaml`
+`1.0.1+2`); backend `APP_VERSION` stays `0.1.0` as before.
+
+### 1. Deliverable
+
+| Item | Value |
+|---|---|
+| File | `D:\R5Isolation\build\KlickPOS-Setup.exe` |
+| Size | 532,601,504 bytes (507.9 MiB) |
+| SHA-256 | `158041fc443238ddb785cf116e00cc1ed928cf1ac17ba99541d7781ebdcc2f02` |
+| Version | 1.0.1 (FileVersion and ProductVersion) |
+| Mode | PRODUCTION |
+| Signature | **UNSIGNED** — no certificate configured (SmartScreen will warn) |
+| Build command | `installer\build_release.ps1 -IsolationRoot D:\R5Isolation -Mode Production` |
+| Pipeline duration | 264.2 s (Flutter build + stage + gate + ISCC 40.6 s) |
+| Staged payload | 3,099 files, 697,483,899 bytes (665.2 MiB), 245 first-party `.pyc` |
+| Evidence | `D:\R5Isolation\build\build_evidence.log` (last line, `exit=0`) |
+
+Previous R12 artefact was `83e2388b…877b`; the digest differs as required.
+
+### 2. What changed since R12 (working tree, nothing committed)
+
+* `new_app/backend/app/core/db_recovery.py` (new file; R13 edits below).
+* `new_app/backend/app/core/rbac_bootstrap.py` — CLI now takes `--apply`
+  (seed then audit); no flag stays a read-only audit. `users` still unreachable.
+* `installer/setup.iss` — **compile fix**: the uninstall routine declared a
+  local `AppRoot`, which duplicates the unit-level `function AppRoot`; ISCC
+  aborted with `Error on line 1606 … Duplicate identifier 'AppRoot'`. The
+  locals are now `UninstallRoot` (no behaviour change). Everything else in the
+  R12 recovery-ACE work is unchanged.
+* `installer/verify_payload.ps1` — `docs` added to the forbidden first-party
+  path segments next to `tools` (see section 5).
+* `tools/dev_recovery_lab.ps1` — Setup now seeds the RBAC catalog (see section 3).
+* `docs/RECOVERY_MANUAL_TEST.md` — seed step plus the new `/health` field contract.
+* `new_app/pubspec.yaml` — `1.0.1+2`.
+* Tests extended: `test_db_recovery.py`, `test_rbac_bootstrap.py`,
+  `test_recovery_lab_script.py`.
+
+No new runtime dependency, no new migration (Alembic head is still
+`b7d1c3e5f9a2`, 44 revisions), no change to `requirements.lock.txt`.
+
+### 3. Findings from the manual lab run — fixed
+
+**(1) `recovery.attempts` and `last_outage.attempts` disagreed (1 vs 0).**
+The outage record read `limiter.attempts` *after* `limiter.reset()`, so it
+always froze at 0. `attempts` is now an outage-local counter incremented where
+`StartServiceW` is actually issued, and the contract is documented in the
+module docstring, the `RecoverySnapshot` docstring and the manual test:
+
+| Field | Meaning | After a successful recovery |
+|---|---|---|
+| `recovery.attempts` | starts issued for the **current** outage | `0` |
+| `last_outage.attempts` | starts the **last closed** outage consumed | keeps the count |
+
+**(2) `win32_exit_code` / SCM state were sampled after recovery (running / 0),
+so a forced kill recorded no cause.** The record now carries two groups:
+`detected_scm_state`, `detected_scm_state_name`, `detected_win32_exit_code`,
+`detected_service_exit_code` (captured at the first stable sample of the
+outage; a `STOP_PENDING` first sample is refined to the real `STOPPED` answer,
+but never after the watchdog's own start) and `final_scm_state`,
+`final_scm_state_name`, `final_win32_exit_code`, `final_service_exit_code`
+(the state when the record closed). A recovered crash therefore still reports
+e.g. `detected_win32_exit_code: 1066` next to `final_scm_state: 4`.
+
+**(3) The lab database had a migrated schema but an empty RBAC catalog**, so
+`islem` (admin) logged in and every page answered "not authorized".
+`python -m app.core.rbac_bootstrap --apply` now runs at the end of
+`tools\dev_recovery_lab.ps1 -Action Setup` (and is printed by `-DryRun`). It
+writes only `roles` / `permissions` / `role_permissions`; no PIN can be reset
+by re-running Setup. The manual test documents it as step 6.
+
+Tests added for all three: outage field split, STOP_PENDING refinement,
+per-outage vs last-outage counters, `--apply` vs read-only CLI, lab-script
+seed command.
+
+### 4. Checks actually executed
+
+| Check | Result |
+|---|---|
+| Installer/recovery backend suites (13 files) | **356 passed, 1 skipped** |
+| (includes `test_db_recovery`, `test_rbac_bootstrap`, `test_recovery_lab_script`) | — |
+| Flutter `flutter test --no-pub` | **3542 passed, 2 skipped, exit 0** |
+| `flutter analyze --no-pub` | 3 pre-existing `curly_braces_in_flow_control_structures` infos |
+| PowerShell 5.1 parse (`dev_recovery_lab.ps1`, `verify_payload.ps1`) | OK; lab script still pure ASCII, no BOM |
+| `verify_payload.ps1` on the real stage | `PAYLOAD_OK` (3,099 files, 665.2 MB) |
+| `verify_payload.ps1` with a planted `docs\RECOVERY_MANUAL_TEST.md` | `PAYLOAD_FAILED: forbidden directory 'docs'` (exit 1); the file was removed afterwards |
+| ISCC compile | success, 40.6 s |
+
+No new failure appeared. The known pre-existing failures
+(`test_settings_receipt_print_mode.py`, `test_phase16_devices.py::test_discovery_is_off_by_default`,
+`test_supplier_manual_debt.py`, flaky graceful shutdown) were not re-run as a
+full suite this round; none of them lives in the targeted suites above.
+
+### 5. Licensing — key ids that ship
+
+`backend/app/licensing/verification_keys.json` and
+`release_metadata.json` (both inside the payload):
+
+* `prod-2026-11` — production verification key (intended).
+* **`test-2026` — STILL PRESENT in both files.**
+
+> **WARNING:** `test-2026` is a published *test* trust anchor. Any licence
+> signed with that test key would validate on a customer install. It must be
+> removed from `verification_keys.json` **and** `release_metadata.json` (and
+> the corresponding test issuance disabled) before the first paying customer
+> ships. This build still contains it.
+
+Not in the payload: `verification_keys.staging.json` (excluded by
+`customer_package.json`), `new_app/license_manager/` (owner tool),
+`signing_keystore.json`, `issuance_log.jsonl`, `tools/`, `docs/`, `.env`,
+`*.key` / `*.pem` / `*.pfx`, `node_modules/`, `backups/`, `logs/`, tests.
+(`backend/app/licensing/license_manager.py` is the runtime module and must
+ship; the standalone License Manager tool does not.)
+
+### 6. Upgrade safety for an existing install
+
+An upgrade over R12 changes exactly one security-relevant thing:
+
+* **one** ACE `(A;;LCRP;;;S-1-5-20)` on **our** service
+  `postgresql-supermarketpro-18` only, added after the self-check proves
+  ownership (name + `ImagePath` `-D` data dir + port). No other service, file
+  or database ACL is touched.
+* `PG_SERVICE_NAME=postgresql-supermarketpro-18` is (re)written into
+  `backend\.env` **only** when the install owns that service; a reused
+  (foreign) PostgreSQL leaves `.env` and every DACL untouched and the
+  installer logs `pg-recovery-acl skipped (externally managed PostgreSQL…)`.
+* uninstall removes exactly `(A;;LCRP;;;S-1-5-20)` from that service by
+  rebuilding the SDDL without it — never a wholesale restore — so entries an
+  administrator added later survive.
+* migrations: none new (`b7d1c3e5f9a2` unchanged), so a 1.0.0 database opens
+  as is; data dir and backups untouched.
+
+### 7. Sandbox test steps (VM with the R12 build already installed)
+
+1. Baseline: `sc.exe sdshow postgresql-supermarketpro-18` (compare by SID —
+   never parse localized text).
+2. Fresh install of `KlickPOS-Setup.exe` 1.0.1 on a clean VM; confirm the app
+   opens, `sc.exe sdshow` shows `(A;;LCRP;;;S-1-5-20)`, and
+   `Get-Service postgresql-supermarketpro-18` reports Running.
+3. Install 1.0.1 over an existing 1.0.0 install; confirm the same single ACE
+   (no duplicate), `backend\.env` still has `PG_SERVICE_NAME`, data preserved,
+   and `GET /api/v1/health` reports `recovery.state: healthy`.
+4. `Stop-Service postgresql-supermarketpro-18 -Force` while the backend runs as
+   NetworkService (check `(Get-CimInstance Win32_Service -Filter
+   "Name='SupermarketProBackend'").StartName`); then `/health` must go
+   `degraded` then `recovering` then `healthy`, with
+   `last_outage.outcome: recovered`, `last_outage.attempts: 1`,
+   `recovery.attempts: 0`.
+5. Kill `postgres.exe` (Task Manager, or `Stop-Process` on its PID). Expect the
+   same recovery, with `last_outage.detected_win32_exit_code` non-zero
+   (1066 / `ERROR_SERVICE_SPECIFIC_ERROR` typical) and
+   `last_outage.final_scm_state: 4`.
+6. Confirm the ACE by SID: `sc.exe sdshow postgresql-supermarketpro-18`
+   contains `(A;;LCRP;;;S-1-5-20)`.
+7. Uninstall; confirm the ACE is gone (the SID string no longer appears) while
+   entries added manually afterwards remain, and the data dir/backups survive.
+8. Reuse mode: install on a VM where PostgreSQL is a foreign server; confirm
+   that server's `sdshow` is unchanged, the log says `pg-recovery-acl skipped`,
+   and `/health` reports `recovery.state: unmanaged` with no start attempts.
+9. Repeat step 4 during a running sale: the sale fails with the localized
+   "database unavailable" message, the cart survives, and pressing Pay after
+   the strip turns green commits exactly one sale (`client_request_id`).
+
+### 8. Not verified (explicit)
+
+* No installer was executed and no real service was stopped, started or
+  re-permissioned while producing this build; the ACE code path is
+  compile-verified and unit-tested only.
+* The NetworkService (`S-1-5-20`) identity was not exercised end-to-end; the
+  manual lab used the interactive user's SID by design.
+* The `/health` field changes were verified by unit tests, not by repeating the
+  lab outage on this build.
+* `test-2026` is still shipped (section 5) — a release blocker for real
+  customers.
+* The installer is unsigned; SmartScreen will warn.
+* The full backend suite (4243 tests) was not re-run; only the 13 installer /
+  recovery files listed in section 4.

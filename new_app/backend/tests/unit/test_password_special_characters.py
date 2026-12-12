@@ -316,6 +316,23 @@ def test_database_env_round_trip_then_url(password, tmp_path):
     assert make_url(url).password == password
 
 
+def test_driver_qualified_database_url_still_receives_the_password():
+    """Regression (Phase 4 audit): a SQLAlchemy-suffixed URL is PostgreSQL.
+
+    The assembler used to return ``None`` for ``postgresql+psycopg2://``, so
+    the launcher reported ``unusable`` and started without a password.
+    """
+    from run_production import _database_url_with_password
+
+    url = _database_url_with_password(
+        "postgresql+psycopg2://app_user@127.0.0.1:5432/supermarket_pro",
+        "p@ss:word",
+    )
+    assert url is not None
+    assert url.startswith("postgresql+psycopg2://")
+    assert make_url(url).password == "p@ss:word"
+
+
 def test_database_env_rejects_surrounding_whitespace_instead_of_trimming(
     tmp_path,
 ):

@@ -13,7 +13,7 @@ customers or sales.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
@@ -294,9 +294,13 @@ def test_negative_amounts_are_rejected(client, admin_headers):
 
 
 def test_amount_above_money_max_is_rejected(client, admin_headers):
+    # The bound is the NUMERIC(18,3) ceiling (15 integer digits).  A
+    # 13-digit figure such as 9,999,999,999,999.999 is a valid zakat amount
+    # (see the large-manual-nisab regression below); only a value that
+    # cannot fit the column is refused.
     payload = dict(
         COMPLETE_PAYLOAD,
-        collectible_receivables="9999999999999.999",
+        collectible_receivables="1000000000000000.000",
     )
     resp = client.post("/api/v1/zakat/calculate", json=payload, headers=admin_headers)
     assert resp.status_code == 422, resp.text
@@ -558,3 +562,283 @@ def test_save_and_payment_do_not_touch_products_or_customers(
     )
     db.expire_all()
     assert counts() == before
+
+
+
+
+# ── nisab threshold: below / equal / above (regression) ──────────────────
+
+
+def _boundary_payload(cash: str) -> dict:
+    """Net = imported stock 2,000 + ``cash`` (no liabilities deducted)."""
+    return dict(
+        COMPLETE_PAYLOAD,
+        cash_items=[{"label": "Caisse", "amount": cash}],
+        collectible_receivables="0",
+        liability_items=[],
+    )
+
+
+def _posted(client: TestClient, headers: dict, payload: dict) -> dict:
+    resp = client.post("/api/v1/zakat/calculate", json=payload, headers=headers)
+    assert resp.status_code == 200, resp.text
+    return resp.json()["result"]
+
+
+def test_below_nisab_is_a_successful_calculation(client, admin_headers):
+    """Below the nisab the endpoint answers 200 with a zero amount due."""
+    # 2,000 stock + 2,292,999.999 cash = 2,294,999.999 < 2,295,000 nisab
+    result = _posted(client, admin_headers, _boundary_payload("2292999.999"))
+    assert Decimal(result["net_zakatable"]) == Decimal("2294999.999")
+    assert Decimal(result["nisab_amount"]) == Decimal("2295000.000")
+    assert result["reaches_nisab"] is False
+    assert Decimal(result["zakat_due"]) == Decimal("0.000")
+    assert "BELOW_NISAB" in result["eligibility_reasons"]
+    assert any(w["code"] == "BELOW_NISAB" for w in result["warnings"])
+
+
+def test_wealth_equal_to_nisab_reaches_the_threshold(client, admin_headers):
+    result = _posted(client, admin_headers, _boundary_payload("2293000"))
+    assert Decimal(result["net_zakatable"]) == Decimal("2295000.000")
+    assert result["reaches_nisab"] is True
+    assert "BELOW_NISAB" not in result["eligibility_reasons"]
+    assert Decimal(result["zakat_due"]) == Decimal("57375.000")
+
+
+def test_wealth_above_nisab_keeps_the_2_5_percent_formula(client, admin_headers):
+    result = _posted(client, admin_headers, _boundary_payload("2293000.001"))
+    assert result["reaches_nisab"] is True
+    assert Decimal(result["zakat_due"]) == Decimal("57375.000")
+
+
+def test_below_nisab_with_incomplete_hawl_is_zero(client, admin_headers):
+    payload = dict(
+        _boundary_payload("1000"),
+        hawl_start_date=(TODAY - timedelta(days=30)).isoformat(),
+    )
+    result = _posted(client, admin_headers, payload)
+    assert result["reaches_nisab"] is False
+    assert result["hawl_completed"] is False
+    assert Decimal(result["zakat_due"]) == Decimal("0.000")
+    assert set(result["eligibility_reasons"]) == {"BELOW_NISAB", "HAWL_INCOMPLETE"}
+
+
+def test_above_nisab_with_incomplete_hawl_is_zero(client, admin_headers):
+    payload = dict(
+        _boundary_payload("2293000.001"),
+        hawl_start_date=(TODAY - timedelta(days=30)).isoformat(),
+    )
+    result = _posted(client, admin_headers, payload)
+    assert result["reaches_nisab"] is True
+    assert result["hawl_completed"] is False
+    assert Decimal(result["zakat_due"]) == Decimal("0.000")
+    assert result["eligibility_reasons"] == ["HAWL_INCOMPLETE"]
+
+
+def test_above_nisab_with_complete_hawl_pays_2_5_percent(client, admin_headers):
+    result = _posted(client, admin_headers, _boundary_payload("2293000.001"))
+    assert result["hawl_completed"] is True
+    assert Decimal(result["zakat_due"]) == Decimal("57375.000")
+    assert result["eligibility_reasons"] == []
+
+
+def test_provisional_below_nisab_has_no_provisional_due(client, admin_headers):
+    payload = _boundary_payload("1000")
+    payload.pop("hawl_start_date")
+    result = _posted(client, admin_headers, payload)
+    assert result["status"] == "provisional"
+    assert result["zakat_due"] is None
+    assert Decimal(result["provisional_zakat_due"]) == Decimal("0.000")
+    assert "BELOW_NISAB" in result["eligibility_reasons"]
+
+
+# ── large manual nisab: 2,000,000,000,000 DA (regression) ─────────────────
+#
+# The reported defect: a manual nisab of 2,000,000,000,000 DA was refused
+# with 422 VALIDATION_ERROR ("Input should be less than or equal to
+# 999999999999.999") because the request bound was the 12-digit
+# sale/expense ceiling while the snapshot columns are NUMERIC(18,3).  The
+# value never reached the engine, so the operator saw a generic
+# "validation error" instead of the below-nisab outcome.
+
+LARGE_NISAB = "2000000000000"
+LARGE_WEALTH = "1180219231958.400"
+
+
+def _large_payload(nisab: str, wealth: str) -> dict:
+    """Net = ``wealth`` only (inventory override, no cash, no debts)."""
+    payload = dict(COMPLETE_PAYLOAD)
+    payload.pop("gold_price_per_gram", None)
+    payload.update(
+        nisab_override=nisab,
+        inventory_basis="override",
+        inventory_override_value=wealth,
+        inventory_override_reason="stocktake",
+        use_imported_inventory=False,
+        cash_provided=True,
+        cash_items=[],
+        collectible_receivables="0",
+        liability_items=[],
+    )
+    return payload
+
+
+def test_large_manual_nisab_is_accepted(client, admin_headers):
+    """1,180,219,231,958.4 below a 2,000,000,000,000 manual nisab."""
+    resp = client.post(
+        "/api/v1/zakat/calculate",
+        json=_large_payload(LARGE_NISAB, LARGE_WEALTH),
+        headers=admin_headers,
+    )
+    assert resp.status_code == 200, resp.text
+    result = resp.json()["result"]
+    assert Decimal(result["nisab_amount"]) == Decimal("2000000000000.000")
+    assert result["nisab_source"] == "manual"
+    assert Decimal(result["net_zakatable"]) == Decimal("1180219231958.400")
+    assert result["reaches_nisab"] is False
+    assert Decimal(result["zakat_due"]) == Decimal("0.000")
+    assert "BELOW_NISAB" in result["eligibility_reasons"]
+    assert any(w["code"] == "BELOW_NISAB" for w in result["warnings"])
+
+
+def test_large_manual_nisab_boundaries_are_exact(client, admin_headers):
+    for wealth, expected in (
+        ("1999999999999.999", False),
+        ("2000000000000.000", True),
+        ("2000000000000.001", True),
+    ):
+        result = _posted(
+            client, admin_headers, _large_payload(LARGE_NISAB, wealth)
+        )
+        assert Decimal(result["net_zakatable"]) == Decimal(wealth)
+        assert result["reaches_nisab"] is expected, wealth
+
+
+def test_large_fractional_wealth_is_not_truncated(client, admin_headers):
+    result = _posted(
+        client,
+        admin_headers,
+        _large_payload(LARGE_NISAB, "1180219231958.437"),
+    )
+    assert Decimal(result["net_zakatable"]) == Decimal("1180219231958.437")
+    assert result["reaches_nisab"] is False
+    assert Decimal(result["zakat_due"]) == Decimal("0.000")
+
+
+def test_wealth_above_large_manual_nisab_keeps_the_formula(
+    client, admin_headers
+):
+    result = _posted(
+        client,
+        admin_headers,
+        _large_payload(LARGE_NISAB, "2000000000000.001"),
+    )
+    assert result["reaches_nisab"] is True
+    assert Decimal(result["zakat_due"]) == Decimal("50000000000.000")
+
+
+def test_reported_desktop_form_payload_is_accepted(client, admin_headers, db):
+    """The exact body the desktop form sends for the reported scenario.
+
+    One imported product worth 1,180,219,231,958.4 DA (11,802,192,319.584
+    units at 100 DA), a manual nisab of 2,000,000,000,000 DA, and every
+    form field filled the way the screen fills them (the receivables field
+    is required, so it travels as ``"0.000"``).  Before the bound was
+    aligned with the column, this body was refused with 422
+    VALIDATION_ERROR on ``nisab_override`` and the operator only saw the
+    generic "validation error" message.
+    """
+    # Keep the inventory total exactly at the reported figure.
+    fixture_product = db.query(Product).filter_by(barcode="ZAK001").one()
+    fixture_product.quantity = Decimal("0.000")
+    db.add(
+        Product(
+            name="Gros stock",
+            barcode="ZAKBIG",
+            price=Decimal("100.000"),
+            cost=Decimal("70.000"),
+            avg_cost=Decimal("70.000"),
+            quantity=Decimal("11802192319.584"),
+        )
+    )
+    db.commit()
+
+    payload = {
+        "zakat_date": TODAY.isoformat(),
+        "hawl_start_date": LONG_AGO.isoformat(),
+        "nisab_override": "2000000000000.000",
+        "inventory_basis": "market",
+        "use_imported_inventory": True,
+        "cash_provided": True,
+        "cash_items": [],
+        "collectible_receivables": "0.000",
+        "doubtful_receivables": None,
+        "other_receivable_items": [],
+        "debt_treatment": "deduct_all",
+        "liability_items": [],
+        "notes": None,
+    }
+    resp = client.post(
+        "/api/v1/zakat/calculate", json=payload, headers=admin_headers
+    )
+    assert resp.status_code == 200, resp.text
+    result = resp.json()["result"]
+    assert Decimal(result["inventory_value"]) == Decimal("1180219231958.400")
+    assert Decimal(result["net_zakatable"]) == Decimal("1180219231958.400")
+    assert Decimal(result["nisab_amount"]) == Decimal("2000000000000.000")
+    assert result["nisab_source"] == "manual"
+    assert result["status"] == "final"
+    assert result["missing_fields"] == []
+    assert result["reaches_nisab"] is False
+    assert Decimal(result["zakat_due"]) == Decimal("0.000")
+    assert "BELOW_NISAB" in result["eligibility_reasons"]
+
+
+def test_money_ceiling_matches_the_numeric_18_3_column():
+    """Every zakat money field accepts a 13-digit operator figure.
+
+    Guard against a future 12-digit ceiling: the reported defect was
+    ``le=999999999999.999`` on ``nisab_override`` refusing 2,000,000,000,000
+    DA before the engine ran, while the columns hold NUMERIC(18,3).
+    """
+    from pydantic import ValidationError
+
+    from app.schemas.zakat import MONEY_MAX, ZakatCalculateRequest, ZakatLineInput
+
+    assert MONEY_MAX == Decimal("999999999999999.999")
+    for field in (
+        "nisab_override",
+        "gold_price_per_gram",
+        "inventory_override_value",
+        "collectible_receivables",
+        "doubtful_receivables",
+    ):
+        request = ZakatCalculateRequest(
+            zakat_date=TODAY,
+            inventory_basis="market",
+            **{field: Decimal("2000000000000")},
+        )
+        assert getattr(request, field) == Decimal("2000000000000"), field
+    assert (
+        ZakatLineInput(label="Caisse", amount=Decimal("2000000000000")).amount
+        == Decimal("2000000000000")
+    )
+    with pytest.raises(ValidationError):
+        ZakatCalculateRequest(
+            zakat_date=TODAY, nisab_override=Decimal("1000000000000000")
+        )
+
+
+def test_nisab_above_the_numeric_column_ceiling_is_still_rejected(
+    client, admin_headers
+):
+    """The bound is the NUMERIC(18,3) column, not an open-ended number."""
+    resp = client.post(
+        "/api/v1/zakat/calculate",
+        json=_large_payload("1000000000000000", LARGE_WEALTH),
+        headers=admin_headers,
+    )
+    assert resp.status_code == 422, resp.text
+    error = resp.json()["error"]
+    assert error["code"] == "VALIDATION_ERROR"
+    assert "nisab_override" in error["details"]

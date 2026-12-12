@@ -23,6 +23,7 @@ import '../loyalty/loyalty_history_dialog.dart';
 import '../loyalty/loyalty_models.dart';
 import '../loyalty/loyalty_providers.dart';
 import '../pos/pos_toast.dart';
+import '../pos/sale_detail_dialog.dart';
 import 'clients_error.dart';
 import 'clients_providers.dart';
 import 'customer_form_dialog.dart';
@@ -678,7 +679,11 @@ class _CustomerDetailPaneState extends ConsumerState<_CustomerDetailPane> {
               ],
               const SizedBox(height: 16),
               const Divider(),
-              _DebtHistorySection(customerId: widget.customerId),
+              Expanded(
+                child: _CustomerHistoryTabs(
+                  customerId: widget.customerId,
+                ),
+              ),
             ],
           ),
         );
@@ -809,63 +814,284 @@ class _DebtHistorySection extends ConsumerWidget {
       );
     }
 
-    return Expanded(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+      Row(
         children: [
-          Row(
-            children: [
-              Text(
-                AppStrings.t('debt_history', loc),
-                key: const Key('client-hist-title'),
-                style: theme.textTheme.titleMedium,
+          Text(
+            AppStrings.t('debt_history', loc),
+            key: const Key('client-hist-title'),
+            style: theme.textTheme.titleMedium,
+          ),
+          const Spacer(),
+          IconButton(
+            key: const Key('client-hist-refresh'),
+            tooltip: AppStrings.t('refresh', loc),
+            onPressed: () =>
+                ref.read(debtHistoryProvider(customerId).notifier).refresh(),
+            icon: const Icon(Icons.refresh, size: 20),
+          ),
+        ],
+      ),
+      const SizedBox(height: 8),
+      Expanded(child: body),
+      if (state.pages > 1) ...[
+        const SizedBox(height: 4),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            IconButton(
+              key: const Key('client-hist-prev'),
+              onPressed: state.page > 1 && !state.loading
+                  ? () => ref
+                      .read(debtHistoryProvider(customerId).notifier)
+                      .setPage(state.page - 1)
+                  : null,
+              icon: const Icon(Icons.chevron_left, size: 20),
+            ),
+            Text(
+              '${state.page} / ${state.pages}',
+              key: const Key('client-hist-page'),
+              style: theme.textTheme.bodySmall,
+            ),
+            IconButton(
+              key: const Key('client-hist-next'),
+              onPressed: state.page < state.pages && !state.loading
+                  ? () => ref
+                      .read(debtHistoryProvider(customerId).notifier)
+                      .setPage(state.page + 1)
+                  : null,
+              icon: const Icon(Icons.chevron_right, size: 20),
+            ),
+          ],
+        ),
+      ],
+    ],
+    );
+  }
+}
+
+class _CustomerHistoryTabs extends StatelessWidget {
+  final String customerId;
+
+  const _CustomerHistoryTabs({required this.customerId});
+
+  @override
+  Widget build(BuildContext context) {
+    final loc = Localizations.localeOf(context).languageCode;
+    return DefaultTabController(
+      length: 2,
+      child: Column(
+        children: [
+          TabBar(
+            key: const Key('client-history-tabs'),
+            isScrollable: true,
+            tabAlignment: TabAlignment.start,
+            tabs: [
+              Tab(
+                key: const Key('client-history-debt-tab'),
+                text: AppStrings.t('debt_history', loc),
               ),
-              const Spacer(),
-              IconButton(
-                key: const Key('client-hist-refresh'),
-                tooltip: AppStrings.t('refresh', loc),
-                onPressed: () => ref
-                    .read(debtHistoryProvider(customerId).notifier)
-                    .refresh(),
-                icon: const Icon(Icons.refresh, size: 20),
+              Tab(
+                key: const Key('client-history-sales-tab'),
+                text: AppStrings.t('customer_sales_history', loc),
               ),
             ],
           ),
-          const SizedBox(height: 8),
-          Expanded(child: body),
-          if (state.pages > 1) ...[
-            const SizedBox(height: 4),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
+          Expanded(
+            child: TabBarView(
               children: [
-                IconButton(
-                  key: const Key('client-hist-prev'),
-                  onPressed: state.page > 1 && !state.loading
-                      ? () => ref
-                          .read(debtHistoryProvider(customerId).notifier)
-                          .setPage(state.page - 1)
-                      : null,
-                  icon: const Icon(Icons.chevron_left, size: 20),
-                ),
-                Text(
-                  '${state.page} / ${state.pages}',
-                  key: const Key('client-hist-page'),
-                  style: theme.textTheme.bodySmall,
-                ),
-                IconButton(
-                  key: const Key('client-hist-next'),
-                  onPressed: state.page < state.pages && !state.loading
-                      ? () => ref
-                          .read(debtHistoryProvider(customerId).notifier)
-                          .setPage(state.page + 1)
-                      : null,
-                  icon: const Icon(Icons.chevron_right, size: 20),
-                ),
+                _DebtHistorySection(customerId: customerId),
+                _CustomerSalesSection(customerId: customerId),
               ],
             ),
-          ],
+          ),
         ],
       ),
+    );
+  }
+}
+
+class _CustomerSalesSection extends ConsumerStatefulWidget {
+  final String customerId;
+
+  const _CustomerSalesSection({required this.customerId});
+
+  @override
+  ConsumerState<_CustomerSalesSection> createState() =>
+      _CustomerSalesSectionState();
+}
+
+class _CustomerSalesSectionState
+    extends ConsumerState<_CustomerSalesSection> {
+  final TextEditingController _search = TextEditingController();
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final loc = ref.watch(localeProvider).flutterLocale.languageCode;
+    final state = ref.watch(customerSalesProvider(widget.customerId));
+    // List uses customer_view; opening a receipt uses the existing sale
+    // detail permission. Do not broaden it here.
+    final canViewDetails = ref.watch(hasPermissionProvider('pos_sale'));
+
+    final Widget body;
+    if (state.loading && state.items.isEmpty) {
+      body = const Center(
+        key: Key('client-sales-loading'),
+        child: CircularProgressIndicator(),
+      );
+    } else if (state.error != null) {
+      body = Center(
+        key: const Key('client-sales-error'),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Text(state.error!),
+            const SizedBox(height: 8),
+            TextButton(
+              key: const Key('client-sales-retry'),
+              onPressed: () => ref
+                  .read(customerSalesProvider(widget.customerId).notifier)
+                  .refresh(),
+              child: Text(AppStrings.t('retry', loc)),
+            ),
+          ],
+        ),
+      );
+    } else if (state.items.isEmpty) {
+      body = Center(
+        key: const Key('client-sales-empty'),
+        child: Text(AppStrings.t('customer_no_sales', loc)),
+      );
+    } else {
+      body = ListView.builder(
+        key: const Key('client-sales-list'),
+        itemCount: state.items.length,
+        itemBuilder: (context, index) {
+          final sale = state.items[index];
+          final total = moneyToMilli(sale.total) ?? 0;
+          final paid = moneyToMilli(sale.paid) ?? 0;
+          final remaining = total > paid ? total - paid : 0;
+          return ListTile(
+            key: Key('client-sale-row-$index'),
+            dense: true,
+            title: Text(
+              sale.invoiceNumber,
+              key: Key('client-sale-invoice-$index'),
+            ),
+            subtitle: Text(
+              '${_timestampOf(sale.saleDate)} · '
+              '${AppStrings.t('paid', loc)}: '
+              '${bidiIsolateLtr(formatMoney(sale.paid))} · '
+              '${AppStrings.t('remaining', loc)}: '
+              '${bidiIsolateLtr(formatMoney(milliToMoney(remaining)))} · '
+              '${AppStrings.t('sale_status_${sale.status}', loc)}',
+              key: Key('client-sale-meta-$index'),
+            ),
+            trailing: numericText(
+              formatMoney(sale.total),
+              key: Key('client-sale-total-$index'),
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            onTap: canViewDetails
+                ? () => showSaleDetailDialog(
+                    context,
+                    saleId: sale.id,
+                    invoiceNumber: sale.invoiceNumber,
+                  )
+                : null,
+          );
+        },
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                key: const Key('client-sales-search'),
+                controller: _search,
+                decoration: InputDecoration(
+                  hintText: AppStrings.t('search_invoice_number', loc),
+                  isDense: true,
+                  prefixIcon: const Icon(Icons.search, size: 18),
+                  border: const OutlineInputBorder(),
+                ),
+                onChanged: (value) => ref
+                    .read(customerSalesProvider(widget.customerId).notifier)
+                    .setSearch(value),
+              ),
+            ),
+            IconButton(
+              key: const Key('client-sales-refresh'),
+              tooltip: AppStrings.t('refresh', loc),
+              onPressed: () => ref
+                  .read(customerSalesProvider(widget.customerId).notifier)
+                  .refresh(),
+              icon: const Icon(Icons.refresh, size: 20),
+            ),
+          ],
+        ),
+        Text(
+          '${AppStrings.t('total', loc)}: ${state.total}',
+          key: const Key('client-sales-total-count'),
+          style: theme.textTheme.bodySmall,
+        ),
+        if (!canViewDetails)
+          Text(
+            AppStrings.t('sale_detail_permission_required', loc),
+            key: const Key('client-sales-detail-denied'),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.error,
+            ),
+          ),
+        const SizedBox(height: 4),
+        Expanded(child: body),
+        if (state.pages > 1) ...[
+          const SizedBox(height: 4),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              IconButton(
+                key: const Key('client-sales-prev'),
+                onPressed: state.page > 1 && !state.loading
+                    ? () => ref
+                        .read(customerSalesProvider(widget.customerId).notifier)
+                        .setPage(state.page - 1)
+                    : null,
+                icon: const Icon(Icons.chevron_left, size: 20),
+              ),
+              Text(
+                '${state.page} / ${state.pages}',
+                key: const Key('client-sales-page'),
+                style: theme.textTheme.bodySmall,
+              ),
+              IconButton(
+                key: const Key('client-sales-next'),
+                onPressed: state.page < state.pages && !state.loading
+                    ? () => ref
+                        .read(customerSalesProvider(widget.customerId).notifier)
+                        .setPage(state.page + 1)
+                    : null,
+                icon: const Icon(Icons.chevron_right, size: 20),
+              ),
+            ],
+          ),
+        ],
+      ],
     );
   }
 }

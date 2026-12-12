@@ -96,6 +96,7 @@ from sqlalchemy.orm import Session
 
 from app.core.exceptions import AppError, ForbiddenError, ValidationError
 from app.core.filenames import sanitize_filename
+from app.exporting.product_pdf import render_product_catalog_pdf
 from app.models.audit import AuditLog
 from app.models.catalog import Category, Product
 from app.models.enums import AuditAction, AuditModule
@@ -132,6 +133,7 @@ _CSV_MEDIA_TYPE = "text/csv"
 _XLSX_MEDIA_TYPE = (
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 )
+_PDF_MEDIA_TYPE = "application/pdf"
 
 #: Characters that turn a plain cell into a spreadsheet formula when the
 #: file is opened in Excel/LibreOffice. Exported text cells starting
@@ -1061,17 +1063,33 @@ class ProductTransferService(BaseService):
 
         Returns ``(data, media_type, filename, rows)``.
         """
+        # A category export must never silently look like an empty
+        # catalogue: an unknown/archived id is a validation error.
+        category = self._category(req) if req.format == "pdf" else None
         products = self._collect(req)
         if req.format == "csv":
             data = self._render_csv(products)
             media_type = _CSV_MEDIA_TYPE
             extension = "csv"
+        elif req.format == "pdf":
+            data = self._render_pdf(
+                products,
+                req,
+                category_name=category.name if category is not None else None,
+            )
+            media_type = _PDF_MEDIA_TYPE
+            extension = "pdf"
         else:
             data = self._render_xlsx(products, req)
             media_type = _XLSX_MEDIA_TYPE
             extension = "xlsx"
-        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d-%H%M%S")
-        filename = sanitize_filename(f"products_{req.scope}_{stamp}.{extension}")
+        if req.format == "pdf":
+            filename = self._pdf_filename(req, category)
+        else:
+            stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d-%H%M%S")
+            filename = sanitize_filename(
+                f"products_{req.scope}_{stamp}.{extension}"
+            )
         self._audit_export(
             req, user_id=user_id, rows=len(products), filename=filename
         )
@@ -1082,6 +1100,57 @@ class ProductTransferService(BaseService):
             rows=len(products),
         )
         return data, media_type, filename, len(products)
+
+    def _category(self, req: ProductExportRequest) -> Category | None:
+        """Resolve the category an export was asked for (PDF catalogue)."""
+        if req.category_id is None:
+            return None
+        category = self.db.get(Category, req.category_id)
+        if category is None:
+            raise ValidationError(
+                "The selected category no longer exists.",
+                details={"category_id": str(req.category_id)},
+                code="EXPORT_CATEGORY_NOT_FOUND",
+                message_key="export_category_not_found",
+            )
+        return category
+
+    @staticmethod
+    def _category_slug(name: str) -> str:
+        """ASCII filename fragment from the category name."""
+        folded = unicodedata.normalize("NFKD", name)
+        ascii_name = folded.encode("ascii", "ignore").decode("ascii")
+        slug = re.sub(r"[^a-z0-9]+", "_", ascii_name.lower()).strip("_")
+        return slug or "category"
+
+    def _pdf_filename(
+        self, req: ProductExportRequest, category: Category | None
+    ) -> str:
+        """Meaningful, ASCII-safe name (e.g. products_category_beverages_)."""
+        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        if req.scope == "selected":
+            scope = "selected"
+        elif category is not None:
+            scope = f"category_{self._category_slug(category.name)}"
+        elif req.scope == "filtered" and req.search:
+            scope = "filtered"
+        else:
+            scope = "all"
+        return sanitize_filename(f"products_{scope}_{stamp}.pdf")
+
+    def _render_pdf(
+        self,
+        products: Sequence[Product],
+        req: ProductExportRequest,
+        *,
+        category_name: str | None,
+    ) -> bytes:
+        """A4 catalogue via the shared report-table renderer."""
+        return render_product_catalog_pdf(
+            products,
+            locale=req.locale,
+            category_name=category_name,
+        )
 
     def _collect(self, req: ProductExportRequest) -> list[Product]:
         if req.scope == "selected":

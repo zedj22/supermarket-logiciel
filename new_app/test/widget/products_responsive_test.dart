@@ -99,6 +99,7 @@ Map<String, dynamic> _adminLoginBody({
     'product_create',
     'product_update',
     'product_archive',
+    'export_data',
     'category_view',
     'category_manage',
     'user_manage',

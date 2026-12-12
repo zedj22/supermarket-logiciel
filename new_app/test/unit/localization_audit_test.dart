@@ -25,6 +25,43 @@ List<File> _libFiles() {
 
 final RegExp _keyCall = RegExp(r"AppStrings\.t\('([a-z0-9_]+)'");
 
+/// [source] with comments removed, so the scans below see CODE only.
+///
+/// A doc comment that merely names a symbol must not be held to the import
+/// rules that apply to code (and must not satisfy them either). Whole-line
+/// `//` / `///` comments and `/* … */` blocks are dropped, including code
+/// that continues after a block comment on the same line. A trailing
+/// comment on a code line is deliberately kept: that is stricter, never
+/// looser — no real usage can hide behind it.
+String _codeOnly(String source) {
+  final out = StringBuffer();
+  var inBlock = false;
+  for (final line in source.split('\n')) {
+    final trimmed = line.trimLeft();
+    if (inBlock) {
+      final end = trimmed.indexOf('*/');
+      if (end < 0) continue;
+      inBlock = false;
+      final rest = trimmed.substring(end + 2).trim();
+      if (rest.isNotEmpty) out.writeln(rest);
+      continue;
+    }
+    if (trimmed.startsWith('/*')) {
+      final end = trimmed.indexOf('*/', 2);
+      if (end < 0) {
+        inBlock = true;
+        continue;
+      }
+      final rest = trimmed.substring(end + 2).trim();
+      if (rest.isNotEmpty) out.writeln(rest);
+      continue;
+    }
+    if (trimmed.startsWith('//')) continue;
+    out.writeln(line);
+  }
+  return out.toString();
+}
+
 /// `Text('$e')` / `Text("$err")` / `Text(_error)` are fine; a raw exception
 /// object is not.
 final RegExp _rawExceptionText = RegExp(
@@ -146,15 +183,19 @@ void main() {
     });
 
     test('the scope is imported from the one shared module', () {
+      // Code, not prose: a doc comment may name the scope without
+      // importing it, and a comment can never stand in for the import.
       final files = _libFiles().where(
         (file) =>
             file.path.replaceAll('\\', '/') != 'lib/core/dialog_keyboard.dart' &&
-            file.readAsStringSync().contains('DialogKeyboardScope'),
+            _codeOnly(file.readAsStringSync()).contains('DialogKeyboardScope'),
       );
       expect(files, isNotEmpty);
       for (final file in files) {
         expect(
-          file.readAsStringSync().contains('core/dialog_keyboard.dart'),
+          _codeOnly(
+            file.readAsStringSync(),
+          ).contains('core/dialog_keyboard.dart'),
           isTrue,
           reason: '${file.path} must import the shared contract',
         );

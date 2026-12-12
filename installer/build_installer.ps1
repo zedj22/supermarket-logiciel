@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
   Builds the Klick POS Windows installer from an already staged
   payload (stage_payload.ps1).  Exactly one compile mode is selected per
@@ -160,8 +160,19 @@ foreach ($m in $modes) {
     Write-Host "[build] $cmdLine"
     $started = Get-Date
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
-    $output = & $iscc $modeDefine $stageDefine $outDefine $setupIss 2>&1 | Out-String
-    $code = $LASTEXITCODE
+    # ISCC writes warnings/hints to stderr.  With $ErrorActionPreference =
+    # 'Stop' PowerShell 5.1 turns that redirected stderr into a terminating
+    # NativeCommandError and the build aborts even though the compile
+    # succeeded (observed: a REHEARSAL-only "variable never used" hint).
+    # The compiler's own exit code stays the authority.
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $output = & $iscc $modeDefine $stageDefine $outDefine $setupIss 2>&1 | Out-String
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevEap
+    }
     $sw.Stop()
     $finished = Get-Date
 

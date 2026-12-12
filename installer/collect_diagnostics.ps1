@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Klick POS — read-only startup diagnostics (support script, shipped in the app folder).
 

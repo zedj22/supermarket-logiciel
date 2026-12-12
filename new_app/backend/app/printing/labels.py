@@ -286,11 +286,100 @@ LABELS: dict[str, tuple[str, str, str]] = {
     "doc_invoice": ("فاتورة", "Facture", "Invoice"),
     "doc_return": ("مرتجع", "Retour", "Return"),
     "doc_purchase": ("فاتورة شراء", "Achat", "Purchase"),
+    # ---- purchase statement with returns (separate document) ----
+    # The original purchase invoice keeps its own template and its original
+    # values; this title marks the adjusted statement so the two can never
+    # be confused on paper.
+    "doc_purchase_statement": (
+        "فاتورة شراء مع المرتجعات",
+        "Achat avec retours",
+        "Purchase with returns",
+    ),
+    "stmt_note": (
+        "مستند معدّل — يبقى سند الشراء الأصلي محفوظًا بقيمه الأصلية.",
+        "Document ajusté — la facture d'achat d'origine reste inchangée.",
+        "Adjusted document — the original purchase invoice keeps its "
+        "original values.",
+    ),
+    "stmt_before_returns": ("قبل المرتجعات", "Avant retours", "Before returns"),
+    "stmt_after_returns": ("بعد المرتجعات", "Après retours", "After returns"),
+    "stmt_original_qty": (
+        "الكمية الأصلية",
+        "Qté d'origine",
+        "Original qty",
+    ),
+    "stmt_qty_units_note": (
+        "الكميات بوحدات المستند (لا تُجمع الوحدات المختلفة)",
+        "Quantités en unités du document (unités différentes non cumulées)",
+        "Quantities in document units (different units are not combined)",
+    ),
+    "stmt_returned_qty": ("الكمية المرتجعة", "Qté retournée", "Returned qty"),
+    "stmt_remaining_qty": ("الكمية المتبقية", "Qté restante", "Remaining qty"),
+    "stmt_returned_value": (
+        "قيمة المرتجعات",
+        "Valeur des retours",
+        "Returned value",
+    ),
+    "stmt_net_total": (
+        "صافي قيمة الشراء بعد المرتجعات",
+        "Valeur nette après retours",
+        "Net purchase value after returns",
+    ),
+    "stmt_applied": (
+        "خُصم من مستحقات المورد",
+        "Déduit de la dette fournisseur",
+        "Applied to supplier payable",
+    ),
+    "stmt_unapplied": (
+        "مرتجع غير مطبّق (لا يوجد رصيد دائن)",
+        "Retour non appliqué (pas de crédit fournisseur)",
+        "Unapplied return (no supplier credit)",
+    ),
+    "stmt_net_remaining": (
+        "المتبقي للمورد بعد المرتجعات",
+        "Reste dû au fournisseur après retours",
+        "Supplier payable after returns",
+    ),
+    "stmt_return_docs": (
+        "سندات المرتجع",
+        "Documents de retour",
+        "Return documents",
+    ),
+    "col_orig_qty": ("الكمية الأصلية", "Qté d'origine", "Orig. qty"),
+    "col_returned_qty": ("المرتجع", "Retournée", "Returned"),
+    "col_remaining_qty": ("المتبقي", "Restante", "Remaining"),
+    "col_orig_total": ("الإجمالي الأصلي", "Total d'origine", "Orig. total"),
+    "col_ret_amount": ("قيمة المرتجع", "Valeur retournée", "Returned value"),
+    "col_net_line": ("الصافي", "Net", "Net"),
+    # Short A4 header forms — the narrow quantity/money columns fit these
+    # on one line in every locale instead of wrapping mid-word.
+    "col_orig_qty_short": ("الأصلية", "Origine", "Orig."),
+    "col_ret_qty_short": ("مرتجع", "Retour", "Ret."),
+    "col_rem_qty_short": ("متبقي", "Reste", "Rem."),
+    "col_orig_total_short": ("الإجمالي", "Total", "Total"),
+    "col_ret_amount_short": ("قيمة المرتجع", "Val. retour", "Ret. value"),
     "cash_customer": ("عميل نقدي", "Client comptant", "Cash customer"),
     "pack_marker": ("[حزمة]", "[pack]", "[pack]"),
     "generated": ("تاريخ الإنشاء", "Généré le", "Generated"),
     "no_data": ("لا توجد بيانات", "Aucune donnée", "No data"),
     "page": ("صفحة", "Page", "Page"),
+    # ---- product catalogue PDF (Products → Export PDF) ----
+    "product_catalog": ("قائمة المنتجات", "Catalogue des produits", "Product catalog"),
+    "col_number": ("الرقم", "N°", "No."),
+    "col_barcode": ("الباركود", "Code-barres", "Barcode"),
+    "col_selling_price": ("سعر البيع", "Prix de vente", "Selling price"),
+    "col_purchase_price": ("سعر الشراء", "Prix d'achat", "Purchase price"),
+    "col_stock_qty": (
+        "المخزون المتاح",
+        "Stock disponible",
+        "Available stock",
+    ),
+    "label_exported_at": ("تاريخ التصدير", "Exporté le", "Exported at"),
+    "label_products_count": (
+        "عدد المنتجات",
+        "Nombre de produits",
+        "Products exported",
+    ),
     "supplier": ("المورد", "Fournisseur", "Supplier"),
     # ---- purchase settlement / stock effect (purchase documents) ----
     "no_supplier": ("بدون مورد", "Sans fournisseur", "No supplier"),

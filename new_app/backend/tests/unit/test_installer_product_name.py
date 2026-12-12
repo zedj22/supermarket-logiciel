@@ -19,11 +19,18 @@ APP_DIR = Path(__file__).resolve().parents[3]
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 INSTALLER_DIR = PROJECT_ROOT / "installer"
 SETUP_ISS = INSTALLER_DIR / "setup.iss"
+# The installation identity (database name, seq) moved to identity.iss so the
+# tests can compile and run the same code; the stable ids are still there.
+IDENTITY_ISS = INSTALLER_DIR / "identity.iss"
 SERVICE_XML = APP_DIR / "backend" / "winsw" / "SupermarketProBackend.xml"
 
 
 def _iss() -> str:
     return SETUP_ISS.read_text(encoding="utf-8")
+
+
+def _identity() -> str:
+    return IDENTITY_ISS.read_text(encoding="utf-8")
 
 
 # ─────────────────────────────────────────────────────────────────────────
@@ -128,7 +135,7 @@ class TestUpgradeStableIdentifiers:
 
     def test_the_database_name_and_postgresql_service_are_unchanged(self):
         source = _iss()
-        assert "PendingDbName := 'supermarket_pro'" in source
+        assert "PendingDbName := 'supermarket_pro'" in _identity()
         assert '#define PgServiceName "postgresql-supermarketpro-18"' in source
 
     def test_the_winsw_service_id_and_wrapper_are_unchanged(self):

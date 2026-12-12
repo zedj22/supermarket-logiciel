@@ -1,10 +1,18 @@
 // Multi-select product picker for the bulk purchase dialog.
 //
-// Same self-contained pattern as the single `PurchaseProductPicker`
-// (locally owned dio calls, debounced server search, stale-response
-// guarding) — but the dialog returns a LIST of products and keeps the
-// selection in the order the operator picked them. The caller passes the
-// ids already on the invoice so the same product cannot be staged twice.
+// The picker is server-paginated (50 rows per page) and can either add the
+// CURRENTLY LOADED rows or EVERY product matching the active search/category
+// filter. Selected products live in a map keyed by id, so they survive
+// scrolling, loading more rows, searches and category changes. The count on
+// screen is the real selection count, never the loaded-row count.
+//
+// The two select-all actions are deliberately separate:
+//   * the header checkbox adds/removes only the loaded rows;
+//   * "Select all matching" asks the server for the whole filtered set and
+//     adds it, including rows that were never loaded in Flutter.
+// Changing filters never clears an explicit selection; the "selected across
+// filters" line and the Clear button make that state visible so a product
+// from a previous filter is never added by surprise.
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -19,6 +27,10 @@ import '../products/models.dart';
 import 'purchase_category_filter.dart';
 
 const Duration kPurchaseMultiPickerDebounce = Duration(milliseconds: 300);
+
+/// Rows loaded per page. Small enough to keep the dialog responsive, large
+/// enough that a normal catalogue needs only a few "Load more" taps.
+const int kPurchasePickerPageSize = 50;
 
 Future<List<ProductModel>?> showPurchaseProductMultiPicker(
   BuildContext context, {
@@ -49,19 +61,25 @@ class _PurchaseProductMultiPickerState
 
   List<ProductModel> _items = const [];
   bool _loading = false;
+  bool _loadingMore = false;
+  bool _selectingAllMatching = false;
   String? _error;
+
+  int _page = 1;
+  int _pages = 1;
+  int _total = 0;
 
   /// Selected category id; `null` = All products.
   String? _categoryId;
 
-  /// Selection in pick order (`LinkedHashMap` insertion order) so the
-  /// staged invoice keeps the operator's sequence.
+  /// Selection in pick order (LinkedHashMap insertion order) so the staged
+  /// invoice keeps the operator's sequence.
   final Map<String, ProductModel> _selected = {};
 
   @override
   void initState() {
     super.initState();
-    _load('');
+    _load(reset: true);
   }
 
   @override
@@ -75,71 +93,93 @@ class _PurchaseProductMultiPickerState
 
   void _onChanged(String value) {
     _debounce?.cancel();
-    _debounce = Timer(kPurchaseMultiPickerDebounce, () => _load(value));
+    _debounce = Timer(
+      kPurchaseMultiPickerDebounce,
+      () => _load(reset: true),
+    );
   }
 
-  /// Category change reloads the visible rows only. [_selected] is left
-  /// untouched, so products picked under a previous category stay staged
-  /// (and the caller's already-entered quantities are never rebuilt).
+  /// Category change reloads page 1 for the new filter. [_selected] is left
+  /// untouched, so products picked under a previous filter stay staged.
   void _onCategoryChanged(String? value) {
     if (value == _categoryId) return;
     setState(() => _categoryId = value);
     _debounce?.cancel();
-    _load(_search.text);
+    _load(reset: true);
   }
 
-  Future<void> _load(String query) async {
+  Map<String, dynamic> _filterParams() => {
+        if (_search.text.trim().isNotEmpty) 'search': _search.text.trim(),
+        if (_categoryId != null) 'category_id': _categoryId,
+      };
+
+  Future<void> _load({required bool reset}) async {
+    if (_loadingMore || _loading) return;
     final requestId = ++_requestId;
+    final targetPage = reset ? 1 : _page + 1;
     setState(() {
-      _loading = true;
+      if (reset) {
+        _loading = true;
+      } else {
+        _loadingMore = true;
+      }
       _error = null;
     });
     final dio = ref.read(apiClientProvider).dio;
-    final trimmed = query.trim();
     try {
-      // All products keep the bounded picker search it has always used. A
-      // selected category is filtered SERVER-side through the catalog
-      // endpoint, which accepts `search` + `category_id` together — so the
-      // search never leaves the category or the 40-row bounded-search cap.
-      final response = _categoryId == null
+      // First page without a category keeps the picker's existing bounded
+      // search endpoint (barcode/name relevance, exact scan support). Later
+      // pages and category filters use the paginated catalog list, which
+      // shares the same search + category predicates.
+      final useBoundedSearch = _categoryId == null && targetPage == 1;
+      final response = useBoundedSearch
           ? await dio.get(
               '/api/v1/products/search',
               queryParameters: {
-                if (trimmed.isNotEmpty) 'q': trimmed,
-                'limit': 40,
+                if (_search.text.trim().isNotEmpty)
+                  'q': _search.text.trim(),
+                'limit': kPurchasePickerPageSize,
               },
             )
           : await dio.get(
               '/api/v1/products',
               queryParameters: {
-                'page': 1,
-                'page_size': 40,
+                'page': targetPage,
+                'page_size': kPurchasePickerPageSize,
                 'status': 'active',
                 'sort_by': 'name',
                 'sort_order': 'asc',
-                if (trimmed.isNotEmpty) 'search': trimmed,
-                'category_id': _categoryId,
+                ..._filterParams(),
               },
             );
       if (requestId != _requestId || !mounted) return;
       final data = response.data as Map<String, dynamic>? ?? const {};
+      final rows = (data['items'] as List<dynamic>? ?? const [])
+          .map((e) => ProductModel.fromJson(e as Map<String, dynamic>))
+          .where((p) => !p.isArchived && !widget.excludeIds.contains(p.id))
+          .toList();
+      final total = data['total'] as int? ?? rows.length;
       setState(() {
-        _items = (data['items'] as List<dynamic>? ?? const [])
-            .map((e) => ProductModel.fromJson(e as Map<String, dynamic>))
-            .where((p) => !p.isArchived && !widget.excludeIds.contains(p.id))
-            .toList();
+        _items = reset ? rows : [..._items, ...rows];
+        _page = targetPage;
+        _pages = data['pages'] as int? ??
+            math.max(1, (total / kPurchasePickerPageSize).ceil());
+        _total = total;
         _loading = false;
+        _loadingMore = false;
       });
     } on DioException catch (e) {
       if (requestId != _requestId || !mounted) return;
       setState(() {
         _loading = false;
+        _loadingMore = false;
         final licenseKey = licenseErrorKeyFrom(e);
         _error = licenseKey != null
             ? AppStrings.t(licenseKey, _loc)
             : isConnectionError(e)
-            ? AppStrings.t('network_error_retry', _loc)
-            : (backendErrorMessage(e) ?? AppStrings.t('api_error_retry', _loc));
+                ? AppStrings.t('network_error_retry', _loc)
+                : (backendErrorMessage(e) ??
+                    AppStrings.t('api_error_retry', _loc));
       });
     }
   }
@@ -154,23 +194,11 @@ class _PurchaseProductMultiPickerState
     });
   }
 
-  /// True only when EVERY currently loaded result is selected. Mixed and
-  /// empty selections both read as unchecked.
+  /// True only when EVERY currently loaded result is selected.
   bool get _allLoadedSelected =>
       _items.isNotEmpty && _items.every((p) => _selected.containsKey(p.id));
 
-  /// Select All is scoped to the CURRENTLY LOADED result page — the rows
-  /// the operator can actually see for the active search (the endpoint is
-  /// asked for `limit: 40`, so at most 40 rows exist here). It never reaches
-  /// products that were not loaded: the dialog does not paginate, and the
-  /// scope hint under the control states the loaded count. Archived rows and
-  /// products already staged on the invoice are filtered out before they
-  /// reach [_items], so Select All can neither duplicate a staged line nor
-  /// select a product that is not on screen.
-  ///
-  /// Deselecting a single row afterwards unchecks the box (derived state),
-  /// and previously selected products from other searches are untouched:
-  /// only ids in [_items] are added or removed.
+  /// Select/clear only the rows currently in the list.
   void _toggleAllLoaded() {
     setState(() {
       if (_allLoadedSelected) {
@@ -178,8 +206,6 @@ class _PurchaseProductMultiPickerState
           _selected.remove(product.id);
         }
       } else {
-        // Insertion order is the operator's pick order; Select All appends
-        // the visible rows in display order.
         for (final product in _items) {
           _selected[product.id] = product;
         }
@@ -187,23 +213,66 @@ class _PurchaseProductMultiPickerState
     });
   }
 
+  /// Ask the server for every product matching the active filter and add
+  /// all of them to the selection, including rows never loaded here.
+  Future<void> _selectAllMatching() async {
+    if (_selectingAllMatching) return;
+    setState(() {
+      _selectingAllMatching = true;
+      _error = null;
+    });
+    final dio = ref.read(apiClientProvider).dio;
+    try {
+      final response = await dio.get(
+        '/api/v1/products/select-all',
+        queryParameters: _filterParams(),
+      );
+      if (!mounted) return;
+      final data = response.data as Map<String, dynamic>? ?? const {};
+      final rows = (data['items'] as List<dynamic>? ?? const [])
+          .map((e) => ProductModel.fromJson(e as Map<String, dynamic>))
+          .where((p) => !p.isArchived && !widget.excludeIds.contains(p.id));
+      setState(() {
+        for (final product in rows) {
+          _selected[product.id] = product;
+        }
+        _selectingAllMatching = false;
+      });
+    } on DioException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _selectingAllMatching = false;
+        final licenseKey = licenseErrorKeyFrom(e);
+        _error = licenseKey != null
+            ? AppStrings.t(licenseKey, _loc)
+            : isConnectionError(e)
+                ? AppStrings.t('network_error_retry', _loc)
+                : (backendErrorMessage(e) ??
+                    AppStrings.t('api_error_retry', _loc));
+      });
+    }
+  }
+
+  void _clearSelection() {
+    setState(_selected.clear);
+  }
+
   @override
   Widget build(BuildContext context) {
     final loc = Localizations.localeOf(context).languageCode;
     final theme = Theme.of(context);
-    // The Select All row and its scope hint sit above the list; the cap
-    // leaves room for them (and for the title/actions) on a 720-high
-    // laptop window instead of pushing the dialog off the screen.
     final listHeight = math.min(
-      320.0,
-      math.max(160.0, MediaQuery.sizeOf(context).height - 390),
+      300.0,
+      math.max(190.0, MediaQuery.sizeOf(context).height - 440),
     );
+    final hasMore = _page < _pages;
 
     return AlertDialog(
       key: const Key('purchase-product-multi-picker'),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
       title: Text(AppStrings.t('bulk_purchase_add_products', loc)),
       content: SizedBox(
-        width: 520,
+        width: 560,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -244,16 +313,40 @@ class _PurchaseProductMultiPickerState
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
+                TextButton(
+                  key: const Key('purchase-product-multi-picker-select-matching'),
+                  onPressed: _loading || _selectingAllMatching
+                      ? null
+                      : _selectAllMatching,
+                  child: _selectingAllMatching
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : Text('($_total)'),
+                ),
                 Text(
                   '${_selected.length}',
                   key: const Key('purchase-product-multi-picker-count'),
                   style: theme.textTheme.bodySmall,
                 ),
+                if (_selected.isNotEmpty)
+                  IconButton(
+                    key: const Key('purchase-product-multi-picker-clear'),
+                    tooltip: AppStrings.t('bulk_purchase_clear_selection', loc),
+                    visualDensity: VisualDensity.compact,
+                    iconSize: 18,
+                    onPressed: _clearSelection,
+                    icon: const Icon(Icons.clear_all),
+                  ),
               ],
             ),
             Text(
-              '${AppStrings.t('bulk_purchase_select_all_scope', loc)}'
-              ' (${_items.length})',
+              '${_items.length} / $_total '
+              '${AppStrings.t('bulk_purchase_products_loaded', loc)}'
+              ' · ${_selected.length} '
+              '${AppStrings.t('bulk_purchase_selected_across', loc)}',
               key: const Key('purchase-product-multi-picker-scope'),
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.hintColor,
@@ -267,48 +360,82 @@ class _PurchaseProductMultiPickerState
               child: _loading
                   ? const Center(child: CircularProgressIndicator())
                   : _error != null
-                  ? Text(
-                      _error!,
-                      key: const Key('purchase-product-multi-picker-error'),
-                      style: TextStyle(color: theme.colorScheme.error),
-                    )
-                  : _items.isEmpty
-                  ? Text(
-                      AppStrings.t('no_products_found', loc),
-                      key: const Key('purchase-product-multi-picker-empty'),
-                    )
-                  : ListView.builder(
-                      key: const Key('purchase-product-multi-picker-list'),
-                      itemCount: _items.length,
-                      itemBuilder: (context, index) {
-                        final p = _items[index];
-                        final checked = _selected.containsKey(p.id);
-                        return CheckboxListTile(
-                          key: Key('purchase-product-multi-option-${p.id}'),
-                          dense: true,
-                          value: checked,
-                          controlAffinity: ListTileControlAffinity.leading,
-                          title: Text(p.name),
-                          subtitle: Text(
-                            [
-                              if (p.sku != null && p.sku!.isNotEmpty) p.sku!,
-                              '${AppStrings.t('stock_quantity', loc)}: '
-                                  '${p.quantity}',
-                            ].join(' · '),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          secondary: Text(
-                            p.cost,
-                            style: theme.textTheme.titleSmall?.copyWith(
-                              color: theme.colorScheme.primary,
-                              fontWeight: FontWeight.w700,
+                      ? Text(
+                          _error!,
+                          key: const Key('purchase-product-multi-picker-error'),
+                          style: TextStyle(color: theme.colorScheme.error),
+                        )
+                      : _items.isEmpty
+                          ? Text(
+                              AppStrings.t('no_products_found', loc),
+                              key: const Key(
+                                'purchase-product-multi-picker-empty',
+                              ),
+                            )
+                          : ListView.builder(
+                              key: const Key(
+                                'purchase-product-multi-picker-list',
+                              ),
+                              itemCount: _items.length + (hasMore ? 1 : 0),
+                              itemBuilder: (context, index) {
+                                if (index == _items.length) {
+                                  return TextButton.icon(
+                                    key: const Key(
+                                      'purchase-product-multi-picker-load-more',
+                                    ),
+                                    onPressed: _loadingMore
+                                        ? null
+                                        : () => _load(reset: false),
+                                    icon: _loadingMore
+                                        ? const SizedBox(
+                                            width: 16,
+                                            height: 16,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                            ),
+                                          )
+                                        : const Icon(
+                                            Icons.expand_more,
+                                            size: 18,
+                                          ),
+                                    label: Text(
+                                      AppStrings.t('load_more', loc),
+                                    ),
+                                  );
+                                }
+                                final p = _items[index];
+                                final checked = _selected.containsKey(p.id);
+                                return CheckboxListTile(
+                                  key: Key(
+                                    'purchase-product-multi-option-${p.id}',
+                                  ),
+                                  dense: true,
+                                  value: checked,
+                                  controlAffinity:
+                                      ListTileControlAffinity.leading,
+                                  title: Text(p.name),
+                                  subtitle: Text(
+                                    [
+                                      if (p.sku != null && p.sku!.isNotEmpty)
+                                        p.sku!,
+                                      '${AppStrings.t('stock_quantity', loc)}: '
+                                          '${p.quantity}',
+                                    ].join(' · '),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  secondary: Text(
+                                    p.cost,
+                                    style: theme.textTheme.titleSmall
+                                        ?.copyWith(
+                                      color: theme.colorScheme.primary,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  onChanged: (value) => _toggle(p, value),
+                                );
+                              },
                             ),
-                          ),
-                          onChanged: (value) => _toggle(p, value),
-                        );
-                      },
-                    ),
             ),
           ],
         ),
@@ -324,7 +451,9 @@ class _PurchaseProductMultiPickerState
           onPressed: _selected.isEmpty
               ? null
               : () => Navigator.pop(context, _selected.values.toList()),
-          child: Text(AppStrings.t('confirm', loc)),
+          child: Text(
+            '${AppStrings.t('confirm', loc)} (${_selected.length})',
+          ),
         ),
       ],
     );

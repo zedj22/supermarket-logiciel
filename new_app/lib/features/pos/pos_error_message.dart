@@ -38,6 +38,11 @@ PosApiError posApiError(
   if (isConnectionError(error)) {
     return PosApiError(AppStrings.t('network_error_retry', loc));
   }
+  // Database outage: the backend watchdog is recovering; this is not a
+  // failed sale and must not read like one.
+  if (isDatabaseUnavailable(error)) {
+    return PosApiError(AppStrings.t('db_recovery_running', loc));
+  }
   final detail = backendErrorMessage(error);
 
   // Business rules are mapped by their envelope code FIRST so they keep

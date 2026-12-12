@@ -39,6 +39,9 @@ _DOCUMENT_SCOPES = {
     "sale": PermissionScope.POS_SALE,
     "return": PermissionScope.POS_RETURN,
     "purchase": PermissionScope.PURCHASE_VIEW,
+    # The return-adjusted statement is a read of the same purchase invoice
+    # the user may already open — same scope, no new permission.
+    "purchase_statement": PermissionScope.PURCHASE_VIEW,
 }
 
 

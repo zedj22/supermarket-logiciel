@@ -146,9 +146,27 @@ async def lifespan(app: FastAPI):
     _warn_if_license_keys_unusable()
     _warn_if_production_enforcement_is_off()
     discovery_started = start_discovery()
+
+    # Automatic PostgreSQL recovery (production, owned service only).  The
+    # watchdog polls the database and starts the service when it is stopped;
+    # it never blocks startup and any failure leaves the API serving with a
+    # typed 503 (see app/core/db_recovery.py).
+    watchdog = None
+    try:
+        from app.core.db_recovery import start_watchdog
+
+        watchdog = start_watchdog()
+    except Exception as exc:  # recovery must never prevent serving
+        logger.warning("db_recovery_start_failed", error=str(exc))
+
     try:
         yield
     finally:
+        if watchdog is not None:
+            try:
+                await watchdog.stop()
+            except Exception as exc:  # pragma: no cover - defensive
+                logger.warning("db_recovery_stop_failed", error=str(exc))
         if discovery_started:
             stop_discovery()
 

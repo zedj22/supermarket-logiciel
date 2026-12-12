@@ -73,7 +73,9 @@ class PrintRequest(StrictBaseModel):
     scope (see ``api/v1/print.py``).
     """
 
-    document_type: Literal["sale", "return", "purchase"]
+    # ``purchase_statement`` is the return-adjusted SEPARATE document;
+    # ``purchase`` keeps rendering the original invoice unchanged.
+    document_type: Literal["sale", "return", "purchase", "purchase_statement"]
     document_id: uuid.UUID
     paper: Literal["80mm", "A4"] = "80mm"
     locale: ExportLocale = "ar"

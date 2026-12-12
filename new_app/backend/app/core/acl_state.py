@@ -116,7 +116,9 @@ def contract_targets(data_dir: Path | str) -> list[tuple[Path, acl.AclSpec]]:
     """Exactly what ``harden_data_dir`` would touch for this data root.
 
     Kept in step with ``acl.harden_data_dir``: the credential files, the
-    admin-only file and the ``logs`` directory (with its direct children).
+    admin-only file, the ``logs`` directory (with its direct children), the
+    ``backups`` directory and the ``license`` directory (with its direct
+    children, so ``trial.state`` / ``license.state`` are covered too).
     ``config\\`` itself and the ``postgres\\`` tree are never re-ACLed there,
     so they are not checked here either.
     """
@@ -136,6 +138,12 @@ def contract_targets(data_dir: Path | str) -> list[tuple[Path, acl.AclSpec]]:
                 targets.append((path, acl.admin_file_spec(path)))
     if logs.is_dir():
         targets.append((logs, acl.logs_dir_spec(logs)))
+    backups = root / "backups"
+    if backups.is_dir():
+        targets.append((backups, acl.backups_dir_spec(backups)))
+    license_dir = root / "license"
+    if license_dir.is_dir():
+        targets.append((license_dir, acl.license_dir_spec(license_dir)))
     return targets
 
 

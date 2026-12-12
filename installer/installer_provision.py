@@ -27,8 +27,11 @@ Exit codes: 0 success, 1 provisioning failure (same convention as
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 import time
@@ -100,6 +103,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="bin directory of the reused server (psql/pg_dump)",
     )
     # Contract 14: rehearsal-only explicit instance list.
+    parser.add_argument(
+        "--cleanup-scratch",
+        action="store_true",
+        help=(
+            "Phase 3.1: drop leftover backup verification databases and exit "
+            "(only names this installer created are ever dropped)"
+        ),
+    )
     parser.add_argument(
         "--rehearse-instance",
         default="",
@@ -419,7 +430,9 @@ def _verified_instances(
     ]
 
 
-def _fail(data_dir: Path, message: str, code: int) -> int:
+def _fail(
+    data_dir: Path, message: str, code: int, extra: dict | None = None
+) -> int:
     """Report a failure the installer can read back AND return the code.
 
     Every failure path goes through here (or through ``_write_failure`` in
@@ -431,15 +444,15 @@ def _fail(data_dir: Path, message: str, code: int) -> int:
     _write_failure(data_dir, message)
     # The report must exist on failure too: without it the installed state
     # ("superuser saved, no database") cannot be diagnosed after the fact.
-    _write_report(
-        data_dir / "logs" / "provision_report.json",
-        {
-            "ok": False,
-            "error": " ".join(str(message).split()),
-            "stage": "installer-provisioning",
-            "finished_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
-        },
-    )
+    payload = {
+        "ok": False,
+        "error": " ".join(str(message).split()),
+        "stage": "installer-provisioning",
+        "finished_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+    }
+    if extra:
+        payload.update(extra)
+    _write_report(data_dir / "logs" / "provision_report.json", payload)
     return code
 
 
@@ -452,6 +465,14 @@ def _write_report(path: Path, payload: dict) -> Path | None:
     except (OSError, TypeError, ValueError) as exc:  # pragma: no cover
         print(f"warning: could not write {path}: {exc}", file=sys.stderr)
         return None
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def _run_backup(
@@ -479,10 +500,17 @@ def _run_backup(
         "-d", dbname,
         "-f", str(out_file),
     ]
-    proc = subprocess.run(
-        argv, env=env, capture_output=True, text=True, check=False
-    )
+    try:
+        proc = subprocess.run(
+            argv, env=env, capture_output=True, text=True, check=False
+        )
+    except OSError as exc:
+        raise SystemExit(
+            f"pg_dump could not be started ({pg_dump}): "
+            f"{exc.__class__.__name__}: {exc}"
+        ) from exc
     if proc.returncode != 0:
+        # The dump may be partially written: report it, never delete it.
         raise SystemExit(
             f"pg_dump failed (rc={proc.returncode}): "
             f"{proc.stdout[-2000:]}{proc.stderr[-2000:]}"
@@ -490,6 +518,514 @@ def _run_backup(
     if not out_file.is_file() or out_file.stat().st_size == 0:
         raise SystemExit(f"pg_dump produced no output: {out_file}")
     return str(out_file)
+
+
+# ── Phase 3: backup verification ────────────────────────────────────────
+# A backup nobody restored is a hope, not a backup.  Every pre-migration
+# dump is restored into a disposable scratch database on the SAME isolated
+# server, its structure is checked, and only then is the scratch database
+# dropped.  The original dump is never deleted or overwritten.
+
+SCRATCH_DB_PREFIX = "klickpos_backup_verify_"
+#: Only a name that EXACTLY matches this pattern may ever be dropped.  The
+#: source database, ``postgres`` and every customer database therefore can
+#: never be a target of the cleanup path.
+SCRATCH_DB_PATTERN = re.compile(
+    r"^klickpos_backup_verify_[a-z0-9_]{1,40}_[0-9]{8}_[0-9]{6}$"
+)
+#: Names written by the first Phase 3 build (time only, no date).  They are
+#: still this installer's own leftovers, so the cleanup removes them too.
+SCRATCH_DB_LEGACY_PATTERN = re.compile(
+    r"^klickpos_backup_verify_[a-z0-9_]{1,40}_[0-9]{6}$"
+)
+#: Free space kept free on top of the estimated restore size.
+SCRATCH_DISK_MARGIN_BYTES = 64 * 1024 * 1024
+#: The restore writes the objects again, plus WAL: about twice the dump.
+SCRATCH_SIZE_FACTOR = 2.0
+
+
+def _scratch_name(dbname: str) -> str:
+    """A short, safe scratch database name (PostgreSQL limit 63 chars).
+
+    ``<prefix><db>_<YYYYMMDD>_<HHMMSS>``: the date keeps two runs apart and
+    makes a leaked database identifiable by age.
+    """
+    safe = "".join(c if c.isalnum() else "_" for c in dbname.lower())[:20]
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    return (SCRATCH_DB_PREFIX + safe + "_" + stamp)[:63]
+
+
+def _is_scratch_name(name: str) -> bool:
+    """True only for a name this module generates (never for a real DB)."""
+    text = str(name or "")
+    return bool(text) and bool(
+        SCRATCH_DB_PATTERN.match(text) or SCRATCH_DB_LEGACY_PATTERN.match(text)
+    )
+
+
+def _list_scratch_databases(
+    psql: Path, *, host: str, port: int, user: str, password: str
+) -> list[str]:
+    """Every database whose name matches the scratch pattern, sorted."""
+    rows = _psql_scalar(
+        psql, host=host, port=port, user=user, password=password,
+        dbname="postgres",
+        sql=(
+            "SELECT datname FROM pg_database WHERE datname LIKE "
+            f"'{SCRATCH_DB_PREFIX}%' ORDER BY datname"
+        ),
+    )
+    return [row.strip() for row in rows.splitlines() if row.strip()]
+
+
+def _active_scratch_databases(
+    psql: Path, *, host: str, port: int, user: str, password: str
+) -> set[str]:
+    """Scratch databases with a live connection (a run in progress)."""
+    rows = _psql_scalar(
+        psql, host=host, port=port, user=user, password=password,
+        dbname="postgres",
+        sql=(
+            "SELECT DISTINCT datname FROM pg_stat_activity "
+            f"WHERE datname LIKE '{SCRATCH_DB_PREFIX}%' "
+            "AND pid <> pg_backend_pid()"
+        ),
+    )
+    return {row.strip() for row in rows.splitlines() if row.strip()}
+
+
+def cleanup_scratch_databases(
+    psql: Path | None,
+    *,
+    host: str,
+    port: int,
+    user: str,
+    password: str,
+    keep: str = "",
+) -> dict:
+    """Drop leftover verification databases.  Safe and retryable.
+
+    * only names that match :data:`SCRATCH_DB_PATTERN` are considered;
+    * ``keep`` (this run's scratch database) is left alone;
+    * a database with a live connection (another installer still working)
+      is skipped, never killed;
+    * a failed drop is reported, so the next run retries it.
+
+    Returns ``{"removed": [...], "failed": [...], "skipped": [...]}``.
+    """
+    result: dict = {"removed": [], "failed": [], "skipped": []}
+    if psql is None or not Path(psql).is_file():
+        result["skipped"].append("no psql available")
+        return result
+    try:
+        names = _list_scratch_databases(
+            psql, host=host, port=port, user=user, password=password
+        )
+    except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
+        result["failed"].append(f"could not list scratch databases: {exc}")
+        return result
+    active: set[str] = set()
+    if names:
+        try:
+            active = _active_scratch_databases(
+                psql, host=host, port=port, user=user, password=password
+            )
+        except (OSError, subprocess.SubprocessError, RuntimeError):
+            # No activity view: only drop what is not this run's database.
+            active = set()
+    for name in names:
+        if not _is_scratch_name(name):
+            result["skipped"].append(f"{name} (not a verification database)")
+            continue
+        if keep and name == keep:
+            result["skipped"].append(f"{name} (this run)")
+            continue
+        if name in active:
+            result["skipped"].append(f"{name} (in use)")
+            continue
+        detail = _drop_scratch(
+            psql, host=host, port=port, user=user, password=password, name=name
+        )
+        if detail:
+            result["failed"].append(detail)
+        else:
+            result["removed"].append(name)
+    return result
+
+
+def _psql_run(
+    psql: Path,
+    *,
+    host: str,
+    port: int,
+    user: str,
+    password: str,
+    dbname: str,
+    args: list[str],
+    timeout: int = 300,
+) -> subprocess.CompletedProcess:
+    env = {**os.environ, "PGPASSWORD": password}
+    argv = [
+        str(psql), "-X", "-q", "-h", host, "-p", str(port),
+        "-U", user, "-d", dbname, *args,
+    ]
+    return subprocess.run(
+        argv,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+        timeout=timeout,
+    )
+
+
+def _psql_scalar(
+    psql: Path, *, host: str, port: int, user: str, password: str, dbname: str,
+    sql: str,
+) -> str:
+    proc = _psql_run(
+        psql,
+        host=host, port=port, user=user, password=password, dbname=dbname,
+        args=["-t", "-A", "-v", "ON_ERROR_STOP=1", "-c", sql],
+        timeout=120,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"psql query failed (rc={proc.returncode}): "
+            f"{(proc.stderr or proc.stdout).strip()[-1000:]}"
+        )
+    return proc.stdout.strip()
+
+
+def _drop_scratch(
+    psql: Path,
+    *,
+    host: str,
+    port: int,
+    user: str,
+    password: str,
+    name: str,
+    retries: int = 2,
+) -> str:
+    """DROP the scratch database.  Returns '' on success, else a detail.
+
+    Refuses any name that is not a verification database, so the source or a
+    customer database can never be dropped here.  A failed drop (an active
+    connection, a transient server error) is retried; the last detail is
+    returned so the next installer run can retry the cleanup again.
+    """
+    if not _is_scratch_name(name):
+        return f"refusing to drop {name!r}: not a backup verification database"
+    detail = ""
+    for attempt in range(max(1, retries + 1)):
+        try:
+            if attempt:
+                # A connection left open by an interrupted restore blocks
+                # DROP DATABASE; end it, then retry.
+                _psql_run(
+                    psql,
+                    host=host, port=port, user=user, password=password,
+                    dbname="postgres",
+                    args=[
+                        "-c",
+                        "SELECT pg_terminate_backend(pid) "
+                        "FROM pg_stat_activity "
+                        f"WHERE datname = '{name}' "
+                        "AND pid <> pg_backend_pid()",
+                    ],
+                    timeout=60,
+                )
+            proc = _psql_run(
+                psql,
+                host=host, port=port, user=user, password=password,
+                dbname="postgres",
+                args=[
+                    "-v", "ON_ERROR_STOP=1", "-c",
+                    f'DROP DATABASE IF EXISTS "{name}"',
+                ],
+                timeout=120,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:  # pragma: no cover
+            detail = f"scratch database {name} could not be dropped: {exc}"
+            continue
+        if proc.returncode == 0:
+            return ""
+        detail = (
+            f"scratch database {name} could not be dropped: "
+            f"{(proc.stderr or proc.stdout).strip()[-500:]}"
+        )
+    return detail
+
+
+def _server_data_dir(
+    psql: Path, *, host: str, port: int, user: str, password: str
+) -> str:
+    """The server's data directory (needs superuser), or '' when unknown."""
+    try:
+        return _psql_scalar(
+            psql, host=host, port=port, user=user, password=password,
+            dbname="postgres", sql="SHOW data_directory",
+        )
+    except (OSError, subprocess.SubprocessError, RuntimeError):
+        return ""
+
+
+def _free_bytes(path: str) -> int | None:
+    """Free bytes on the volume holding ``path``, or None when unknown."""
+    try:
+        return int(shutil.disk_usage(path).free)
+    except (OSError, ValueError):
+        return None
+
+
+def _estimated_scratch_bytes(dump_bytes: int) -> int:
+    """Conservative size the restore needs on the server volume."""
+    return int(dump_bytes * SCRATCH_SIZE_FACTOR) + SCRATCH_DISK_MARGIN_BYTES
+
+
+def _mb(value: int | None) -> str:
+    return "unknown" if value is None else f"{value / (1024 * 1024):.0f} MB"
+
+
+def _looks_like_disk_full(text: str) -> bool:
+    """PostgreSQL/OS wordings for "no space left"."""
+    lowered = (text or "").lower()
+    return any(
+        phrase in lowered
+        for phrase in (
+            "no space left",
+            "disk full",
+            "disk is full",
+            "could not extend file",
+            "not enough space",
+            "insufficient disk",
+            "enospc",
+        )
+    )
+
+
+def _verify_backup(
+    *,
+    backup_file: str,
+    psql: Path | None,
+    host: str,
+    port: int,
+    user: str,
+    password: str,
+    dbname: str,
+    server_version: str = "",
+    read_revision: bool = True,
+) -> dict:
+    """Restore the dump into a scratch database and check the result.
+
+    Returns a dict for ``provision_report.json``.  ``ok`` is False for every
+    doubt: missing file, empty file, missing restore executable, failed
+    restore, or a restored database without tables.  The caller must block
+    the migration on ``ok`` False.  The original dump is never touched.
+    """
+    started = time.strftime("%Y-%m-%dT%H:%M:%S")
+    result: dict = {
+        "path": str(backup_file),
+        "bytes": 0,
+        "sha256": "",
+        "source_database": f"{dbname}@{host}:{port}",
+        "server_version": str(server_version),
+        "verified_at": started,
+        "verification": "failed",
+        "detail": "",
+        #: Machine-readable reason (Phase 3.1): ok, missing, empty,
+        #: no_restore_tool, insufficient_disk_space, scratch_create_failed,
+        #: restore_failed, structure_invalid, drop_failed.
+        "status_code": "failed",
+        "scratch_database": "",
+        #: True when the scratch database still exists (evidence kept).
+        "scratch_kept": False,
+        "scratch_dropped": False,
+        "restored_tables": 0,
+        "restored_revision": "",
+    }
+    path = Path(backup_file)
+    if not path.is_file():
+        result["detail"] = f"backup file does not exist: {path}"
+        result["status_code"] = "missing"
+        return result
+    size = path.stat().st_size
+    result["bytes"] = size
+    result["sha256"] = _file_sha256(path)
+    if size == 0:
+        result["detail"] = f"backup file is empty: {path}"
+        result["status_code"] = "empty"
+        return result
+    if psql is None or not Path(psql).is_file():
+        result["detail"] = (
+            "no psql (restore executable) is available for the selected "
+            "PostgreSQL instance; the backup cannot be verified"
+        )
+        result["status_code"] = "no_restore_tool"
+        return result
+
+    # Phase 3.1: do not accumulate scratch databases.  Leftovers from an
+    # interrupted run are dropped first (only names this module creates and
+    # never one still in use), and the outcome is recorded.
+    result["scratch_cleanup"] = cleanup_scratch_databases(
+        Path(psql), host=host, port=port, user=user, password=password
+    )
+
+    # Phase 3.1: a restore needs room on the server's volume.  Check it
+    # before creating anything, so a full disk is a clear message instead of
+    # a half-restored database.
+    needed = _estimated_scratch_bytes(size)
+    result["estimated_restore_bytes"] = needed
+    server_dir = _server_data_dir(
+        Path(psql), host=host, port=port, user=user, password=password
+    )
+    free = _free_bytes(server_dir) if server_dir else None
+    result["server_free_bytes"] = free
+    if free is not None and free < needed:
+        result["status_code"] = "insufficient_disk_space"
+        result["detail"] = (
+            "not enough disk space to verify the backup: the restore needs "
+            f"about {_mb(needed)} (twice the {_mb(size)} dump plus a margin) "
+            f"but only {_mb(free)} is free on the PostgreSQL volume "
+            f"({server_dir}). Free space or move the PostgreSQL data "
+            "directory, then run the installer again. The backup itself is "
+            "kept."
+        )
+        return result
+
+    scratch = _scratch_name(dbname)
+    result["scratch_database"] = scratch
+    try:
+        created = _psql_run(
+            psql,
+            host=host, port=port, user=user, password=password, dbname="postgres",
+            args=[
+                "-v", "ON_ERROR_STOP=1", "-c",
+                f'CREATE DATABASE "{scratch}"',
+            ],
+            timeout=120,
+        )
+        if created.returncode != 0:
+            output = (created.stderr or created.stdout).strip()[-800:]
+            if _looks_like_disk_full(output):
+                result["status_code"] = "insufficient_disk_space"
+                result["detail"] = (
+                    "not enough disk space to create the temporary restore "
+                    f"database {scratch} (about {_mb(needed)} are needed, "
+                    f"{_mb(free)} were free): {output}"
+                )
+            else:
+                result["status_code"] = "scratch_create_failed"
+                result["detail"] = (
+                    f"could not create the temporary restore database "
+                    f"{scratch}: {output}"
+                )
+            return result
+
+        restored = _psql_run(
+            psql,
+            host=host, port=port, user=user, password=password, dbname=scratch,
+            args=["-v", "ON_ERROR_STOP=1", "-f", str(path)],
+            timeout=1800,
+        )
+        if restored.returncode != 0:
+            # Keep the scratch database as evidence, but make it identifiable
+            # so the next installer run cleans it up.
+            result["scratch_kept"] = True
+            output = (restored.stderr or restored.stdout).strip()[-1200:]
+            if _looks_like_disk_full(output):
+                result["status_code"] = "insufficient_disk_space"
+                result["detail"] = (
+                    "not enough disk space to restore the backup into the "
+                    f"temporary database {scratch} (about {_mb(needed)} are "
+                    f"needed, {_mb(free)} were free): {output}"
+                )
+            else:
+                result["status_code"] = "restore_failed"
+                result["detail"] = (
+                    "restore into the temporary database "
+                    f"{scratch} failed (rc={restored.returncode}): {output}"
+                )
+            return result
+
+        tables = int(
+            _psql_scalar(
+                psql, host=host, port=port, user=user, password=password,
+                dbname=scratch,
+                sql=(
+                    "SELECT count(*) FROM information_schema.tables "
+                    "WHERE table_schema = 'public'"
+                ),
+            )
+            or "0"
+        )
+        result["restored_tables"] = tables
+        if tables <= 0:
+            result["scratch_kept"] = True
+            result["status_code"] = "structure_invalid"
+            result["detail"] = (
+                f"the restored database {scratch} has no tables in schema "
+                "public"
+            )
+            return result
+        # Readable, queryable, and the alembic record is consistent.
+        _psql_scalar(
+            psql, host=host, port=port, user=user, password=password,
+            dbname=scratch,
+            sql="SELECT 1 FROM pg_catalog.pg_class LIMIT 1",
+        )
+        if read_revision:
+            try:
+                revision_rows = _psql_scalar(
+                    psql, host=host, port=port, user=user, password=password,
+                    dbname=scratch,
+                    sql="SELECT count(*) FROM alembic_version",
+                )
+                if int(revision_rows or "0") > 1:
+                    result["scratch_kept"] = True
+                    result["status_code"] = "structure_invalid"
+                    result["detail"] = (
+                        f"the restored database {scratch} has more than one "
+                        "alembic_version row"
+                    )
+                    return result
+                result["restored_revision"] = _psql_scalar(
+                    psql, host=host, port=port, user=user, password=password,
+                    dbname=scratch,
+                    sql="SELECT version_num FROM alembic_version",
+                )
+            except RuntimeError:
+                # No alembic table in the dump: the structure check above is
+                # the authority.  This is normal on a pre-migration dump of
+                # a database that was never migrated.
+                result["restored_revision"] = ""
+    except (OSError, subprocess.SubprocessError, RuntimeError, ValueError) as exc:
+        result["scratch_kept"] = True
+        result["status_code"] = "restore_failed"
+        result["detail"] = f"backup verification error: {exc}"
+        return result
+
+    # The dump restored and the structure is valid: the scratch database is
+    # no longer evidence, so it is dropped.  A failed drop does not change
+    # the verdict on the BACKUP; it is reported and retried next run.
+    drop_detail = _drop_scratch(
+        psql, host=host, port=port, user=user, password=password, name=scratch
+    )
+    result["verification"] = "restored"
+    result["status_code"] = "ok"
+    result["detail"] = "restored into a scratch database and checked"
+    if drop_detail:
+        result["scratch_kept"] = True
+        result["drop_error"] = drop_detail
+        result["detail"] += (
+            "; the temporary database is kept for now and the next installer "
+            "run removes it (" + drop_detail + ")"
+        )
+    else:
+        result["scratch_dropped"] = True
+    return result
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -595,6 +1131,31 @@ def main(argv: list[str] | None = None) -> int:
 
     plan = plan_provisioning(port=args.db_port, instances=instances)
     print(f"plan: {plan.action} ({'; '.join(plan.reasons)})")
+
+    # ── 1b. Phase 3.1: cleanup-only mode ──────────────────────────────
+    # A safe, retryable cleanup of verification databases.  It can only ever
+    # drop names this module generated and never one that is in use.
+    if args.cleanup_scratch:
+        source = shim or plan.instance
+        cleanup_psql = (
+            Path(source.psql) if source is not None and source.psql else None
+        )
+        if cleanup_psql is None or admin_password is None:
+            return _fail(
+                data_dir,
+                "--cleanup-scratch needs a reachable PostgreSQL server with "
+                "psql and the maintenance password",
+                1,
+            )
+        cleanup = cleanup_scratch_databases(
+            cleanup_psql,
+            host="127.0.0.1",
+            port=args.db_port,
+            user=args.admin_user,
+            password=admin_password,
+        )
+        print(json.dumps({"scratch_cleanup": cleanup}, indent=2))
+        return 1 if cleanup["failed"] else 0
 
     # ── 2. dedicated install (production M1, gated by R3) ─────────────
 
@@ -861,6 +1422,7 @@ def main(argv: list[str] | None = None) -> int:
 
     # ── 4. optional pre-migration backup (M3) ─────────────────────────
     backup_file = ""
+    verification: dict | None = None
     if args.backup_dir:
         source = shim or plan.instance
         if source is None or source.pg_dump is None:
@@ -887,6 +1449,37 @@ def main(argv: list[str] | None = None) -> int:
             backup_dir=args.backup_dir,
         )
         print(f"backup: {backup_file}")
+        if os.environ.get("KLICKPOS_BACKUP_VERIFY_FAIL") == "1":
+            # Installer-only failure injection (Phase 3 rehearsal test): make
+            # the dump un-restorable so the verification path is exercised
+            # against a REAL blocked migration.  Never set in production.
+            with open(backup_file, "wb") as handle:
+                handle.write(b"\x00\x01 injected corruption for the test\n")
+            print("note: KLICKPOS_BACKUP_VERIFY_FAIL=1 -> dump corrupted on purpose")
+
+        # Phase 3: a dump is only a backup once a restore proved it.
+        verification = _verify_backup(
+            backup_file=backup_file,
+            psql=Path(source.psql) if source.psql else None,
+            host="127.0.0.1",
+            port=args.db_port,
+            user=args.admin_user,
+            password=admin_password,
+            dbname=args.db_name,
+            server_version=str(getattr(source, "version_text", "") or ""),
+        )
+        print(
+            "backup verification: "
+            f"{verification['verification']} - {verification['detail']}"
+        )
+        if verification["verification"] != "restored":
+            return _fail(
+                data_dir,
+                "the pre-migration backup could not be verified, so the "
+                "migration was not started. " + str(verification["detail"]),
+                1,
+                extra={"backup": verification},
+            )
 
     # ── 5. provision (create-if-absent, migrate, RBAC) ────────────────
     report_path = Path(
@@ -906,11 +1499,15 @@ def main(argv: list[str] | None = None) -> int:
         )
         payload = report.as_dict()
         payload["backup_file"] = backup_file
+        if backup_file:
+            payload["backup"] = verification
         failed = not report.ok
     except ProvisioningError as exc:
         payload = {"ok": False, "error": str(exc)}
         if exc.report is not None:
             payload["report"] = exc.report.as_dict()
+        if backup_file and verification:
+            payload["backup"] = verification
         failed = True
 
     if (

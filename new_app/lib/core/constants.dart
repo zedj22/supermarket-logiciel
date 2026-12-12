@@ -32,4 +32,23 @@ class AppConstants {
   static const Duration heartbeatInterval = Duration(seconds: 10);
   static const int heartbeatFailureThreshold = 2;
   static const Duration backoffCap = Duration(seconds: 30);
+
+  /// Database outage recovery (automatic PostgreSQL supervision).
+  ///
+  /// The backend watchdog probes every 2 s while unhealthy, so the client
+  /// polls on the same cadence to surface the localized indicator within
+  /// roughly three seconds of the service stopping. Idle polling is slow
+  /// (15 s) and only reads `/health`, which never touches the database
+  /// beyond a single `SELECT 1`.
+  static const Duration dbDegradedPollInterval = Duration(seconds: 2);
+  static const Duration dbHealthyPollInterval = Duration(seconds: 15);
+  static const Duration dbProbeTimeout = Duration(seconds: 4);
+
+  /// Bounded retry for SAFE (idempotent) requests only: three attempts,
+  /// 300 / 900 / 2700 ms. Mutations are never retried automatically.
+  static const List<Duration> safeRetryDelays = <Duration>[
+    Duration(milliseconds: 300),
+    Duration(milliseconds: 900),
+    Duration(milliseconds: 2700),
+  ];
 }

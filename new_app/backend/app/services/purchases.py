@@ -57,10 +57,15 @@ from app.schemas.purchase import (
     PurchaseLineResponse,
     PurchaseListResponse,
     PurchaseResponse,
+    PurchaseReturnResponse,
     PurchaseUpdateRequest,
 )
 from app.services.base import BaseService
 from app.services.inventory import InventoryService
+from app.services.purchase_returns import (
+    PurchaseReturnService,
+    to_return_response,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -123,6 +128,25 @@ class PurchaseService(BaseService):
 
     def get(self, purchase_id: uuid.UUID) -> Purchase:
         return self.repo.get_by_id_or_none(purchase_id)
+
+    def detail(self, purchase_id: uuid.UUID) -> PurchaseResponse:
+        """Purchase detail plus partial-return tracking and history."""
+        purchase = self.repo.get_by_id_or_none(purchase_id)
+        if purchase is None:
+            raise NotFoundError(
+                message="Purchase not found",
+                details={"purchase_id": str(purchase_id)},
+            )
+        returns = PurchaseReturnService(self.db)
+        return to_response(
+            purchase,
+            returned_quantities=returns.returned_quantities(purchase_id),
+            returned_total=returns.returned_total(purchase_id),
+            returns=[
+                to_return_response(row)
+                for row in returns.return_history(purchase_id)
+            ],
+        )
 
     def product_history(
         self,
@@ -1174,11 +1198,107 @@ def _build_line(purchase_id: uuid.UUID, snap: dict[str, Any]) -> PurchaseLine:
 
 
 def to_response(
-    purchase: Purchase, *, idempotent_replay: bool = False
+    purchase: Purchase,
+    *,
+    idempotent_replay: bool = False,
+    returned_quantities: dict[uuid.UUID, Decimal] | None = None,
+    returned_total: Decimal | None = None,
+    returns: list[PurchaseReturnResponse] | None = None,
 ) -> PurchaseResponse:
     """Map a purchase header + lines onto the API response."""
     supplier_name = (
         purchase.supplier.name if purchase.supplier is not None else None
+    )
+    returned_quantities = returned_quantities or {}
+    returns = returns or []
+    returned_total = quantize_money(returned_total or Decimal("0"))
+    total = quantize_money(to_decimal(purchase.total))
+    net_total = quantize_money(max(total - returned_total, Decimal("0")))
+    paid = quantize_money(to_decimal(purchase.paid))
+
+    # Return arithmetic per line. Every value comes from the STORED
+    # original line plus the CONFIRMED return quantities: stored purchase
+    # data is never rewritten (data-integrity rule). Returns are summed
+    # across all confirmed return documents, never just the latest one.
+    lines: list[PurchaseLineResponse] = []
+    original_qty_total = Decimal("0")
+    returned_qty_total = Decimal("0")
+    remaining_qty_total = Decimal("0")
+    for ln in purchase.lines:
+        original_qty = to_decimal(ln.quantity).quantize(QTY_QUANTUM)
+        returned_qty = to_decimal(
+            returned_quantities.get(ln.id, Decimal("0"))
+        ).quantize(QTY_QUANTUM)
+        remaining_qty = max(original_qty - returned_qty, Decimal("0"))
+        unit_cost = quantize_money(to_decimal(ln.unit_cost))
+        line_total = quantize_money(to_decimal(ln.line_total))
+        returned_amount = quantize_money(returned_qty * unit_cost)
+        original_qty_total += original_qty
+        returned_qty_total += returned_qty
+        remaining_qty_total += remaining_qty
+        lines.append(
+            PurchaseLineResponse(
+                id=ln.id,
+                product_id=ln.product_id,
+                variant_id=ln.variant_id,
+                product_name=ln.product_name,
+                product_sku=ln.product_sku,
+                product_barcode=ln.product_barcode,
+                product_unit=ln.product_unit,
+                purchase_unit_id=ln.purchase_unit_id,
+                purchase_unit_name=ln.purchase_unit_name,
+                unit_multiplier=(
+                    to_decimal(ln.unit_multiplier)
+                    if ln.unit_multiplier is not None
+                    else None
+                ),
+                quantity=original_qty,
+                unit_cost=unit_cost,
+                base_qty_equivalent=(
+                    to_decimal(ln.base_qty_equivalent)
+                    if ln.base_qty_equivalent is not None
+                    else None
+                ),
+                line_total=line_total,
+                original_line_total=line_total,
+                selling_price=(
+                    quantize_money(to_decimal(ln.selling_price))
+                    if ln.selling_price is not None
+                    else None
+                ),
+                affects_inventory=bool(ln.affects_inventory),
+                returned_quantity=returned_qty,
+                remaining_returnable_quantity=remaining_qty,
+                returned_line_amount=returned_amount,
+                net_line_total=quantize_money(
+                    max(line_total - returned_amount, Decimal("0"))
+                ),
+            )
+        )
+
+    # Supplier money stays separated: the return value applied to the
+    # payable, the value that could NOT be applied (no supplier credit or
+    # cash refund exists in this model), and the payable that remains.
+    applied_reduction = quantize_money(
+        sum(
+            (
+                to_decimal(getattr(row, "payable_reduction", Decimal("0")))
+                for row in returns
+            ),
+            Decimal("0"),
+        )
+    )
+    unapplied_amount = quantize_money(
+        sum(
+            (
+                to_decimal(getattr(row, "unapplied_amount", Decimal("0")))
+                for row in returns
+            ),
+            Decimal("0"),
+        )
+    )
+    net_remaining = quantize_money(
+        max(total - paid - applied_reduction, Decimal("0"))
     )
     return PurchaseResponse(
         id=purchase.id,
@@ -1189,7 +1309,7 @@ def to_response(
         user_id=purchase.user_id,
         subtotal=quantize_money(to_decimal(purchase.subtotal)),
         discount=quantize_money(to_decimal(purchase.discount)),
-        total=quantize_money(to_decimal(purchase.total)),
+        total=total,
         paid=quantize_money(to_decimal(purchase.paid)),
         remaining=quantize_money(
             max(
@@ -1212,39 +1332,16 @@ def to_response(
         cancelled_at=purchase.cancelled_at,
         created_at=purchase.created_at,
         updated_at=purchase.updated_at,
-        lines=[
-            PurchaseLineResponse(
-                id=ln.id,
-                product_id=ln.product_id,
-                variant_id=ln.variant_id,
-                product_name=ln.product_name,
-                product_sku=ln.product_sku,
-                product_barcode=ln.product_barcode,
-                product_unit=ln.product_unit,
-                purchase_unit_id=ln.purchase_unit_id,
-                purchase_unit_name=ln.purchase_unit_name,
-                unit_multiplier=(
-                    to_decimal(ln.unit_multiplier)
-                    if ln.unit_multiplier is not None
-                    else None
-                ),
-                quantity=to_decimal(ln.quantity),
-                unit_cost=quantize_money(to_decimal(ln.unit_cost)),
-                base_qty_equivalent=(
-                    to_decimal(ln.base_qty_equivalent)
-                    if ln.base_qty_equivalent is not None
-                    else None
-                ),
-                line_total=quantize_money(to_decimal(ln.line_total)),
-                selling_price=(
-                    quantize_money(to_decimal(ln.selling_price))
-                    if ln.selling_price is not None
-                    else None
-                ),
-                affects_inventory=bool(ln.affects_inventory),
-            )
-            for ln in purchase.lines
-        ],
+        lines=lines,
+        returned_total=returned_total,
+        net_total=net_total,
+        original_quantity_total=original_qty_total.quantize(QTY_QUANTUM),
+        returned_quantity_total=returned_qty_total.quantize(QTY_QUANTUM),
+        remaining_quantity_total=remaining_qty_total.quantize(QTY_QUANTUM),
+        applied_payable_reduction=applied_reduction,
+        unapplied_return_amount=unapplied_amount,
+        net_remaining=net_remaining,
+        returns=returns,
         idempotent_replay=idempotent_replay,
     )
 

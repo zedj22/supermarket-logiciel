@@ -19,6 +19,18 @@ Two operations, deliberately separated:
 
 Provisioning calls this explicitly (``provision_database``); ordinary
 application startup never does.
+
+CLI (``python -m app.core.rbac_bootstrap``):
+
+``--apply``
+    Run :func:`initialize_rbac` (idempotent seed) and then audit.  Used by
+    ``tools/dev_recovery_lab.ps1 -Action Setup`` because a freshly migrated
+    development database has no roles or permissions at all.
+
+no flag
+    Read-only audit, exactly as before: exit 0 when complete, 1 when
+    something is missing.  It never seeds, so it stays safe to point at a
+    live database.
 """
 
 from __future__ import annotations
@@ -192,11 +204,22 @@ def initialize_rbac(db: Session | None = None) -> RbacReport:
             session.close()
 
 
-def run_rbac_audit() -> int:
-    """CLI entry point: ``python -m app.core.rbac_bootstrap``."""
+def run_rbac_audit(argv: list[str] | None = None) -> int:
+    """CLI entry point: ``python -m app.core.rbac_bootstrap [--apply]``.
+
+    ``--apply`` seeds the catalog before auditing; without it the command is
+    strictly read-only.  ``users`` is never written either way.
+    """
     import sys
 
-    report = audit_rbac()
+    args = list(sys.argv[1:] if argv is None else argv)
+    unknown = [arg for arg in args if arg != "--apply"]
+    if unknown:
+        print("usage: python -m app.core.rbac_bootstrap [--apply]", file=sys.stderr)
+        print(f"unknown argument(s): {' '.join(unknown)}", file=sys.stderr)
+        return 2
+
+    report = initialize_rbac() if "--apply" in args else audit_rbac()
     print(report.summary)
     if not report.ok:
         print(report.as_dict(), file=sys.stderr)

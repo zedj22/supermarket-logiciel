@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
   P1 (release blocker): forbidden-file gate over the STAGED payload.
 
@@ -8,7 +8,12 @@
 
     * environment/secret files        .env, secrets.env, database.env, pg_admin.env
     * local state / dumps             backups/, data/, logs/, *.sql, *.dump
-    * developer trees                 .venv/, tests/, test/, tools/, __pycache__/, .git/
+    * developer trees                 .venv/, tests/, test/, tools/, docs/,
+                                      __pycache__/, .git/
+                                      (tools/ and docs/ are workspace-only:
+                                      dev_recovery_lab.ps1 and
+                                      RECOVERY_MANUAL_TEST.md must never
+                                      reach a customer payload)
     * bytecode / logs / build junk    *.pyc, *.pyo, *.log, flutter logs
 
   EXCEPTION (F-03/QW-02): `backend/app/**/__pycache__/*.pyc` and
@@ -75,14 +80,17 @@ $warnings = New-Object System.Collections.Generic.List[string]
 $globalForbiddenNames = @(
     '.env', 'secrets.env', 'database.env', 'pg_admin.env',
     'signing_keystore.json', 'issuance_log.jsonl', 'tatus',
-    'backend.log', 'flutter-crash.log', 'supermarket_pro.db'
+    'backend.log', 'flutter-crash.log', 'supermarket_pro.db',
+    # install.txt is written by a COMPLETED install, never shipped: a copy in
+    # the payload would land in {app} before the installer reads it.
+    'install.txt'
 )
 
 # Path segments forbidden inside the first-party tree only.
 $firstPartyForbiddenSegments = @(
     '.venv', '.git', '__pycache__', '.dart_tool', '.pytest_cache',
     '.mypy_cache', '.ruff_cache', 'backups', 'logs', 'tests', 'test',
-    'tools', 'node_modules', 'build'
+    'tools', 'docs', 'node_modules', 'build'
 )
 
 # Extensions forbidden inside the first-party tree only.
@@ -208,6 +216,30 @@ foreach ($f in $manifest.files) {
 foreach ($r in $required) {
     if (-not $paths.ContainsKey($r)) {
         $violations.Add("required file missing from payload: $r")
+    }
+}
+
+# ── M1 / Phase C: the complete Alembic chain must be in the payload ─────────
+# The gate used to require only backend/migrations/env.py, so a truncated
+# stage could pass with no migration files at all (or a chain ending at an
+# older revision).  The chain is read as text with the SHIPPED interpreter:
+# no database, no Alembic runtime, no application import.
+$versionsDir = Join-Path $StageDir 'backend\migrations\versions'
+$stagePy = Join-Path $StageDir 'backend\python\python.exe'
+$chainScript = Join-Path $PSScriptRoot 'verify_migration_chain.py'
+if (-not (Test-Path -LiteralPath $versionsDir)) {
+    $violations.Add('required directory missing from payload: backend/migrations/versions')
+} elseif (-not (Test-Path -LiteralPath $stagePy)) {
+    $violations.Add('required file missing from payload: backend/python/python.exe (Alembic chain check cannot run)')
+} elseif (-not (Test-Path -LiteralPath $chainScript)) {
+    $violations.Add("release-check script missing: $chainScript")
+} else {
+    $chainOutput = & $stagePy $chainScript --versions-dir $versionsDir 2>&1 | Out-String
+    $chainCode = $LASTEXITCODE
+    if ($chainCode -ne 0) {
+        $violations.Add("Alembic chain check failed on the staged payload:/$($chainOutput.Trim())")
+    } else {
+        Write-Host ("[payload] " + ($chainOutput.Trim()))
     }
 }
 

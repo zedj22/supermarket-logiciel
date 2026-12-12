@@ -19,7 +19,7 @@
 #endif
 
 #define MyAppName "Klick POS"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.0.1"
 #define MyAppPublisher "Klick POS"
 ; F-09 single switch for the WinSW service account.  Change this ONE value
 ; to "LocalSystem" and rebuild to fall back to the account every build before
@@ -31,6 +31,12 @@
 #if Defined(REHEARSAL)
   #define ModeTag "REHEARSAL"
   #define OutName "KlickPOS-Setup-REHEARSAL"
+  ; Phase 2.1: the rehearsal build registers its OWN service so the health
+  ; gate and the service path can be exercised without touching the real
+  ; Klick POS service.  Unique name, isolated binary, LocalSystem account
+  ; (no stored password), isolated data root.
+  #define ServiceName "SupermarketProBackendRehearsal"
+  #define ServiceAccountForInstall "LocalSystem"
   #define AppIdGuid "{{6F2B9D4E-1C7A-4E5B-9A03-77D2C4E8B110}"
   #define InstallDir "D:\R5Isolation\app"
   #define DataDir "D:\R5Isolation\data"
@@ -41,6 +47,8 @@
 #else
   #define ModeTag "PRODUCTION"
   #define OutName "KlickPOS-Setup"
+  #define ServiceName "SupermarketProBackend"
+  #define ServiceAccountForInstall ServiceAccountMode
   #define AppIdGuid "{{9E41A7C2-5B3F-4D18-B6E9-0C5A2F7D3301}"
   #define InstallDir "{autopf}\Supermarket Pro"
   #define DataDir "{commonappdata}\SupermarketPro"
@@ -129,18 +137,12 @@ external 'SetEnvironmentVariableW@kernel32.dll stdcall';
 
 var
   StepLog: string;
-  UpgradeMode: Boolean;
-  PendingDbName: string;
-  PendingSeq: Integer;
   { Wizard page for the maintenance (superuser) password of a PostgreSQL
     server that already exists on this PC (reuse path). }
   { Inno Setup 7 still exposes the wizard page as TInputQueryWizardPage;
     the short TInputQueryPage alias is not defined by its Pascal Script. }
   PgAdminPage: TInputQueryWizardPage;
   PgAdminPassword: string;
-  { Fresh-install database name chosen by the wizard when the default name
-    is already taken on the reused server (wins over the /DBNAME default). }
-  PgDbNameOverride: string;
   PgDbList: string;
   { Cached readiness detection (ShouldSkipPage is called repeatedly). }
   PgDetectDone: Boolean;
@@ -155,11 +157,6 @@ var
     wizard must never then say the installation succeeded. }
   SelfCheckFailed: Boolean;
   SelfCheckReason: string;
-  { M5 identity: True when a previous installation left its configuration
-    in <DATA_DIR>\config (.env names the database, and the data root
-    survives the uninstall).  The reinstall then keeps THAT database
-    instead of creating a new, empty one next to the surviving data. }
-  IdentityReused: Boolean;
   { Cached decision for the maintenance-password page: computed ONCE from
     the server itself (a real psql login), never from a stored guess. }
   PgPageNeededDone: Boolean;
@@ -171,6 +168,24 @@ var
   { Cached <depend> target (computed once: SCM/WMI queries are not free). }
   PgDepResolved: string;
   PgDepResolvedDone: Boolean;
+  { H2: the last working payload, preserved across an upgrade. }
+  RollbackDir: string;
+  RollbackPrepared: Boolean;
+  { True once the migration completed: from then on the NEW binaries must
+    stay active, because the database schema is already the new one. }
+  MigrationSucceeded: Boolean;
+  { Phase 3: the pre-migration step refused to run (for example an
+    unverifiable backup).  Setup must then exit with a failure code even
+    though the wizard's error box is suppressed. }
+  MigrationBlocked: Boolean;
+  { True only when identity was committed: the install is complete. }
+  ActivationCommitted: Boolean;
+  { True when a failed step already restored the previous payload, so the
+    end-of-setup hook does not try twice. }
+  RollbackDone: Boolean;
+  { True when restoring the previous payload itself failed: the preserved
+    copy is then the LAST good payload and must not be deleted. }
+  RollbackFailed: Boolean;
 
 function DataRoot: string;
 begin
@@ -245,36 +260,486 @@ begin
   Result := #13#10;
 end;
 
-{ Database name recorded by a previous installation in
-  <DATA_DIR>\config\.env (DATABASE_URL=.../<dbname>).  Empty when there is
-  none.  This is what makes an uninstall+reinstall keep the SAME database
-  instead of creating a second, EMPTY one next to the data that survived
-  (M5: the data root is never deleted by uninstall). }
-function DatabaseNameFromEnv: string;
+{ Installation identity (install.txt, install_seq.txt, config\.env) lives in
+  identity.iss so that installer\tests\identity_test.iss can exercise the
+  SAME code in an isolated environment.  It is included here, after the
+  helpers it calls (AppRoot/DataRoot/ReadKeyValue/ReadAllText/LogStep) and
+  before anything that uses UpgradeMode/PendingDbName/PgDbNameOverride. }
+#include "identity.iss"
+
+{ ── H2: safe activation on an upgrade ───────────────────────────────────
+
+  Verified behaviour this is built on (do not assume more):
+
+  * Inno Setup rolls installed files back only while its uninstall log is
+    still open.  The log is finalised before the post-install step runs, so
+    an error inside CurStepChanged(ssPostInstall) does NOT restore the
+    files that [Files] already overwrote.  Its rollback therefore cannot be
+    used as the payload rollback.
+  * CurStepChanged(ssInstall) runs BEFORE [Files]; DeinitializeSetup runs
+    once when Setup ends, on success, on failure and on cancel.  A flag set
+    in ssPostInstall is the documented way to tell the two cases apart.
+  * WinSW registers the backend service with <startmode>Automatic</startmode>
+    and the SCM re-registers it only at winsw-install.  Setting the start
+    type to demand with `sc config` stops the SCM from starting it on its
+    own (including after a reboot) while the payload is being replaced.
+
+  Order on an upgrade:
+
+    ssInstall      stop service -> start type "demand" -> move
+                   <app>\app and <app>\backend to <app>\previous\
+    Files step     the new payload is copied into <app>
+    ssPostInstall  backup, migrate; MigrationSucceeded := True
+                   health check; CommitIdentity; CommitActivation
+                   (deletes <app>\previous, service back to auto)
+    end of Setup   no committed activation and no successful migration ->
+                   the previous payload is moved back, service re-enabled
+                   and started: the POS runs the OLD version on the OLD
+                   schema again, and nothing is half-installed.
+
+  The two directories are MOVED, not copied: the swap costs no disk space
+  and the rollback is a rename.  The WinSW wrapper and its XML stay in
+  place; they are version-neutral and their paths do not change. }
+
+{ ── service identity ────────────────────────────────────────────────────
+
+  A REHEARSAL install may share this PC with a real Klick POS installation.
+  Every service command (start type, start, stop) must therefore prove that
+  the named service is THIS installation's service, or do nothing at all.
+
+  The proof is an EXACT path comparison, never a substring: a service at
+  `D:\R5Isolation\app-old\SupermarketProBackend.exe` contains the install
+  root as text but is a different program.  A junction / symbolic link in
+  the install path is refused too: `D:\R5Isolation\app` could be a link to
+  `C:\Program Files\Supermarket Pro` and the path text would still match.
+  When the proof fails the installer fails closed. }
+
+{ Upper-cased `sc qc <Name>` output, or '' when it could not be read. }
+function ServiceQcText(const Name: string): string;
 var
-  Url, Tail: string;
-  P: Integer;
+  TmpFile, CmdLine: string;
+  Rc: Integer;
 begin
   Result := '';
-  Url := ReadKeyValue(DataRoot + '\config\.env', 'DATABASE_URL');
-  if Url = '' then
+  TmpFile := ExpandConstant('{tmp}\sc-qc.txt');
+  if FileExists(TmpFile) then DeleteFile(TmpFile);
+  CmdLine := '/C sc qc "' + Name + '" > "' + TmpFile + '" 2>NUL';
+  if not Exec(ExpandConstant('{cmd}'), CmdLine, '', SW_HIDE,
+      ewWaitUntilTerminated, Rc) then
     exit;
-  Tail := Url;
-  P := Length(Tail);
-  while (P > 0) and (Tail[P] <> '/') do
-    P := P - 1;
+  Result := Uppercase(ReadAllText(TmpFile));
+end;
+
+{ The text after `Key:` on the same line, outer double quotes removed.
+  The input is already upper-cased, so the result is too. }
+function LineValueAfter(const Text, Key: string): string;
+var
+  P, Q: Integer;
+begin
+  Result := '';
+  P := Pos(Key, Text);
   if P = 0 then
     exit;
-  Tail := Copy(Tail, P + 1, Length(Tail) - P);
-  P := Pos('?', Tail);
-  if P > 0 then
-    Tail := Copy(Tail, 1, P - 1);
-  Tail := Trim(Tail);
-  { Only a plain identifier: the backend validates it again, and a name
-    with a space or a quote is never trusted from a file. }
-  if (Tail = '') or (Pos(' ', Tail) > 0) then
+  P := P + Length(Key);
+  while (P <= Length(Text)) and (Text[P] <> ':') and (Text[P] <> #13) and
+      (Text[P] <> #10) do
+    P := P + 1;
+  if (P > Length(Text)) or (Text[P] <> ':') then
     exit;
-  Result := Tail;
+  Q := P + 1;
+  while (Q <= Length(Text)) and (Text[Q] <> #13) and (Text[Q] <> #10) do
+    Q := Q + 1;
+  Result := Trim(Copy(Text, P + 1, Q - P - 1));
+  if (Length(Result) >= 2) and (Result[1] = '"') and
+     (Result[Length(Result)] = '"') then
+    Result := Copy(Result, 2, Length(Result) - 2);
+end;
+
+{ Case- and trailing-backslash-insensitive form used for comparison only. }
+function NormPath(const Path: string): string;
+var
+  S: string;
+begin
+  S := Uppercase(Trim(Path));
+  while (Length(S) > 3) and (S[Length(S)] = '\') do
+    Delete(S, Length(S), 1);
+  Result := S;
+end;
+
+function SamePath(const A, B: string): Boolean;
+begin
+  Result := (A <> '') and (B <> '') and (NormPath(A) = NormPath(B));
+end;
+
+{ True when this path itself is a junction, symbolic link or mount point.
+  fsutil exit 0 = it IS a reparse point; 4390 = it is not.  Any other result
+  is treated as "unknown", which the caller treats as unsafe. }
+function IsReparsePoint(const Path: string): Boolean;
+var
+  Rc: Integer;
+begin
+  Result := False;
+  if (not DirExists(Path)) and (not FileExists(Path)) then
+    exit;
+  if not Exec(ExpandConstant('{cmd}'),
+      '/C fsutil reparsepoint query "' + Path + '" >NUL 2>NUL', '',
+      SW_HIDE, ewWaitUntilTerminated, Rc) then
+    exit;
+  Result := (Rc = 0);
+end;
+
+{ True when ANY component of the path is redirected. }
+function PathChainIsRedirected(const Path: string): Boolean;
+var
+  P, Parent: string;
+begin
+  Result := True;
+  P := NormPath(Path);
+  { Stop AT the drive root: ExtractFileDir('D:\') is 'D:\' again, so a
+    `while Length(P) > 2` loop never ends on a drive-letter path (observed:
+    the installer spun at 100% CPU after the rehearsal health gate).  The
+    root itself is still checked; a path that no longer shrinks also stops. }
+  while Length(P) > 0 do begin
+    if IsReparsePoint(P) then
+      exit;
+    if Length(P) <= 3 then
+      break;                      { drive root, already checked }
+    Parent := NormPath(ExtractFileDir(P));
+    if Parent = P then
+      break;                      { no progress possible: fail closed }
+    P := Parent;
+  end;
+  Result := False;
+end;
+
+function ServiceBinaryPath(const Name: string): string;
+begin
+  Result := LineValueAfter(ServiceQcText(Name), 'BINARY_PATH_NAME');
+end;
+
+{ True when service Name really runs Exe (exact path, no substring). }
+function ServiceRunsBinary(const Name, Exe: string): Boolean;
+begin
+  Result := SamePath(ServiceBinaryPath(Name), Exe);
+end;
+
+{ True only when the service of THIS build mode runs a binary from THIS
+  install tree, reached without a reparse point.  A REHEARSAL build uses its
+  own service name, so the production service can never match, and the
+  production build can never match the rehearsal one. }
+function ServiceBelongsToThisInstall: Boolean;
+var
+  Qc, Actual, Expected: string;
+begin
+  Result := False;
+  Qc := ServiceQcText('{#ServiceName}');
+  if Pos('SERVICE_NAME', Qc) = 0 then
+    exit;                                   { no service of that name }
+  Actual := LineValueAfter(Qc, 'BINARY_PATH_NAME');
+  Expected := AppRoot + '\SupermarketProBackend.exe';
+  if not SamePath(Actual, Expected) then begin
+    LogStep('service identity: service "{#ServiceName}" runs "' + Actual +
+      '", not "' + Expected + '"; it is not this installation''s service');
+    exit;
+  end;
+  if not FileExists(Expected) then
+    exit;
+  if PathChainIsRedirected(AppRoot) then begin
+    LogStep('service identity: the install path contains a reparse point ' +
+      '(junction/link); service commands are refused');
+    exit;
+  end;
+  Result := True;
+end;
+
+{ A health-gate failure raises an exception; with /SILENT /VERYSILENT and
+  /SUPPRESSMSGBOXES Inno dismisses the error box with its default button and
+  still exits with 0 (observed: the gate failed, the payload and the service
+  were left in the safe state, and the exit code said "success").  This is
+  the documented way to turn that into a failure code. }
+function GetCustomSetupExitCode: Integer;
+begin
+  if SelfCheckFailed or MigrationBlocked then
+    Result := 1
+  else
+    Result := 0;
+end;
+
+procedure SetServiceStartType(const Mode: string);
+var
+  Rc: Integer;
+begin
+  if not ServiceBelongsToThisInstall then begin
+    LogStep('service start type NOT changed: "{#ServiceName}" is not this ' +
+      'installation''s service (or no service exists yet)');
+    exit;
+  end;
+  Rc := RunExe('service-start-' + Mode, ExpandConstant('{cmd}'),
+    '/C sc config "{#ServiceName}" start= ' + Mode + ' >NUL 2>NUL', '');
+  LogStep(Format('service start type -> %s (exit %d)', [Mode, Rc]));
+end;
+
+function MovePath(const Src, Dst: string): Boolean;
+begin
+  { `move src dst` with an existing directory dst moves src INSIDE dst
+    (dst\src) and still reports success.  That would hide a failed restore
+    and leave a nested payload, so an existing destination is a refusal. }
+  if DirExists(Dst) then begin
+    LogStep('MOVE REFUSED: the destination already exists: ' + Dst);
+    Result := False;
+    exit;
+  end;
+  Result := RunExe('move ' + Src, ExpandConstant('{cmd}'),
+    '/C move /Y "' + Src + '" "' + Dst + '" >NUL 2>NUL', AppRoot) = 0;
+  if Result then
+    LogStep('moved ' + Src + ' -> ' + Dst)
+  else
+    LogStep('MOVE FAILED: ' + Src + ' -> ' + Dst);
+end;
+
+{ Total size of the files under Path, in bytes.  Directories are walked; a
+  file that cannot be read adds nothing (the preflight then just sees less
+  and the real move reports the problem). }
+function DirSizeBytes(const Path: string): Int64;
+var
+  FindRec: TFindRec;
+begin
+  Result := 0;
+  if not FindFirst(Path + '\*', FindRec) then
+    exit;
+  try
+    repeat
+      if (FindRec.Name <> '.') and (FindRec.Name <> '..') then begin
+        if (FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
+          Result := Result + DirSizeBytes(Path + '\' + FindRec.Name)
+        else
+          Result := Result +
+            (Int64(FindRec.SizeHigh) shl 32) + Int64(FindRec.SizeLow);
+      end;
+    until not FindNext(FindRec);
+  finally
+    FindClose(FindRec);
+  end;
+end;
+
+{ Free bytes on the volume that holds Path, or -1 when Windows cannot say. }
+function FreeBytesOn(const Path: string): Int64;
+var
+  Free, Total: Int64;
+begin
+  Result := -1;
+  if GetSpaceOnDisk64(Path, Free, Total) then
+    Result := Free;
+end;
+
+{ Fails the install BEFORE any file moves when the volume cannot hold the
+  retained previous payload plus the incoming new payload.
+
+  Required = (size of app + backend) + 20 % + 256 MB.  The old tree is moved
+  (a rename, no copy), but the new payload is copied next to it, so the
+  volume needs roughly one more payload plus working room. }
+procedure RequireSpaceForRollback;
+var
+  Need, Required, Free, OverrideMb: Int64;
+  OverrideText, Msg: string;
+begin
+  Need := DirSizeBytes(AppRoot + '\app') + DirSizeBytes(AppRoot + '\backend');
+  Required := (Need + (Need div 5)) + (256 * 1024 * 1024);
+
+#if Defined(REHEARSAL)
+  { Test hook, rehearsal only: pretend the volume is smaller so the refusal
+    path can be exercised without filling a real disk. }
+  OverrideText := Trim(GetEnv('KLICKPOS_PREFLIGHT_FREE_MB'));
+  if OverrideText <> '' then begin
+    OverrideMb := StrToInt64Def(OverrideText, -1);
+    if OverrideMb >= 0 then begin
+      Free := OverrideMb * 1024 * 1024;
+      LogStep('REHEARSAL test hook: free space reported as ' +
+        IntToStr(OverrideMb) + ' MB (real value ignored)');
+      if Free < Required then begin
+        Msg := 'Not enough free disk space to upgrade safely: about ' +
+          IntToStr(Required div (1024 * 1024)) + ' MB are needed on ' +
+          AppRoot + ' but only ' + IntToStr(Free div (1024 * 1024)) +
+          ' MB are available. Nothing has been changed. Free some disk ' +
+          'space and run the installer again.';
+        RaiseException(Msg);
+      end;
+      exit;
+    end;
+  end;
+#endif
+
+  Free := FreeBytesOn(AppRoot);
+  if Free < 0 then begin
+    LogStep('disk preflight: Windows did not report free space; continuing');
+    exit;
+  end;
+  LogStep('disk preflight: need ' + IntToStr(Required div (1024 * 1024)) +
+    ' MB, free ' + IntToStr(Free div (1024 * 1024)) + ' MB');
+  if Free < Required then begin
+    Msg := 'Not enough free disk space to upgrade safely: about ' +
+      IntToStr(Required div (1024 * 1024)) + ' MB are needed on ' +
+      AppRoot + ' but only ' + IntToStr(Free div (1024 * 1024)) +
+      ' MB are available. Nothing has been changed. Free some disk ' +
+      'space and run the installer again.';
+    RaiseException(Msg);
+  end;
+end;
+
+{ Runs in ssInstall, before any file is copied.  Leaves the previous
+  payload in <app>\previous and a service that cannot auto-start. }
+procedure PrepareRollbackPayload;
+begin
+  if RollbackPrepared then
+    exit;
+  if not UpgradeMode then
+    exit;
+  if (not DirExists(AppRoot + '\app')) and
+     (not DirExists(AppRoot + '\backend')) then
+    exit;  { nothing from an earlier installation to protect }
+  RollbackDir := AppRoot + '\previous';
+
+  { Disk-space preflight BEFORE anything moves.  While the new payload is
+    copied, the volume holds BOTH payloads (the retained <app>\previous and
+    the new files), so the old tree's size plus a margin must be free.  The
+    preflight never deletes anything to make room. }
+  RequireSpaceForRollback;
+
+  { Phase 2.2: a RUNNING service keeps files of <app>\backend open and
+    `move` then fails (observed: the backend move exited 1).  Stop THIS
+    installation's service first - identity is proven exactly - then take
+    away the automatic start. }
+  if ServiceBelongsToThisInstall then
+    RunExe('stop-before-move', AppRoot + '\SupermarketProBackend.exe',
+      'stop', AppRoot);
+
+  { No automatic start while <app> holds a half-replaced payload. }
+  SetServiceStartType('demand');
+
+  if not DirExists(RollbackDir) then
+    ForceDirectories(RollbackDir);
+
+  if DirExists(RollbackDir + '\app') then begin
+    { a payload preserved by an earlier, failed attempt is the last
+      KNOWN-WORKING one; the half-new tree is discarded instead of it }
+    DelTree(AppRoot + '\app', True, True, True);
+  end
+  else if DirExists(AppRoot + '\app') then begin
+    if not MovePath(AppRoot + '\app', RollbackDir + '\app') then begin
+      { nothing was moved: give the working installation its auto-start
+        back and stop here }
+      SetServiceStartType('auto');
+      RaiseException('Cannot preserve the current application files (' +
+        AppRoot + '\app). Nothing has been replaced. Close any running ' +
+        'Klick POS window and run the installer again.');
+    end;
+  end;
+
+  if DirExists(RollbackDir + '\backend') then begin
+    DelTree(AppRoot + '\backend', True, True, True);
+  end
+  else if DirExists(AppRoot + '\backend') then begin
+    if not MovePath(AppRoot + '\backend', RollbackDir + '\backend') then begin
+      { undo the first move before giving up }
+      if DirExists(RollbackDir + '\app') then
+        MovePath(RollbackDir + '\app', AppRoot + '\app');
+      SetServiceStartType('auto');
+      RaiseException('Cannot preserve the current backend files (' +
+        AppRoot + '\backend). Nothing has been replaced. Stop the Klick POS ' +
+        'service and run the installer again.');
+    end;
+  end;
+
+  RollbackPrepared := True;
+  LogStep('previous payload preserved in ' + RollbackDir);
+end;
+
+{ Puts the previous payload back.  Only called when the migration has NOT
+  succeeded, so the old binaries always match the old schema. }
+procedure RestorePreviousPayload;
+var
+  HadApp, HadBackend: Boolean;
+begin
+  if RollbackDone then
+    exit;
+  RollbackDone := True;
+  if not RollbackPrepared then
+    exit;
+  HadApp := DirExists(RollbackDir + '\app');
+  HadBackend := DirExists(RollbackDir + '\backend');
+  if not HadApp and not HadBackend then
+    exit;
+
+  LogStep('ROLLBACK: restoring the previous payload from ' + RollbackDir);
+  if ServiceBelongsToThisInstall then
+    RunExe('rollback-stop', AppRoot + '\SupermarketProBackend.exe',
+      'stop', AppRoot);
+  SetServiceStartType('demand');
+
+  { Each move is checked.  A failed move keeps <app>\previous intact: it is
+    then the only working copy left, and the next run repairs from it.  The
+    setup must NOT report success in that state. }
+  if HadApp then begin
+    DelTree(AppRoot + '\app', True, True, True);
+    if not MovePath(RollbackDir + '\app', AppRoot + '\app') then begin
+      RollbackFailed := True;
+      LogStep('ROLLBACK FAILED: the application files could not be moved ' +
+        'back; ' + RollbackDir + ' is kept');
+      RaiseException('The upgrade failed and the previous application ' +
+        'files could not be restored automatically. Nothing was deleted: ' +
+        'the last working copy is kept in ' + RollbackDir + '. Close any ' +
+        'running Klick POS window and run the installer again to repair ' +
+        'the installation.');
+    end;
+  end;
+  if HadBackend then begin
+    DelTree(AppRoot + '\backend', True, True, True);
+    if not MovePath(RollbackDir + '\backend', AppRoot + '\backend') then begin
+      RollbackFailed := True;
+      LogStep('ROLLBACK FAILED: the backend files could not be moved back; ' +
+        RollbackDir + ' is kept');
+      RaiseException('The upgrade failed and the previous backend files ' +
+        'could not be restored automatically. Nothing was deleted: the ' +
+        'last working copy is kept in ' + RollbackDir + '. Stop any Klick ' +
+        'POS process and run the installer again to repair the ' +
+        'installation.');
+    end;
+  end;
+  DelTree(RollbackDir, True, True, True);
+
+  { the restored payload matches the schema that is still in place }
+  SetServiceStartType('auto');
+  if ServiceBelongsToThisInstall then
+    RunExe('rollback-start', AppRoot + '\SupermarketProBackend.exe',
+      'start', AppRoot);
+  RollbackPrepared := False;
+  LogStep('ROLLBACK: previous version restored; the database was not ' +
+    'migrated');
+end;
+
+{ Runs only after the migration AND the health gate AND CommitIdentity. }
+procedure CommitActivation;
+begin
+  ActivationCommitted := True;
+  { Not `RollbackDir`: an interrupted earlier run can leave <app>\previous
+    behind while THIS run had nothing to move (so RollbackDir was never
+    set).  A committed activation makes the preserved copy worthless, and
+    leaving it would make the next upgrade discard the live tree for a
+    stale one. }
+  if DirExists(AppRoot + '\previous') then
+    DelTree(AppRoot + '\previous', True, True, True);
+  SetServiceStartType('auto');
+  LogStep('activation committed: previous payload removed');
+end;
+
+procedure DeinitializeSetup;
+begin
+  if (not RollbackPrepared) or ActivationCommitted or MigrationSucceeded or
+     RollbackFailed then
+    exit;
+  LogStep('setup ended before a successful migration: rolling back the ' +
+    'payload');
+  RestorePreviousPayload;
 end;
 
 procedure CreateDataDirs;
@@ -287,77 +752,6 @@ begin
   ForceDirectories(DataRoot + '\installers');
 end;
 
-{ M1/M3/M4 identity (C1): an upgrade keeps its database, and a reinstall
-  after an uninstall keeps the database named by the surviving
-  <DATA_DIR>\config\.env.  Only a PC with no surviving configuration picks
-  a new name (install_seq.txt also survives in the data root). }
-procedure ResolveIdentity;
-var
-  InstallFile, SeqFile, OldDb, RequestedDb: string;
-  Seq: Integer;
-begin
-  InstallFile := AppRoot + '\install.txt';
-  SeqFile := DataRoot + '\install_seq.txt';
-  UpgradeMode := FileExists(InstallFile);
-  if UpgradeMode then begin
-    OldDb := ReadKeyValue(InstallFile, 'database');
-    if OldDb = '' then
-      RaiseException(InstallFile + ' exists but has no "database" key');
-    PendingDbName := OldDb;
-    PendingSeq := StrToIntDef(ReadKeyValue(InstallFile, 'seq'), 1);
-    LogStep('identity: upgrade, database=' + PendingDbName);
-  end else begin
-    Seq := StrToIntDef(ReadAllText(SeqFile), 0) + 1;
-    if Seq = 1 then
-      PendingDbName := 'supermarket_pro'
-    else
-      PendingDbName := Format('supermarket_pro_%d', [Seq]);
-    { Escape hatch for a shared PostgreSQL server: when the default name
-      already belongs to another database, provisioning refuses to touch it
-      and tells the operator to re-run with /DBNAME=<name>. Only a plain
-      identifier is accepted here; the backend validates it again. }
-    RequestedDb := Trim(ExpandConstant('{param:DBNAME|}'));
-    if RequestedDb <> '' then begin
-      if Pos(' ', RequestedDb) > 0 then
-        RaiseException('/DBNAME must not contain spaces: ' + RequestedDb);
-      PendingDbName := RequestedDb;
-    end;
-    { M5: uninstall keeps <DATA_DIR>\config, so the database this
-      installation created is still there while install.txt (inside the
-      install tree) is gone.  Reuse that database rather than minting a
-      new, EMPTY one next to the surviving data, and never renumber the
-      installation sequence.  An explicit /DBNAME still wins. }
-    if RequestedDb = '' then begin
-      OldDb := DatabaseNameFromEnv();
-      if OldDb <> '' then begin
-        PendingDbName := OldDb;
-        PendingSeq := StrToIntDef(ReadAllText(SeqFile), 1);
-        IdentityReused := True;
-        LogStep('identity: reinstall over surviving data, database=' +
-          PendingDbName);
-      end;
-    end;
-    if PgDbNameOverride <> '' then
-      PendingDbName := PgDbNameOverride;
-    LogStep(Format('identity: fresh/reinstall seq=%d database=%s', [PendingSeq, PendingDbName]));
-  end;
-end;
-
-procedure CommitIdentity;
-var
-  InstallFile: string;
-begin
-  SaveStringToFile(DataRoot + '\install_seq.txt', IntToStr(PendingSeq), False);
-  InstallFile := AppRoot + '\install.txt';
-  SaveStringToFile(InstallFile,
-    'seq=' + IntToStr(PendingSeq) + #13#10 +
-    'database=' + PendingDbName + #13#10 +
-    'mode={#ModeTag}' + #13#10 +
-    'version={#MyAppVersion}' + #13#10 +
-    'installed=' + GetDateTimeString('yyyy-mm-dd hh:nn:ss', '-', ':') + #13#10,
-    False);
-  LogStep('identity committed: ' + InstallFile);
-end;
 
 function BuildEnvContent(const DbName: string): string;
 begin
@@ -703,7 +1097,7 @@ begin
   Result := '';
   TmpFile := ExpandConstant('{tmp}\sc-query.txt');
   if FileExists(TmpFile) then DeleteFile(TmpFile);
-  CmdLine := '/C sc query SupermarketProBackend > "' + TmpFile + '" 2>NUL';
+  CmdLine := '/C sc query "{#ServiceName}" > "' + TmpFile + '" 2>NUL';
   if not Exec(ExpandConstant('{cmd}'), CmdLine, '', SW_HIDE,
       ewWaitUntilTerminated, Rc) then
     exit;
@@ -781,6 +1175,14 @@ var
 begin
   Result := '';
   NeedsRestart := False;
+  { Identity first: an install.txt without a valid database key, or data
+    that cannot be identified, stops the wizard BEFORE any file is written.
+    ResolveIdentity only reads; its message is shown by Inno as a normal
+    message box (it is never a runtime exception), and nothing on this PC
+    has been changed. }
+  Result := ResolveIdentity;
+  if Result <> '' then
+    exit;
 #if Defined(PRODUCTION)
   { M5 recovery path: our own PostgreSQL exists but its maintenance
     password is not on disk.  Nothing is guessed and nothing is created —
@@ -1161,7 +1563,7 @@ var
 begin
   Result := True;
   PgDbNameOverride := '';
-  if FileExists(AppRoot + '\install.txt') then begin
+  if HasValidInstallMarker then begin
     Log('database name check skipped: upgrade keeps its database');
     exit;
   end;
@@ -1349,10 +1751,18 @@ begin
     LogStep('  ... (' + IntToStr(GetArrayLength(Lines) - 200) + ' more lines)');
 end;
 
+#if Defined(PRODUCTION)
 { P7: ACLs applied LAST, immediately before the service starts, by SID and
   per file.  In the sandbox the config files ended up with a DACL that
   granted nothing and the NetworkService backend crash-looped on
-  PermissionError, while the installer reported success. }
+  PermissionError, while the installer reported success.
+
+  Service-only: the credential files (config\.env, secrets.env,
+  database.env) are made readable by the NetworkService account that runs
+  the backend service.  A REHEARSAL build registers no service and runs as
+  the logged-on user, so this step would only lock that user out of its own
+  configuration (observed: run_production.py --check exit 4, PermissionError
+  on config\.env).  It is therefore compiled out of REHEARSAL. }
 procedure HardenConfigAcls(const VenvPy, BackendDir: string);
 var
   Rc: Integer;
@@ -1371,6 +1781,7 @@ begin
   end;
   LogStep('config ACL self-check OK');
 end;
+#endif
 
 { P7: the installation is only a success when the API answers with the
   database connected.  A failed start keeps the files in place (a retry
@@ -1393,9 +1804,306 @@ begin
       'WinSW error log');
     LogStep('=== health self-check FAILED ===');
     LogStep(SelfCheckReason);
+    { A failed gate must not end with exit code 0: the caller (service
+      manager, script, operator) has to see that this install is not
+      working.  The files stay in place and the next run resumes. }
+    RaiseException(SelfCheckReason + '.' + NL + NL +
+      'The installation is not working yet. Diagnostics: ' + DataRoot +
+      '\logs\install_steps.log and ' + DataRoot + '\logs\selfcheck.txt. ' +
+      'Run the installer again once the cause is fixed; the database and ' +
+      'the PostgreSQL instance are reused.');
   end else
     LogStep('health self-check OK (database connected)');
 end;
+
+#if Defined(REHEARSAL)
+{ ── Phase 2.1: the service + post-service health gate, REHEARSAL edition ──
+
+  The production path is guarded because it would otherwise touch the real
+  Klick POS service.  This path reaches the same code shapes with isolated
+  facts, so the gate can be tested for real:
+
+    * service name  {#ServiceName}  (SupermarketProBackendRehearsal)
+    * binary        <isolated app>\SupermarketProBackend.exe
+    * data root     D:\R5Isolation\data
+    * account       LocalSystem (no stored password, no ACL lock-out)
+    * port          18000
+
+  Creating a service needs administrator rights.  Without them the installer
+  says so once and runs the SAME health gate against a supervised backend
+  process, so the gate is never silently skipped. }
+function IsElevatedSession: Boolean;
+var
+  Rc: Integer;
+begin
+  Result := Exec(ExpandConstant('{cmd}'), '/C net session >NUL 2>NUL', '',
+    SW_HIDE, ewWaitUntilTerminated, Rc) and (Rc = 0);
+end;
+
+{ REHEARSAL only (Phase 2.2): the practice tree has no service account.
+  A Production build - or an earlier rehearsal that ran the backend as a
+  service - can leave the Production credential DACL
+  (SYSTEM/Administrators/NetworkService) on the config files and the logs
+  directory.  That locks the logged-on user out of its own .env, and the
+  rehearsal harness then cannot read the installation it just made.
+  Restoring inheritance is safe here because the tree is isolated; the
+  PRODUCTION build keeps HardenConfigAcls and is not touched. }
+procedure RehearsalResetConfigAcls;
+var
+  Rc: Integer;
+begin
+  { The explicit mode marker the backend reads.  Production never writes it,
+    so Production keeps the full ACL contract.  Phase 3D: the marker carries
+    the two paths it is valid for, and the backend also cross-checks the
+    independent identity record (install.txt, mode=REHEARSAL).  A copied or
+    edited marker therefore keeps the Production hardening in place. }
+  if not SaveStringToFile(DataRoot + '\config\install_mode.txt',
+      'mode={#ModeTag}' + #13#10 +
+      'data_dir=' + DataRoot + #13#10 +
+      'install_root=' + AppRoot + #13#10 +
+      'written=' + GetDateTimeString('yyyy-mm-dd hh:nn:ss', '-', ':') + #13#10,
+      False) then
+    LogStep('REHEARSAL: install_mode.txt could not be written');
+  LogStep('REHEARSAL: install mode marker written: {#ModeTag}');
+  Rc := RunExe('rehearsal-config-acl-reset', ExpandConstant('{cmd}'),
+    '/C icacls "' + DataRoot + '\config" /reset /T /C >NUL 2>NUL', '');
+  LogStep('REHEARSAL: config ACLs reset to inherited (exit ' + IntToStr(Rc) + ')');
+  Rc := RunExe('rehearsal-logs-acl-reset', ExpandConstant('{cmd}'),
+    '/C icacls "' + DataRoot + '\logs" /reset /T /C >NUL 2>NUL', '');
+  LogStep('REHEARSAL: log ACLs reset to inherited (exit ' + IntToStr(Rc) + ')');
+  { The Production contract also covers backups\ (Phase 3C) and license\
+    (the licence/trial state).  The health-gate backend runs BEFORE
+    CommitIdentity, so it cannot prove REHEARSAL from install.txt and falls
+    back to the Production contract; both directories must go back to
+    inherited ACLs or the rehearsal user cannot write a backup or its own
+    trial.state.  REHEARSAL only: Production never runs this. }
+  Rc := RunExe('rehearsal-backups-acl-reset', ExpandConstant('{cmd}'),
+    '/C icacls "' + DataRoot + '\backups" /reset /T /C >NUL 2>NUL', '');
+  LogStep('REHEARSAL: backup ACLs reset to inherited (exit ' + IntToStr(Rc) + ')');
+  Rc := RunExe('rehearsal-license-acl-reset', ExpandConstant('{cmd}'),
+    '/C icacls "' + DataRoot + '\license" /reset /T /C >NUL 2>NUL', '');
+  LogStep('REHEARSAL: licence ACLs reset to inherited (exit ' + IntToStr(Rc) + ')');
+end;
+
+procedure RehearsalServiceRegister;
+var
+  Rc: Integer;
+begin
+  if not IsElevatedSession then begin
+    LogStep('REHEARSAL: not elevated; the service could not be registered. ' +
+      'The health gate runs against a supervised backend process instead.');
+    exit;
+  end;
+  Rc := RunExe('rehearsal-xml', 'powershell.exe',
+    '-NoProfile -ExecutionPolicy Bypass -File "' +
+    AppRoot + '\backend\winsw\render_service_xml.ps1" -OutFile "' +
+    AppRoot + '\SupermarketProBackend.xml" -InstallDir "' + AppRoot +
+    '" -DataDir "' + DataRoot + '" -ServiceAccount ' +
+    '{#ServiceAccountForInstall} -ServiceName "{#ServiceName}"' +
+    ' -ServiceDisplayName "Klick POS Backend (REHEARSAL)"', AppRoot);
+  RequireOk('rehearsal-xml', Rc);
+  RunExe('rehearsal-winsw-stop', AppRoot + '\SupermarketProBackend.exe',
+    'stop', AppRoot);
+  RunExe('rehearsal-winsw-uninstall', AppRoot + '\SupermarketProBackend.exe',
+    'uninstall', AppRoot);
+  Rc := RunExe('rehearsal-winsw-install', AppRoot + '\SupermarketProBackend.exe',
+    'install', AppRoot);
+  RequireOk('rehearsal-winsw-install', Rc);
+  Rc := RunExe('rehearsal-winsw-start', AppRoot + '\SupermarketProBackend.exe',
+    'start', AppRoot);
+  RequireOk('rehearsal-winsw-start', Rc);
+  LogStep('REHEARSAL service "{#ServiceName}" registered and started');
+end;
+
+procedure RehearsalStartBackendProcess;
+var
+  Rc: Integer;
+begin
+  { The setup process inherits the caller's environment.  A PORT left over
+    from a shell would make the backend bind the wrong port (observed:
+    port_in_use on 58161), so the isolated values are set explicitly. }
+  SetEnvironmentVariable('PORT', '{#HttpPort}');
+  SetEnvironmentVariable('HOST', '127.0.0.1');
+  if not Exec(AppRoot + '\backend\.venv\Scripts\python.exe',
+      'run_production.py', AppRoot + '\backend', SW_HIDE, ewNoWait, Rc) then
+    RaiseException('The rehearsal backend could not be started for the ' +
+      'health gate.');
+  LogStep('REHEARSAL: backend started as a supervised process');
+end;
+
+{ PID of the listener on Port, or ''.  Local copy of the production
+  helper: that one lives in a PRODUCTION-only block.  A listener is found by
+  its FOREIGN address being wildcard port 0, never by localized text. }
+function RehearsalPortPid(const Port: string): string;
+var
+  TmpFile, CmdLine, Line, Tail: string;
+  Lines: TArrayOfString;
+  I, Rc, P: Integer;
+begin
+  Result := '';
+  TmpFile := ExpandConstant('{tmp}\rehearsal-netstat.txt');
+  if FileExists(TmpFile) then DeleteFile(TmpFile);
+  CmdLine := '/C netstat -ano -p tcp > "' + TmpFile + '" 2>NUL';
+  if not Exec(ExpandConstant('{cmd}'), CmdLine, '', SW_HIDE,
+      ewWaitUntilTerminated, Rc) then
+    exit;
+  if not LoadStringsFromFile(TmpFile, Lines) then
+    exit;
+  for I := 0 to GetArrayLength(Lines) - 1 do begin
+    Line := Lines[I];
+    if (Pos(':' + Port + ' ', Line) > 0) and (Pos(':0 ', Line) > 0) then begin
+      Tail := Trim(Line);
+      P := Length(Tail);
+      while (P > 0) and (Tail[P] <> ' ') do
+        P := P - 1;
+      Result := Trim(Copy(Tail, P + 1, Length(Tail) - P));
+      exit;
+    end;
+  end;
+end;
+
+{ Stops BOTH possible backends: the rehearsal service (only when it is ours)
+  and a supervised process holding the rehearsal port. }
+procedure RehearsalStopBackend;
+var
+  Pid: string;
+begin
+  if ServiceBelongsToThisInstall then
+    RunExe('rehearsal-service-stop', AppRoot + '\SupermarketProBackend.exe',
+      'stop', AppRoot);
+  Pid := RehearsalPortPid('{#HttpPort}');
+  if Pid <> '' then
+    RunExe('rehearsal-process-stop', ExpandConstant('{cmd}'),
+      '/C taskkill /PID ' + Pid + ' /T /F >NUL 2>NUL', '');
+end;
+
+procedure RehearsalHealthGate(const VenvPy, BackendDir: string);
+var
+  Rc: Integer;
+  Url, Timeout: string;
+begin
+  Url := 'http://127.0.0.1:{#HttpPort}/api/v1/health';
+  Timeout := '60';
+  if Uppercase(Trim(GetEnv('KLICKPOS_REHEARSAL_HEALTHFAIL'))) = '1' then begin
+    { Rehearsal-only test hook: a path the API does not serve makes the gate
+      fail deterministically AFTER a successful migration.  It cannot be
+      passed on the command line of a production build (compiled out). }
+    Url := 'http://127.0.0.1:{#HttpPort}/api/v1/health-rehearsal-fail';
+    Timeout := '8';
+    LogStep('REHEARSAL test hook /REHEARSALHEALTHFAIL: the health gate is ' +
+      'expected to FAIL');
+  end;
+  if not IsElevatedSession then
+    RehearsalStartBackendProcess;
+  Rc := RunExe('health', VenvPy,
+    '"' + BackendDir + '\installer_selfcheck.py" --data-dir "' + DataRoot +
+    '" --phase post-service --url "' + Url + '" --health-timeout ' + Timeout,
+    BackendDir);
+  if Rc <> 0 then begin
+    SelfCheckFailed := True;
+    SelfCheckReason := 'the backend did not report a connected database on ' +
+      Url + ' within ' + Timeout + ' seconds';
+    AppendLogFile(DataRoot + '\logs\selfcheck.txt', 'health self-check');
+    AppendLogFile(DataRoot + '\logs\backend.log', 'backend.log');
+    LogStep('=== health self-check FAILED (rehearsal) ===');
+    LogStep(SelfCheckReason);
+    { A failed gate must never leave an automatically starting service and
+      a running backend behind.  THIS happens BEFORE the exception: once
+      RaiseException runs, no later statement is executed. }
+    SetServiceStartType('demand');
+    RehearsalStopBackend;
+    RaiseException(SelfCheckReason + '.' + NL + NL +
+      'The installation is not working yet. Diagnostics: ' + DataRoot +
+      '\logs\install_steps.log and ' + DataRoot + '\logs\selfcheck.txt. ' +
+      'Run the installer again once the cause is fixed; the database is ' +
+      'reused and the previous payload is kept.');
+  end else begin
+    { Phase 2.2: a PASSING gate leaves the rehearsal SERVICE running.  The
+      commit step then writes start type AUTO, so the rehearsal ends in the
+      same state a Production install reaches (RUNNING + AUTO_START). }
+    LogStep('health self-check OK (database connected)');
+    { A supervised process, however, belongs to this setup process.  If it
+      outlived the install it would hold <app>\\backend open and the NEXT
+      upgrade's move would fail (observed in the M4 harness upgrade). }
+    if not ServiceBelongsToThisInstall then
+      RehearsalStopBackend;
+  end;
+end;
+#endif
+
+#if Defined(PRODUCTION)
+{ pg-recovery (D2/D7): record the EXACT service name of the PostgreSQL
+  instance THIS product provisioned in <DATA_DIR>\config\.env as
+  PG_SERVICE_NAME.
+
+  The edit is done by installer_selfcheck.py --phase pg-service-env, a
+  byte-level patch: only that one line can change, the encoding and the
+  line endings are kept, and the file is NOT written when the value is
+  already correct (so an upgrade of a working install leaves .env
+  byte-for-byte identical).  A missing or empty line is filled in (that is
+  the upgrade from a release that predates recovery); a line naming a
+  different service is corrected.  No other setting is ever touched.
+
+  When the server is not ours the procedure does nothing at all: the
+  backend uses this value to decide which service it may start, and an
+  external/shared server must never appear here. }
+procedure EnsurePgServiceName(const VenvPy, BackendDir: string);
+var
+  Rc: Integer;
+begin
+  if not OurPostgresServerPresent then begin
+    LogStep('pg-recovery: no KlickPOS-owned PostgreSQL service; ' +
+      'PG_SERVICE_NAME left empty (externally managed servers are never ' +
+      'started by the backend)');
+    exit;
+  end;
+  if not FileExists(DataRoot + '\config\.env') then begin
+    LogStep('pg-recovery: .env missing; PG_SERVICE_NAME not written');
+    exit;
+  end;
+  Rc := RunExe('pg-service-env', VenvPy,
+    '"' + BackendDir + '\installer_selfcheck.py" --data-dir "' + DataRoot +
+    '" --phase pg-service-env --service "{#PgServiceName}"', BackendDir);
+  if Rc <> 0 then
+    LogStep('pg-recovery: PG_SERVICE_NAME not written (see the line above); ' +
+      'automatic PostgreSQL recovery will need an administrator')
+  else
+    LogStep('pg-recovery: PG_SERVICE_NAME={#PgServiceName}');
+end;
+#endif
+
+#if Defined(PRODUCTION)
+{ pg-recovery: grant SERVICE_START + SERVICE_QUERY_STATUS to the backend
+  service account — and ONLY that, on ONLY our own PostgreSQL service.
+
+  The Python self-check performs the ownership proof (sc qc data dir must be
+  our own), the idempotent single-ACE add and the post-change verification.
+  This procedure never runs for a reused/external server.
+
+  A refusal (locked-down DACL, group policy) is logged but does NOT fail the
+  installation: the POS works, only auto-recovery degrades to a clear
+  "needs an administrator" message. }
+procedure RunPgRecoveryAcl(const VenvPy, BackendDir: string);
+var
+  Rc: Integer;
+begin
+  if not OurPostgresServerPresent then begin
+    LogStep('pg-recovery-acl skipped (externally managed PostgreSQL; ' +
+      'service DACL not modified)');
+    exit;
+  end;
+  Rc := RunExe('pg-recovery-acl', VenvPy,
+    '"' + BackendDir + '\installer_selfcheck.py" --data-dir "' + DataRoot +
+    '" --phase recovery-acl --service "{#PgServiceName}"' +
+    ' --pg-data-dir "' + ExpandConstant('{#PgDataDir}') + '"' +
+    ' --pg-port "{#PgPort}"', BackendDir);
+  if Rc <> 0 then
+    LogStep(Format('pg-recovery-acl FAILED (exit %d) — automatic PostgreSQL ' +
+      'recovery will need an administrator; see the line above', [Rc]))
+  else
+    LogStep('pg-recovery-acl OK');
+end;
+#endif
 
 procedure CurPageChanged(CurPageID: Integer);
 var
@@ -1419,17 +2127,23 @@ procedure CurStepChanged(CurStep: TSetupStep);
 var
   VenvPy, BackendDir: string;
   Rc: Integer;
+  IdentityMsg: string;
 begin
   if CurStep = ssInstall then begin
 #if Defined(PRODUCTION)
     { M3: stop the service BEFORE files are replaced (python.exe is
       locked while the service runs). Ignore failures: a fresh machine
       has no service yet. }
-    if FileExists(AppRoot + '\SupermarketProBackend.exe') then begin
+    if FileExists(AppRoot + '\SupermarketProBackend.exe') and
+       ServiceBelongsToThisInstall then begin
       RunExe('winsw-stop-precopy', AppRoot + '\SupermarketProBackend.exe',
         'stop', AppRoot);
     end;
 #endif
+    { H2: keep the working payload and stop any automatic start BEFORE
+      the file copy replaces it.  A failure here aborts before anything
+      has changed. }
+    PrepareRollbackPayload;
     exit;
   end;
 
@@ -1440,7 +2154,11 @@ begin
   StepLog := DataRoot + '\logs\install_steps.log';
   LogStep('=== install begin ({#ModeTag} {#MyAppVersion}) ===');
 
-  ResolveIdentity;
+  { Cached from PrepareToInstall: an unexpected identity error still stops
+    here before the database is touched, with the readable message. }
+  IdentityMsg := ResolveIdentity;
+  if IdentityMsg <> '' then
+    RaiseException(IdentityMsg);
   EnsureEnvFile(PendingDbName);
 
   { Child-process environment: DATA_DIR is what makes every backend
@@ -1483,9 +2201,15 @@ begin
   Rc := RunExe('provision', VenvPy, ProvisionArgs(PendingDbName), BackendDir);
   DeleteFile(PgAdminPasswordFile);
   if Rc <> 0 then begin
+    MigrationBlocked := True;
     LogProvisionFailure(Rc);
     RequireOk('provision', Rc);
   end;
+
+  { H2: the schema is now the NEW one.  From here the new binaries must stay
+    in place; only a failure BEFORE this line rolls the payload back. }
+  MigrationSucceeded := True;
+  LogStep('migration succeeded: the new payload is now the active one');
 
 #if Defined(PRODUCTION)
   { Step 3b: VC++ runtime guarantee (R6 contract 7) — after EDB provisioning,
@@ -1495,9 +2219,19 @@ begin
 
   WizardForm.StatusLabel.Caption := 'Starting the service and checking the API...';
 
+#if Defined(PRODUCTION)
+  { Step 3b-bis (pg-recovery): record the EXACT owned service name so the
+    backend watchdog knows what it may start.  Runs after provisioning (the
+    service exists only from then on) and only for our own server. }
+  EnsurePgServiceName(VenvPy, BackendDir);
+#endif
+
   { Step 3c: ACLs for the credential files and logs — last step that
-    touches config, immediately before the service is registered. }
+    touches config, immediately before the service is registered.
+    PRODUCTION only (see the procedure): the rehearsal has no service. }
+#if Defined(PRODUCTION)
   HardenConfigAcls(VenvPy, BackendDir);
+#endif
 
   { Step 4: launcher health gate — --check must exit 0 (R2). }
   Rc := RunExe('check', VenvPy,
@@ -1506,22 +2240,69 @@ begin
 
 #if Defined(PRODUCTION)
   ProductionServiceRegister;
+  RunPgRecoveryAcl(VenvPy, BackendDir);
   ProductionFirewall;
   { Step 5: prove the installation works, not just that files were copied. }
   WaitBackendHealth(VenvPy, BackendDir);
+#else
+  { Phase 2.1: the rehearsal build registers its own uniquely named service
+    and runs the same post-service health gate.  Phase 2.2: the isolated
+    config/log files go back to inherited ACLs first, so the rehearsal
+    backend and the harness can read them. }
+  RehearsalResetConfigAcls;
+  RehearsalServiceRegister;
+  RehearsalHealthGate(VenvPy, BackendDir);
+  { The health-gate backend started before install.txt existed, so it ran the
+    Production ACL pass (fail-closed default) and re-protected config\, logs\,
+    backups\ and license\.  Put the isolated tree back to inherited ACLs so the
+    rehearsal user keeps access to its own installation.  REHEARSAL only. }
+  RehearsalResetConfigAcls;
 #endif
 
   if not SelfCheckFailed then begin
     CommitIdentity;
+    { Full success (migration + health + identity): the previous payload is
+      no longer needed.  This is also what tells DeinitializeSetup not to
+      roll anything back. }
+    CommitActivation;
     LogStep('=== install OK ===');
   end else
     LogStep('=== install FAILED: self-check (see above) ===');
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  { Never declare a local `AppRoot`: it is a unit-level function (line 180)
+    and Inno Setup rejects the duplicate identifier. }
+  UninstallRoot, BackendDir, VenvPy: string;
+  Rc: Integer;
 begin
   if CurUninstallStep <> usUninstall then
     exit;
+
+#if Defined(PRODUCTION)
+  { pg-recovery: remove ONLY the access-control entry this product added.
+
+    NOT a restore of a saved SDDL — an administrator or third-party tooling
+    may legitimately have changed the service DACL since installation, and
+    blowing that away would be a security regression.  The Python self-check
+    re-proves ownership (sc qc data dir) and strips exactly
+    (A;;LCRP;;;S-1-5-20), preserving every other entry. }
+  UninstallRoot := ExpandConstant('{app}');
+  BackendDir := UninstallRoot + '\backend';
+  VenvPy := BackendDir + '\.venv\Scripts\python.exe';
+  if FileExists(VenvPy) and ServiceExists('{#PgServiceName}') then begin
+    Rc := RunExe('pg-recovery-acl-remove', VenvPy,
+      '"' + BackendDir + '\installer_selfcheck.py" --data-dir "' + DataRoot +
+      '" --phase recovery-acl --remove --service "{#PgServiceName}"' +
+      ' --pg-data-dir "' + ExpandConstant('{#PgDataDir}') + '"', BackendDir);
+    if Rc <> 0 then
+      Log('pg-recovery-acl: ACE not removed (exit ' + IntToStr(Rc) +
+        '); service DACL left unchanged')
+    else
+      Log('pg-recovery-acl: KlickPOS ACE removed; unrelated entries kept');
+  end;
+#endif
 
   { M4/licensing T8: uninstalling resets the licence state so the next
     install starts a new trial.  The database, backups and install_seq
@@ -1529,18 +2310,32 @@ begin
   DelTree(DataRoot + '\license', True, True, True);
   Log('license state removed; data root preserved: ' + DataRoot);
 
+#if Defined(REHEARSAL)
+  { Phase 2.1: remove the uniquely named rehearsal service.  Removing it
+    itself needs administrator rights; when the uninstaller is not elevated
+    the service stays and is reported, never silently left behind. }
+  if DirExists(UninstallRoot) then begin
+    if ServiceRunsBinary('{#ServiceName}',
+        UninstallRoot + '\SupermarketProBackend.exe') then begin
+      RunExe('uninstall-rehearsal-stop', UninstallRoot + '\SupermarketProBackend.exe',
+        'stop', UninstallRoot);
+      RunExe('uninstall-rehearsal-winsw', UninstallRoot + '\SupermarketProBackend.exe',
+        'uninstall', UninstallRoot);
+    end;
+  end;
+#endif
 #if Defined(PRODUCTION)
-  if FileExists(AppRoot + '\SupermarketProBackend.exe') then begin
-    RunExe('uninstall-winsw-stop', AppRoot + '\SupermarketProBackend.exe',
-      'stop', AppRoot);
-    RunExe('uninstall-winsw', AppRoot + '\SupermarketProBackend.exe',
-      'uninstall', AppRoot);
+  if FileExists(UninstallRoot + '\SupermarketProBackend.exe') then begin
+    RunExe('uninstall-winsw-stop', UninstallRoot + '\SupermarketProBackend.exe',
+      'stop', UninstallRoot);
+    RunExe('uninstall-winsw', UninstallRoot + '\SupermarketProBackend.exe',
+      'uninstall', UninstallRoot);
   end;
   { Best effort: rules only exist when LAN_MODE=1 created them. }
   RunExe('uninstall-fw-tcp', 'netsh.exe',
-    'advfirewall firewall delete rule name="Supermarket Pro HTTP"', AppRoot);
+    'advfirewall firewall delete rule name="Supermarket Pro HTTP"', UninstallRoot);
   RunExe('uninstall-fw-udp', 'netsh.exe',
     'advfirewall firewall delete rule name="Supermarket Pro Discovery"',
-    AppRoot);
+    UninstallRoot);
 #endif
 end;

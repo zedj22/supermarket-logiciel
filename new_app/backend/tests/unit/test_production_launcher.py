@@ -62,7 +62,13 @@ def _free_port() -> int:
         return int(sock.getsockname()[1])
 
 
-def _production_env(tmp_path: Path, *, port: int, host: str = "127.0.0.1") -> Path:
+def _production_env(
+    tmp_path: Path,
+    *,
+    port: int,
+    host: str = "127.0.0.1",
+    with_identity: bool = True,
+) -> Path:
     """A minimal production layout: <DATA_DIR>/config/.env with secrets
     that are still the repository placeholders, so the launcher has to
     provision ``secrets.env`` itself."""
@@ -78,6 +84,13 @@ def _production_env(tmp_path: Path, *, port: int, host: str = "127.0.0.1") -> Pa
         "LOG_LEVEL=INFO\n",
         encoding="utf-8",
     )
+    if with_identity:
+        # Phase 3.1 D1: TEST mode is an authenticated identity, so these
+        # launcher tests sign a marker for THEIR data directory.  Secret,
+        # marker and identity all live under the temporary tree.
+        from tests.unit import runtime_identity_helpers
+
+        runtime_identity_helpers.enable_test_identity(data_dir, BACKEND_ROOT.parent)
     return data_dir
 
 
@@ -252,7 +265,8 @@ def test_server_failure_after_configuration_exits_one(tmp_path):
     """
     port = _free_port()
     data_dir = _production_env(tmp_path, port=port, host="192.0.2.7")
-    proc = _run(data_dir, cwd=tmp_path)
+    # Phase 3.1: the .env uses sqlite, so the run needs the explicit test mode.
+    proc = _run(data_dir, "--test-mode", cwd=tmp_path)
 
     assert proc.returncode == run_production.EXIT_SERVE_FAILED, (
         f"stdout={proc.stdout}\nstderr={proc.stderr}"
@@ -260,6 +274,95 @@ def test_server_failure_after_configuration_exits_one(tmp_path):
     combined = (proc.stdout + proc.stderr).lower()
     assert "production_start" in proc.stdout
     assert "bind" in combined or "address" in combined
+
+
+# ---------------------------------------------------------------------------
+# Phase 3.1: environment-aware schema guard policy in the launcher
+# ---------------------------------------------------------------------------
+
+
+def test_production_refuses_a_sqlite_database_before_serving(tmp_path):
+    """Production + sqlite must stop with the schema exit code.
+
+    The .env of this helper uses sqlite; without ``--test-mode`` the guard
+    must fail closed.  Nothing may listen on the port.
+    """
+    port = _free_port()
+    data_dir = _production_env(tmp_path, port=port)
+    proc = _run(data_dir, cwd=tmp_path)
+
+    assert proc.returncode == run_production.EXIT_SCHEMA_MISMATCH, (
+        f"stdout={proc.stdout}\nstderr={proc.stderr}"
+    )
+    combined = (proc.stdout + proc.stderr).lower()
+    assert "postgresql only" in combined
+    assert "sqlite" in combined
+    # The diagnostic names the scheme, never a credential.
+    assert "change-me" not in proc.stderr
+
+
+def test_test_mode_without_identity_falls_back_to_production(tmp_path):
+    """The flag alone must never reopen sqlite; Production policy applies."""
+    port = _free_port()
+    data_dir = _production_env(tmp_path, port=port, with_identity=False)
+    proc = _run(data_dir, "--test-mode", cwd=tmp_path)
+
+    assert proc.returncode == run_production.EXIT_SCHEMA_MISMATCH, (
+        f"stdout={proc.stdout}\nstderr={proc.stderr}"
+    )
+    assert "refused, production policy applies" in proc.stderr
+    assert "postgresql only" in (proc.stdout + proc.stderr).lower()
+
+
+def test_marker_signed_by_another_installation_is_refused(tmp_path):
+    """A copied marker must not enable sqlite in this data directory."""
+    from tests.unit import runtime_identity_helpers
+
+    port = _free_port()
+    data_dir = _production_env(tmp_path, port=port, with_identity=False)
+    runtime_identity_helpers.enable_test_identity(
+        data_dir,
+        BACKEND_ROOT.parent,
+        identity_secret=runtime_identity_helpers.OTHER_SECRET,
+    )
+    proc = _run(data_dir, "--test-mode", cwd=tmp_path)
+
+    assert proc.returncode == run_production.EXIT_SCHEMA_MISMATCH, (
+        f"stdout={proc.stdout}\nstderr={proc.stderr}"
+    )
+    assert "signature" in proc.stderr
+
+
+def test_environment_cannot_enable_test_mode(tmp_path):
+    """APP_ENV and a mode variable are not an identity."""
+    port = _free_port()
+    data_dir = _production_env(tmp_path, port=port, with_identity=False)
+    proc = subprocess.run(
+        [sys.executable, str(LAUNCHER)],
+        cwd=str(tmp_path),
+        env=_child_env(
+            data_dir,
+            APP_ENV="test",
+            KLICKPOS_RUNTIME_MODE="test",
+            APP_MODE="test",
+        ),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+    )
+    assert proc.returncode == run_production.EXIT_SCHEMA_MISMATCH
+    assert "postgresql only" in (proc.stdout + proc.stderr).lower()
+
+
+def test_check_reports_the_runtime_mode(tmp_path):
+    data_dir = _production_env(tmp_path, port=8123)
+    production = _report(_run(data_dir, "--check", cwd=tmp_path))
+    assert production["runtime_mode"] == "production"
+
+    test_mode = _report(_run(data_dir, "--test-mode", "--check", cwd=tmp_path))
+    assert test_mode["runtime_mode"] == "test"
 
 
 # ---------------------------------------------------------------------------
@@ -334,31 +437,41 @@ def test_graceful_shutdown_on_ctrl_break_exits_zero(tmp_path):
     data_dir = _production_env(tmp_path, port=port)
     log_file = data_dir / "logs" / "backend.log"
 
-    proc = subprocess.Popen(
-        [sys.executable, str(LAUNCHER)],
-        cwd=str(tmp_path),  # unrelated CWD on purpose
-        env=_child_env(data_dir),
-        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
-    try:
-        assert _wait_for_health(
-            f"http://127.0.0.1:{port}/api/v1/health/live", proc
-        ), "backend never became healthy"
+    # Phase 3.1: the child's output goes to FILES, not pipes.  A pipe nobody
+    # drains fills up (the backend logs every request), and then the process
+    # blocks in a write after the graceful shutdown, so the stop looks like a
+    # hang.  That was the real cause of this test's intermittent failure.
+    out_path = tmp_path / "child.stdout.log"
+    err_path = tmp_path / "child.stderr.log"
+    with out_path.open("w", encoding="utf-8") as out, err_path.open(
+        "w", encoding="utf-8"
+    ) as err:
+        proc = subprocess.Popen(
+            # sqlite .env -> the explicit test mode is required.
+            [sys.executable, str(LAUNCHER), "--test-mode"],
+            cwd=str(tmp_path),  # unrelated CWD on purpose
+            env=_child_env(data_dir),
+            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
+            stdout=out,
+            stderr=err,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        try:
+            assert _wait_for_health(
+                f"http://127.0.0.1:{port}/api/v1/health/live", proc
+            ), "backend never became healthy"
 
-        proc.send_signal(signal.CTRL_BREAK_EVENT)
-        returncode = proc.wait(timeout=45)
-    finally:
-        if proc.poll() is None:  # pragma: no cover - cleanup safety net
-            proc.kill()
-            proc.wait(timeout=10)
+            proc.send_signal(signal.CTRL_BREAK_EVENT)
+            returncode = proc.wait(timeout=45)
+        finally:
+            if proc.poll() is None:  # pragma: no cover - cleanup safety net
+                proc.kill()
+                proc.wait(timeout=10)
 
-    stdout = proc.stdout.read()
-    stderr = proc.stderr.read()
+    stdout = out_path.read_text(encoding="utf-8", errors="replace")
+    stderr = err_path.read_text(encoding="utf-8", errors="replace")
 
     assert returncode == 0, f"stdout={stdout[-2000:]}\nstderr={stderr[-2000:]}"
 

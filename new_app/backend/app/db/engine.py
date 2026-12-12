@@ -117,6 +117,19 @@ def get_engine():
     return _factory.engine
 
 
+def dispose_engine_pool() -> None:
+    """Discard every pooled connection.
+
+    Called by the recovery watchdog once PostgreSQL answers ``SELECT 1``
+    again: sockets that died with the server are never handed to a request
+    (``pool_pre_ping`` would catch them, this removes the round trip and the
+    chance of a stale transaction state).  The engine object itself is kept,
+    so the next request recreates its pool lazily.
+    """
+    if _factory._engine is not None:
+        _factory._engine.dispose()
+
+
 def get_session_factory():
     """Get the database session factory."""
     return _factory.session_factory

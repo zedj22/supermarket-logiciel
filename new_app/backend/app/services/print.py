@@ -49,6 +49,7 @@ from app.printing.document_data import (
     DocumentNames,
     StoreBlock,
     build_purchase_document,
+    build_purchase_statement_document,
     build_return_document,
     build_sale_document,
 )
@@ -203,6 +204,35 @@ class PrintService(BaseService):
                 self._with_store_identity(
                     build_purchase_document(
                         to_response(purchase),
+                        locale=req.locale,
+                        names=names,
+                    )
+                ),
+                purchase.invoice_number,
+            )
+        if req.document_type == "purchase_statement":
+            # SEPARATE return-adjusted statement: the detail payload already
+            # aggregates every CONFIRMED return document, so the PDF can
+            # never disagree with the on-screen purchase detail.
+            purchase = PurchaseService(self.db).get(req.document_id)
+            if purchase is None:
+                raise NotFoundError(
+                    message="Purchase not found",
+                    details={"purchase_id": str(req.document_id)},
+                )
+            detail = PurchaseService(self.db).detail(req.document_id)
+            names = DocumentNames(
+                cashier=self._user_name(purchase.user_id),
+                supplier_phone=(
+                    purchase.supplier.phone
+                    if purchase.supplier is not None
+                    else None
+                ),
+            )
+            return (
+                self._with_store_identity(
+                    build_purchase_statement_document(
+                        detail,
                         locale=req.locale,
                         names=names,
                     )

@@ -35,6 +35,7 @@ import 'bulk_delete_dialog.dart';
 import 'models.dart';
 import 'product_columns_dialog.dart';
 import 'product_form_dialog.dart';
+import 'product_pdf_export_dialog.dart';
 import 'product_table_config.dart';
 import 'product_transfer_dialog.dart';
 import 'products_providers.dart';
@@ -340,6 +341,7 @@ class _ProductsScreenState extends ConsumerState<ProductsScreen> {
                 mode,
                 canCreate,
                 canManageCategories,
+                canExport: canExport,
               ),
               SizedBox(height: gap),
               _buildToolbar(
@@ -349,6 +351,7 @@ class _ProductsScreenState extends ConsumerState<ProductsScreen> {
                 state,
                 categories,
                 canTransfer,
+                canExport: canExport,
                 canUpdate: canUpdate,
                 canArchive: canArchive,
               ),
@@ -380,8 +383,9 @@ class _ProductsScreenState extends ConsumerState<ProductsScreen> {
     String loc,
     ProductsLayoutMode mode,
     bool canCreate,
-    bool canManageCategories,
-  ) {
+    bool canManageCategories, {
+    required bool canExport,
+  }) {
     final iconBox = Container(
       width: 40,
       height: 40,
@@ -414,6 +418,8 @@ class _ProductsScreenState extends ConsumerState<ProductsScreen> {
               Text(
                 AppStrings.t('products', loc),
                 key: const Key('products-header-title'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.titleLarge?.copyWith(
                   fontWeight: FontWeight.w700,
                   fontSize: mode == ProductsLayoutMode.narrow ? 22 : 26,
@@ -424,6 +430,8 @@ class _ProductsScreenState extends ConsumerState<ProductsScreen> {
                 Text(
                   AppStrings.t('products_subtitle', loc),
                   key: const Key('products-header-subtitle'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.bodySmall?.copyWith(
                     fontSize: 13,
                     color: theme.colorScheme.onSurface.withValues(alpha: 0.7),
@@ -488,6 +496,31 @@ class _ProductsScreenState extends ConsumerState<ProductsScreen> {
             _labelActions(theme, loc, mode),
           ]
         : <Widget>[
+            if (canExport) ...[
+              // Narrow windows render the export action in the toolbar
+              // instead: a header button pushed the header one row too
+              // tall at 600×500. The tooltip still names the action.
+              if (mode != ProductsLayoutMode.narrow) ...[
+                OutlinedButton.icon(
+                  key: const Key('products-export-pdf'),
+                  onPressed: _openPdfExport,
+                  icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
+                  label: Text(AppStrings.t('export_pdf', loc)),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: theme.colorScheme.onSurface,
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 10,
+                    ),
+                    side: BorderSide(
+                      color: theme.colorScheme.outline.withValues(alpha: 0.45),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+              ],
+            ],
             OutlinedButton.icon(
               key: const Key('products-print-labels'),
               onPressed: _enterLabelMode,
@@ -570,6 +603,17 @@ class _ProductsScreenState extends ConsumerState<ProductsScreen> {
           ],
         ],
       ),
+    );
+  }
+
+  /// Opens the catalogue PDF dialog. The bulk selection is passed as a
+  /// snapshot and is NOT cleared here or by the dialog — an export must
+  /// never lose what the operator picked.
+  Future<void> _openPdfExport() async {
+    await showProductPdfExportDialog(
+      context,
+      selected: List<ProductModel>.of(_bulkSelected.values),
+      status: ref.read(productsProvider).query.status,
     );
   }
 
@@ -692,6 +736,7 @@ class _ProductsScreenState extends ConsumerState<ProductsScreen> {
     ProductsState state,
     List<CategoryModel> categories,
     bool canTransfer, {
+    required bool canExport,
     required bool canUpdate,
     required bool canArchive,
   }) {
@@ -1020,7 +1065,38 @@ class _ProductsScreenState extends ConsumerState<ProductsScreen> {
       category,
       if (mode == ProductsLayoutMode.wide) sort,
       if (mode != ProductsLayoutMode.narrow) columnsButton,
-      if (canTransfer) transfer,
+      // Narrow: one menu keeps the existing toolbar footprint (a separate
+      // PDF icon added a row and overflowed a 600×500 window). It offers
+      // both the Excel import/export dialog and the PDF export.
+      if (mode == ProductsLayoutMode.narrow && (canTransfer || canExport))
+        PopupMenuButton<String>(
+          key: const Key('products-transfer-button'),
+          tooltip: AppStrings.t('pt_action', loc),
+          icon: const Icon(Icons.table_view_outlined),
+          onSelected: (value) {
+            if (value == 'transfer') {
+              showProductTransferDialog(context);
+            } else if (value == 'pdf') {
+              _openPdfExport();
+            }
+          },
+          itemBuilder: (context) => <PopupMenuEntry<String>>[
+            if (canTransfer)
+              PopupMenuItem<String>(
+                value: 'transfer',
+                child: Text(AppStrings.t('pt_action', loc)),
+              ),
+            if (canExport && canTransfer) const PopupMenuDivider(),
+            if (canExport)
+              PopupMenuItem<String>(
+                key: const Key('products-export-pdf'),
+                value: 'pdf',
+                child: Text(AppStrings.t('export_pdf', loc)),
+              ),
+          ],
+        )
+      else if (canTransfer)
+        transfer,
       refresh,
     ];
 

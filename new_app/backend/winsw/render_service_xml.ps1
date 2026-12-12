@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Render the WinSW service definition for the actual install (P6).
 
@@ -39,7 +39,11 @@ param(
     [string]$Template = '',
     [string]$PgService = '',
     [ValidateSet('NetworkService', 'LocalSystem')]
-    [string]$ServiceAccount = 'NetworkService'
+    [string]$ServiceAccount = 'NetworkService',
+    # Phase 2.1: a REHEARSAL build registers a uniquely named service so it
+    # can never touch the production service.  Empty keeps the template <id>.
+    [string]$ServiceName = '',
+    [string]$ServiceDisplayName = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -69,6 +73,12 @@ if ($DataDir.TrimEnd('\').StartsWith($InstallDir.TrimEnd('\'), [System.StringCom
 $install = $InstallDir.TrimEnd('\')
 $data = $DataDir.TrimEnd('\')
 
+if ($ServiceName) {
+    if ($ServiceName -notmatch '^[A-Za-z0-9_.-]{1,64}$') {
+        throw "render_service_xml: invalid service name '$ServiceName'"
+    }
+}
+
 $xml = [System.IO.File]::ReadAllText($Template, [System.Text.Encoding]::UTF8)
 $before = $xml
 $xml = $xml.Replace($TEMPLATE_INSTALL, $install)
@@ -89,6 +99,20 @@ if (-not $accountBlock.Success) {
 }
 if ($ServiceAccount -eq 'LocalSystem') {
     $xml = $xml.Remove($accountBlock.Index, $accountBlock.Length)
+}
+
+if ($ServiceName) {
+    # <id> is the Windows service name; <name> is its display name only.
+    $idMatch = [regex]::Match($xml, '<id>[^<]*</id>')
+    if (-not $idMatch.Success) { throw 'render_service_xml: template has no <id> element' }
+    $xml = $xml.Remove($idMatch.Index, $idMatch.Length).Insert($idMatch.Index, "<id>$ServiceName</id>")
+    if ($ServiceDisplayName) {
+        $nameMatch = [regex]::Match($xml, '<name>[^<]*</name>')
+        if ($nameMatch.Success) {
+            $xml = $xml.Remove($nameMatch.Index, $nameMatch.Length).Insert(
+                $nameMatch.Index, "<name>$ServiceDisplayName</name>")
+        }
+    }
 }
 
 if ($PgService) {

@@ -140,6 +140,9 @@ class ProductsNotifier extends StateNotifier<ProductsState> {
     if (isConnectionError(e)) {
       return AppStrings.t('network_error_retry', loc);
     }
+    if (isDatabaseUnavailable(e)) {
+      return AppStrings.t('db_recovery_running', loc);
+    }
     final backend = backendErrorMessage(e);
     if (backend != null) return backend;
     final code = e.response?.statusCode;
@@ -540,6 +543,9 @@ class CategoriesNotifier extends StateNotifier<CategoriesState> {
     if (isConnectionError(e)) {
       return AppStrings.t('network_error_retry', loc);
     }
+    if (isDatabaseUnavailable(e)) {
+      return AppStrings.t('db_recovery_running', loc);
+    }
     final backend = backendErrorMessage(e);
     if (backend != null) return backend;
     final code = e.response?.statusCode;
@@ -662,6 +668,9 @@ class VariantsNotifier extends StateNotifier<VariantsState> {
     final loc = _localeCode();
     if (isConnectionError(e)) {
       return AppStrings.t('network_error_retry', loc);
+    }
+    if (isDatabaseUnavailable(e)) {
+      return AppStrings.t('db_recovery_running', loc);
     }
     final backend = backendErrorMessage(e);
     if (backend != null) return backend;
@@ -807,6 +816,9 @@ class ProductBarcodesNotifier extends StateNotifier<ProductBarcodesState> {
     if (isConnectionError(e)) {
       return AppStrings.t('network_error_retry', loc);
     }
+    if (isDatabaseUnavailable(e)) {
+      return AppStrings.t('db_recovery_running', loc);
+    }
     final backend = backendErrorMessage(e);
     if (backend != null) return backend;
     return AppStrings.t('api_error_retry', loc);
@@ -903,6 +915,9 @@ class SellingUnitsNotifier extends StateNotifier<SellingUnitsState> {
     final loc = _localeCode();
     if (isConnectionError(e)) {
       return AppStrings.t('network_error_retry', loc);
+    }
+    if (isDatabaseUnavailable(e)) {
+      return AppStrings.t('db_recovery_running', loc);
     }
     final backend = backendErrorMessage(e);
     if (backend != null) return backend;
@@ -1068,6 +1083,9 @@ class PurchaseUnitsNotifier extends StateNotifier<PurchaseUnitsState> {
     if (isConnectionError(e)) {
       return AppStrings.t('network_error_retry', loc);
     }
+    if (isDatabaseUnavailable(e)) {
+      return AppStrings.t('db_recovery_running', loc);
+    }
     final backend = backendErrorMessage(e);
     if (backend != null) return backend;
     final code = e.response?.statusCode;
@@ -1216,6 +1234,9 @@ class PackagingStateNotifier extends StateNotifier<PackagingStateModel?> {
     if (isConnectionError(e)) {
       return AppStrings.t('network_error_retry', loc);
     }
+    if (isDatabaseUnavailable(e)) {
+      return AppStrings.t('db_recovery_running', loc);
+    }
     final backend = backendErrorMessage(e);
     if (backend != null) return backend;
     return AppStrings.t('api_error_retry', loc);
@@ -1340,6 +1361,9 @@ class BarcodeLookupNotifier extends StateNotifier<BarcodeLookupModel?> {
     final loc = _localeCode();
     if (isConnectionError(e)) {
       return AppStrings.t('network_error_retry', loc);
+    }
+    if (isDatabaseUnavailable(e)) {
+      return AppStrings.t('db_recovery_running', loc);
     }
     final backend = backendErrorMessage(e);
     if (backend != null) return backend;

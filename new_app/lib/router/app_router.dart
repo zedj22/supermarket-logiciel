@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../core/responsive/responsive.dart';
 import '../core/shortcuts.dart';
+import '../features/connectivity/db_recovery_banner.dart';
+import '../features/connectivity/db_status_provider.dart';
 import '../core/strings.dart';
 import '../core/widgets/logo_mark.dart';
 import '../features/auth/auth_provider.dart';
@@ -448,6 +450,18 @@ class ScaffoldWithNav extends ConsumerWidget {
       });
     });
 
+    // Automatic database recovery: once the backend confirms a real
+    // connection again, re-run the CURRENT page's safe refresh (the same
+    // hook F5 uses) so the operator never has to press Retry or restart the
+    // app.  The hook never touches a cart or an unsaved form by contract.
+    ref.listen<int>(
+      dbStatusProvider.select((status) => status.recoveryEpoch),
+      (previous, next) {
+        if (previous == null || next <= previous) return;
+        PageShortcutsRegistry.current?.refresh?.call();
+      },
+    );
+
     // ONE list drives the tiles, the selection and the taps — the shell
     // only decides *who may see what* (buildNavGroups answers each scope
     // once, through the same permission provider as before).
@@ -586,6 +600,7 @@ class ScaffoldWithNav extends ConsumerWidget {
             // Phase L1-C: trial countdown / expired strip. Renders nothing
             // until a system-info snapshot exists; connectivity keeps its
             // own chip in the app bar and is never inferred from this.
+            const DbRecoveryBanner(),
             const TrialStatusBanner(),
             Expanded(
               child: Row(

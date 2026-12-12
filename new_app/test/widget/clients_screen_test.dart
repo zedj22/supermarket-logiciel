@@ -314,6 +314,7 @@ void main() {
     List<String> scopes = _adminScopes,
     Map<String, dynamic>? listBody,
     Map<String, dynamic>? historyBody,
+    Map<String, dynamic>? salesBody,
     Map<String, dynamic>? detailBody,
     Object? payResult,
     DioException? payError,
@@ -376,6 +377,19 @@ void main() {
       if (path.endsWith('/debts')) {
         return okResponse(path, historyBody ?? _historyBody());
       }
+      if (path.endsWith('/sales')) {
+        return okResponse(
+          path,
+          salesBody ??
+              {
+                'items': <dynamic>[],
+                'total': 0,
+                'page': 1,
+                'page_size': 20,
+                'pages': 1,
+              },
+        );
+      }
       return okResponse(path, detailBody ?? _alice());
     });
     when(() => dio.get(any())).thenAnswer((invocation) async {
@@ -383,6 +397,19 @@ void main() {
       if (path == _customersPath) {
         listQueryLog?.add(const {});
         return okResponse(path, listBody ?? _listBody());
+      }
+      if (path.endsWith('/sales')) {
+        return okResponse(
+          path,
+          salesBody ??
+              {
+                'items': <dynamic>[],
+                'total': 0,
+                'page': 1,
+                'page_size': 20,
+                'pages': 1,
+              },
+        );
       }
       // GET /customers/{id} (detail) — everything else bare.
       return okResponse(path, detailBody ?? _alice());
@@ -1228,6 +1255,128 @@ void main() {
       expect(find.byKey(const Key('client-hist-amount-0')), findsOneWidget);
       expect(find.byKey(const Key('client-hist-amount-1')), findsOneWidget);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('sales history without pos_sale explains that details are locked',
+        (tester) async {
+      final dio = MockDio();
+      stubRequests(
+        dio,
+        scopes: const ['customer_view'],
+        salesBody: {
+          'items': [
+            {
+              'id': 's1',
+              'invoice_number': 'INV-0100',
+              'customer_id': 'c1',
+              'status': 'completed',
+              'subtotal': '100.000',
+              'discount': '0',
+              'total': '100.000',
+              'paid': '100.000',
+              'change': '0',
+              'debt': '0',
+              'payment_method': 'cash',
+              'sale_date': '2026-02-01T10:00:00Z',
+            },
+          ],
+          'total': 1,
+          'page': 1,
+          'page_size': 20,
+          'pages': 1,
+        },
+      );
+      await pumpApp(
+        tester,
+        dio,
+        userName: 'Admin',
+        pin: '1234',
+        navLabel: AppStrings.t('clients', 'ar'),
+      );
+      await openAlice(tester);
+      await tester.tap(
+        find.text(AppStrings.t('customer_sales_history', 'ar')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('INV-0100'), findsOneWidget);
+      expect(
+        find.byKey(const Key('client-sales-detail-denied')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('client-sale-row-0')));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      verifyNever(
+        () => dio.get(
+          '/api/v1/sales/s1',
+        ),
+      );
+    });
+
+    testWidgets('sales tab lists receipts and shows an empty state',
+        (tester) async {
+      final dio = MockDio();
+      stubRequests(dio);
+      await pumpApp(
+        tester,
+        dio,
+        userName: 'Admin',
+        pin: '1234',
+        navLabel: AppStrings.t('clients', 'ar'),
+      );
+      await openAlice(tester);
+      await tester.tap(
+        find.text(AppStrings.t('customer_sales_history', 'ar')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('client-sales-empty')), findsOneWidget);
+      expect(
+        find.text(AppStrings.t('customer_no_sales', 'ar')),
+        findsOneWidget,
+      );
+
+      final withSale = MockDio();
+      stubRequests(
+        withSale,
+        salesBody: {
+          'items': [
+            {
+              'id': 's1',
+              'invoice_number': 'INV-0099',
+              'customer_id': 'c1',
+              'status': 'completed',
+              'subtotal': '1000.000',
+              'discount': '0',
+              'total': '1000.000',
+              'paid': '400.000',
+              'change': '0',
+              'debt': '600.000',
+              'payment_method': 'cash',
+              'sale_date': '2026-02-01T10:00:00Z',
+            },
+          ],
+          'total': 1,
+          'page': 1,
+          'page_size': 20,
+          'pages': 1,
+        },
+      );
+      await pumpApp(
+        tester,
+        withSale,
+        userName: 'Admin',
+        pin: '1234',
+        navLabel: AppStrings.t('clients', 'ar'),
+      );
+      await openAlice(tester);
+      await tester.tap(
+        find.text(AppStrings.t('customer_sales_history', 'ar')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('INV-0099'), findsOneWidget);
+      expect(find.byKey(const Key('client-sale-row-0')), findsOneWidget);
+      expect(find.byKey(const Key('client-sales-total-count')), findsOneWidget);
     });
   });
 }

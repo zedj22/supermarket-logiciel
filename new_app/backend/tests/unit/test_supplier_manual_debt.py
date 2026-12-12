@@ -327,6 +327,61 @@ def test_backdated_manual_debt_recomputes_running_balance_order(
     assert _balance(client, admin_headers, supplier["id"]) == Decimal("6500")
 
 
+def test_tied_entry_timestamps_use_a_stable_id_tie_break(
+    client, admin_headers, db
+):
+    """Two entries with the SAME entry_date never reorder between reads.
+
+    Regression for the tie that made ``test_paying_6500_after_manual_debt_
+    reaches_zero`` fail on fast runs: the ledger's newest-first order used
+    the random UUID as its only secondary key. Time is the primary key and
+    ``id`` is the documented tie-break; this test pins both, with a tied
+    timestamp and fixed ids, so the order is fully determined.
+    """
+    supplier = _create_supplier(client, admin_headers)
+    row = db.get(Supplier, uuid.UUID(supplier["id"]))
+    row.balance = 1500.0
+    stamp = datetime(2026, 12, 11, 9, 0, 0, tzinfo=timezone.utc)
+    first_id = uuid.UUID("00000000-0000-0000-0000-000000000001")
+    second_id = uuid.UUID("00000000-0000-0000-0000-000000000002")
+    db.add_all(
+        [
+            SupplierLedgerEntry(
+                id=first_id,
+                supplier_id=row.id,
+                entry_type="manual_debt",
+                amount=1000,
+                note="tie A",
+                entry_date=stamp,
+            ),
+            SupplierLedgerEntry(
+                id=second_id,
+                supplier_id=row.id,
+                entry_type="manual_debt",
+                amount=500,
+                note="tie B",
+                entry_date=stamp,
+            ),
+        ]
+    )
+    db.commit()
+
+    first = _ledger(client, admin_headers, supplier["id"])
+    second = _ledger(client, admin_headers, supplier["id"])
+    # Newest first; ids as the stable tie-break, never insertion luck.
+    assert [item["id"] for item in first] == [str(second_id), str(first_id)]
+    assert [item["id"] for item in first] == [item["id"] for item in second]
+    # The running balance follows the SAME total order (id ascending inside
+    # the tie), so the newest row reconciles with the cached balance.
+    assert [Decimal(str(item["balance_after"])) for item in first] == [
+        Decimal("1500"),
+        Decimal("1000"),
+    ]
+    assert Decimal(str(first[0]["balance_after"])) == _balance(
+        client, admin_headers, supplier["id"]
+    )
+
+
 # ── 6: validation ──────────────────────────────────────────────────────
 
 

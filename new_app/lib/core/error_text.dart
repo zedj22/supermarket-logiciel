@@ -58,6 +58,14 @@ LocalizedFailure localizedFailure(
     );
   }
 
+  // A stopped PostgreSQL instance is a temporary outage handled by the
+  // backend watchdog: the operator sees the localized recovery sentence,
+  // never the backend's English "database is temporarily unavailable"
+  // detail line.
+  if (isDatabaseUnavailable(error)) {
+    return LocalizedFailure(AppStrings.t('db_recovery_running', loc));
+  }
+
   // Envelope codes win over the HTTP status: a 403 TRIAL_EXPIRED or a
   // 409 DATABASE_CONSTRAINT is not what its status class suggests.
   final code = backendErrorCode(error);

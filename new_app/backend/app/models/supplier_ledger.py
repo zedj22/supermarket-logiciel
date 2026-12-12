@@ -18,7 +18,7 @@ Design principles (mirrors debt_ledger_entries, Phase 9):
 """
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 
 from sqlalchemy import DateTime, ForeignKey, Index, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -37,6 +37,7 @@ ENTRY_SIGN: dict[str, int] = {
     "manual_debt": 1,
     "payment": -1,
     "purchase_cancel": -1,
+    "purchase_return": -1,
     # LEGACY only: overpayments received before the current rule were
     # booked as a CREDIT (negative payable). Current receipts never create
     # one; the type stays so old rows keep reconciling.
@@ -77,7 +78,14 @@ class SupplierLedgerEntry(Base, UUIDMixin, TimestampMixin):
         nullable=True,
     )
     entry_date: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False,
+        DateTime(timezone=True),
+        nullable=False,
+        # Python-side default: MICROSECOND precision. The SQLite server
+        # default (CURRENT_TIMESTAMP) has one-second precision, so two
+        # entries posted in the same second got the same entry_date and the
+        # newest-first history fell back to a random UUID order. The server
+        # default stays for rows inserted by raw SQL (imports, restores).
+        default=lambda: datetime.now(timezone.utc),
         server_default=func.now(),
     )
 

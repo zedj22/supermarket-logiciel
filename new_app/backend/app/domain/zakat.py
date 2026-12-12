@@ -583,7 +583,12 @@ def calculate_zakat(
     provisional_due: Decimal | None = None
     zakat_due: Decimal | None = None
     if status == ZakatStatus.PROVISIONAL.value:
-        provisional_due = zakat_amount(net)
+        # Never estimate 2.5 % on wealth that is KNOWN to be below the
+        # nisab: the threshold is simply not reached, so nothing is due
+        # and the estimate would contradict the eligibility reasons.
+        # The estimate survives only while the nisab is still unknown
+        # (``reaches_nisab is None``).
+        provisional_due = ZERO if reaches_nisab is False else zakat_amount(net)
     else:
         eligible = bool(reaches_nisab) and bool(hawl_completed)
         zakat_due = zakat_amount(net) if eligible else ZERO

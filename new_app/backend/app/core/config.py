@@ -113,6 +113,16 @@ class Settings(BaseSettings):
     # Database
     DATABASE_URL: str
 
+    # ── Automatic PostgreSQL recovery (supervised service) ───────────
+    #
+    # Name of the PostgreSQL Windows service this installation OWNS.
+    # Written by the installer for its own provisioned server
+    # (``postgresql-supermarketpro-<major>``).  It is deliberately NOT
+    # inferred for a reused/shared PostgreSQL server: recovery must never
+    # touch a service Klick POS did not create (decision D2).  Empty means
+    # "resolve from the installer naming convention, or do nothing".
+    PG_SERVICE_NAME: str = ""
+
     # JWT (prepared for Phase 4)
     JWT_SECRET_KEY: str = "jwt-change-me-in-production"
     JWT_ALGORITHM: str = "HS256"

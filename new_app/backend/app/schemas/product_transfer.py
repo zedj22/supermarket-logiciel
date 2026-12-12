@@ -34,10 +34,12 @@ from pydantic import Field, model_validator
 from app.schemas.common import StrictBaseModel
 
 #: Both values stay addressable so an older API client gets a real CSV file
-#: instead of a 422, but XLSX is the default and the only format either UI
-#: surface offers: a CSV has no cell types, and Excel turns barcode / SKU
-#: into numbers (dropping leading zeros and long digits) when it opens one.
-ExportFormat = Literal["csv", "xlsx"]
+#: instead of a 422, but XLSX is the default and the only editable format
+#: either UI surface offers: a CSV has no cell types, and Excel turns
+#: barcode / SKU into numbers (dropping leading zeros and long digits) when
+#: it opens one. ``pdf`` is a read-only printable catalogue (A4) rendered
+#: by the existing Phase 15 report-table renderer.
+ExportFormat = Literal["csv", "xlsx", "pdf"]
 ExportScope = Literal["all", "filtered", "selected"]
 ExportLocale = Literal["en", "fr", "ar"]
 ImportStatus = Literal["active", "archived", "all"]

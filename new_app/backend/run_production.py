@@ -77,6 +77,9 @@ EXIT_CONFIG_INVALID = 4
 #: WinSW's failure log, the installer step log and an operator tell
 #: "another program owns 8000" apart from "the application crashed".
 EXIT_PORT_IN_USE = 5
+#: Phase 3 — the database schema is not the one this build expects.  The
+#: launcher never migrates: it exits and the installer repairs the schema.
+EXIT_SCHEMA_MISMATCH = 6
 
 APP_TARGET = "app.main:app"
 
@@ -311,6 +314,105 @@ def _unreadable_hint(path: Path, exc: BaseException) -> str:
     )
 
 
+INSTALL_MODE_MARKER = "install_mode.txt"
+
+
+def _read_key_values(path: Path) -> dict[str, str] | None:
+    """``key=value`` lines (lower-case keys) or ``None`` when unreadable."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    values: dict[str, str] = {}
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        key, sep, value = line.partition("=")
+        if not sep:
+            continue
+        values[key.strip().lower()] = value.strip()
+    return values
+
+
+def _norm_path(value: str) -> str:
+    try:
+        return os.path.normcase(os.path.abspath(value)).rstrip("\\/")
+    except (OSError, ValueError):  # pragma: no cover
+        return value
+
+
+def _install_mode(
+    data_dir: Path, *, app_root: Path | None = None
+) -> tuple[str, str]:
+    """``(mode, reason)`` for the ACL contract, verified — never trusted.
+
+    A REHEARSAL install is an isolated practice tree: it runs as the
+    logged-on user and has no service account to protect.  The Production
+    credential DACLs (SYSTEM + Administrators + NetworkService) would lock
+    that user out of its own ``config\\.env`` (observed in Phase 2.1), so the
+    mode decides whether the ACL contract applies at all.
+
+    A marker alone is not proof (Phase 3D).  REHEARSAL is accepted only when
+    ALL of these agree, otherwise the answer is the secure default:
+
+      * ``<DATA_DIR>\\config\\install_mode.txt`` says ``mode=REHEARSAL``,
+      * the independent installer identity ``<app>\\install.txt`` also says
+        ``mode=REHEARSAL``,
+      * the marker's recorded ``data_dir`` and ``install_root`` are exactly
+        this process's paths,
+      * neither path is inside Program Files / ProgramData / Windows.
+
+    A missing marker, a copied marker, a tampered path or an identity
+    mismatch therefore keeps the Production hardening in place.
+    """
+    marker_path = Path(data_dir) / "config" / INSTALL_MODE_MARKER
+    marker = _read_key_values(marker_path)
+    if marker is None:
+        return "PRODUCTION", "no mode marker (secure default)"
+    mode = (marker.get("mode") or "").upper()
+    if mode != "REHEARSAL":
+        return "PRODUCTION", f"marker mode is {mode or 'empty'!r}"
+
+    root = Path(app_root) if app_root else BACKEND_ROOT.parent
+    identity = _read_key_values(root / "install.txt") or {}
+    identity_mode = (identity.get("mode") or "").upper()
+    if identity_mode != "REHEARSAL":
+        return (
+            "PRODUCTION",
+            "install.txt identity is not REHEARSAL "
+            f"({identity_mode or 'missing'})",
+        )
+
+    recorded_data = (marker.get("data_dir") or "").strip()
+    recorded_root = (marker.get("install_root") or "").strip()
+    if not recorded_data or not recorded_root:
+        return "PRODUCTION", "marker has no data_dir/install_root (incomplete)"
+    if _norm_path(recorded_data) != _norm_path(str(data_dir)):
+        return "PRODUCTION", "marker data_dir does not match this data root"
+    if _norm_path(recorded_root) != _norm_path(str(root)):
+        return "PRODUCTION", "marker install_root does not match this install"
+
+    try:
+        from app.core.runtime_identity import is_protected_path
+    except Exception:  # noqa: BLE001 - cannot check means "stay secure"
+        return "PRODUCTION", "the Windows system folders could not be checked"
+    for label, value in (("data root", data_dir), ("install root", root)):
+        inside = is_protected_path(str(value))
+        if inside is None:
+            return (
+                "PRODUCTION",
+                "the marker paths could not be resolved safely",
+            )
+        if inside:
+            return (
+                "PRODUCTION",
+                f"marker points at a real installation path (the {label} is "
+                "inside Program Files/ProgramData/Windows); REHEARSAL refused",
+            )
+    return "REHEARSAL", "verified by marker, identity record and isolated paths"
+
+
 def _harden_config_acls(data_dir: Path) -> str:
     """Best-effort explicit DACLs for this install's config files.
 
@@ -486,7 +588,9 @@ def _database_url_with_password(base_url: str, password: str) -> str | None:
     if not raw:
         return None
     parts = urlsplit(raw)
-    if parts.scheme.lower() not in {"postgres", "postgresql"}:
+    # A SQLAlchemy driver suffix (``postgresql+psycopg2``) still names
+    # PostgreSQL; keep the scheme as written, only the backend is checked.
+    if parts.scheme.lower().split("+", 1)[0] not in {"postgres", "postgresql"}:
         return None
     userinfo, sep, hostport = parts.netloc.rpartition("@")
     if not sep or not hostport:
@@ -637,6 +741,13 @@ def main(argv: list[str] | None = None) -> int:
         help="run the full startup preparation, print the resolved "
         "configuration as JSON and exit without serving",
     )
+    parser.add_argument(
+        "--test-mode",
+        action="store_true",
+        help="Phase 3.1: explicit test runtime mode (sqlite allowed, no schema "
+        "check). Refused for a real install path under Program Files, "
+        "ProgramData or Windows.",
+    )
     args = parser.parse_args(argv)
 
     # F-05: every phase below is timed; the marks are flushed through the
@@ -757,6 +868,44 @@ def main(argv: list[str] | None = None) -> int:
             EXIT_CONFIG_INVALID,
         )
 
+    # Phase 3.1 D1: TEST mode is an AUTHENTICATED identity, never a flag or
+    # an environment variable by itself.  A signed marker, a matching install
+    # identity, the real canonical paths and this installation's own
+    # APP_SECRET_KEY must all agree; anything else stays Production, where a
+    # non-PostgreSQL URL stops the launcher.
+    runtime_mode = "production"
+    try:
+        from app.core.runtime_identity import resolve_runtime_mode
+
+        decision = resolve_runtime_mode(
+            requested=bool(args.test_mode),
+            data_dir=data_dir,
+            install_root=BACKEND_ROOT.parent,
+            secret=settings.APP_SECRET_KEY,
+            secret_path=Path(secrets_result.path),
+        )
+        runtime_mode = decision.mode
+        if args.test_mode and not decision.allowed and decision.reason:
+            print(
+                "warning: --test-mode refused, production policy applies: "
+                + decision.reason,
+                file=sys.stderr,
+            )
+        elif decision.allowed:
+            print(
+                "warning: --test-mode is active: sqlite is accepted and the "
+                "schema is not checked (never use this for a real install)",
+                file=sys.stderr,
+            )
+    except Exception as exc:  # noqa: BLE001 - any doubt means Production
+        runtime_mode = "production"
+        if args.test_mode:
+            print(
+                "warning: --test-mode refused, production policy applies: "
+                f"the identity could not be checked ({exc.__class__.__name__})",
+                file=sys.stderr,
+            )
+
     from app.core.logging import file_logging_enabled, setup_logging
 
     uvicorn_kwargs = build_uvicorn_kwargs(settings)
@@ -770,14 +919,56 @@ def main(argv: list[str] | None = None) -> int:
         database_env_path,
     )
 
+    report["runtime_mode"] = runtime_mode
+
     if args.check:
         # A dry run never changes ACLs; the serving path below does.
         print(json.dumps(report, indent=2, sort_keys=True))
         return EXIT_OK
 
+    # Phase 3: read-only schema guard.  The installer owns migrations; this
+    # process must never migrate, downgrade or change the database.  It only
+    # compares the shipped chain head with alembic_version and fails closed.
+    # The RESOLVED setting (env over .env), never the raw environment: the
+    # launcher hands the URL to Settings, which may take it from .env.
+    database_url = str(getattr(settings, "DATABASE_URL", "") or "").strip()
+    try:
+        from app.core.schema_guard import resolve_mode, check_schema
+
+        guard_mode, guard_mode_note = resolve_mode(runtime_mode)
+        if guard_mode_note:
+            print(f"warning: {guard_mode_note}", file=sys.stderr)
+        guard = check_schema(database_url, mode=guard_mode)
+    except Exception as exc:  # noqa: BLE001 - cannot check means "do not serve"
+        print(
+            "FATAL: the database schema could not be checked "
+            f"({exc.__class__.__name__}); refusing to start",
+            file=sys.stderr,
+        )
+        return EXIT_SCHEMA_MISMATCH
+    if guard.mode_note:
+        print(f"warning: {guard.mode_note}", file=sys.stderr)
+    if not guard.ok:
+        print(f"FATAL: {guard.detail}", file=sys.stderr)
+        print(
+            "FATAL: the application was not started and the database was "
+            "not changed. Run the Klick POS installer to bring the schema "
+            f"up to {guard.expected or 'the shipped revision'}.",
+            file=sys.stderr,
+        )
+        return EXIT_SCHEMA_MISMATCH
+    phases.mark("schema_guard")
+
     # Serving: make sure the files this process needs carry an explicit
     # DACL (the installer applied them before starting the service).
-    acl_outcome = _harden_config_acls(data_dir)
+    install_mode, install_mode_reason = _install_mode(data_dir)
+    if install_mode == "REHEARSAL":
+        # Explicit REHEARSAL mode (Phase 2.2): the isolated tree has no
+        # service account, so the Production contract is NOT applied.  The
+        # production path below is unchanged.
+        acl_outcome = "practice"
+    else:
+        acl_outcome = _harden_config_acls(data_dir)
     phases.mark("acl")
 
     setup_logging(settings.LOG_LEVEL)
@@ -789,7 +980,19 @@ def main(argv: list[str] | None = None) -> int:
     # logger, exactly the stretch F-05 could not break down.
     phases.mark("logging")
     phases.flush(logger)
-    logger.info("acl_contract", outcome=acl_outcome)
+    logger.info(
+        "acl_contract",
+        outcome=acl_outcome,
+        install_mode=install_mode,
+        install_mode_reason=install_mode_reason,
+    )
+    logger.info(
+        "schema_guard",
+        outcome=guard.code,
+        expected=guard.expected,
+        actual=guard.actual,
+        mode=guard.mode,
+    )
 
     # QW-07 / F-07: retry the first database connection with backoff, in the
     # background so the port opens immediately.

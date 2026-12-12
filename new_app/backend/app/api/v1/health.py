@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.constants import APP_VERSION
+from app.core.db_recovery import get_recovery_snapshot
 from app.db.session import get_db
 
 logger = structlog.get_logger(__name__)
@@ -29,6 +30,10 @@ class HealthResponse(BaseModel):
     environment: str
     database: str
     timestamp: str
+    #: Automatic-recovery indicator (additive, never required by old clients):
+    #: state / attempts / last_error.  ``unmanaged`` means this install does
+    #: not own a PostgreSQL service, so nothing is auto-started (D2).
+    recovery: dict[str, object] | None = None
 
 
 class LivenessResponse(BaseModel):
@@ -64,6 +69,7 @@ async def health_check(db: Session = Depends(get_db)) -> HealthResponse:
         environment=settings.APP_ENV,
         database=db_status,
         timestamp=datetime.now(timezone.utc).isoformat(),
+        recovery=get_recovery_snapshot(),
     )
 
 

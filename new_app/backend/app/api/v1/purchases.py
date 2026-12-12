@@ -30,8 +30,12 @@ from app.schemas.purchase import (
     PurchaseHistoryResponse,
     PurchaseListResponse,
     PurchaseResponse,
+    PurchaseReturnCreateRequest,
+    PurchaseReturnListResponse,
+    PurchaseReturnResponse,
     PurchaseUpdateRequest,
 )
+from app.services.purchase_returns import PurchaseReturnService
 from app.services.purchases import PurchaseService, to_response
 
 router = APIRouter()
@@ -41,6 +45,12 @@ DEFAULT_PAGE_SIZE = 20
 
 def _get_service(db: Session = Depends(get_db)) -> PurchaseService:
     return PurchaseService(db)
+
+
+def _get_return_service(
+    db: Session = Depends(get_db),
+) -> PurchaseReturnService:
+    return PurchaseReturnService(db)
 
 
 # ── Reads ───────────────────────────────────────────────────────────────
@@ -125,8 +135,56 @@ def get_purchase(
     user: User = Depends(require_permission(PermissionScope.PURCHASE_VIEW)),
     service: PurchaseService = Depends(_get_service),
 ) -> PurchaseResponse:
-    """Purchase detail: header + snapshot lines."""
-    return to_response(service.get(purchase_id))
+    """Purchase detail: header + snapshot lines + return tracking."""
+    return service.detail(purchase_id)
+
+
+@router.get(
+    "/{purchase_id}/returns",
+    response_model=PurchaseReturnListResponse,
+    summary="List purchase returns",
+    tags=["purchases"],
+)
+def list_purchase_returns(
+    purchase_id: uuid.UUID,
+    user: User = Depends(require_permission(PermissionScope.PURCHASE_VIEW)),
+    service: PurchaseReturnService = Depends(_get_return_service),
+) -> PurchaseReturnListResponse:
+    """Return history of one purchase, newest first."""
+    return service.list_for_purchase(purchase_id)
+
+
+@router.get(
+    "/{purchase_id}/returns/{return_id}",
+    response_model=PurchaseReturnResponse,
+    summary="Get purchase return",
+    tags=["purchases"],
+)
+def get_purchase_return(
+    purchase_id: uuid.UUID,
+    return_id: uuid.UUID,
+    user: User = Depends(require_permission(PermissionScope.PURCHASE_VIEW)),
+    service: PurchaseReturnService = Depends(_get_return_service),
+) -> PurchaseReturnResponse:
+    """One return document, scoped to its original purchase."""
+    return service.get(purchase_id, return_id)
+
+
+@router.post(
+    "/{purchase_id}/returns",
+    response_model=PurchaseReturnResponse,
+    status_code=201,
+    summary="Create partial purchase return",
+    tags=["purchases"],
+)
+def create_purchase_return(
+    purchase_id: uuid.UUID,
+    request: PurchaseReturnCreateRequest,
+    user: User = Depends(require_permission(PermissionScope.PURCHASE_CREATE)),
+    service: PurchaseReturnService = Depends(_get_return_service),
+) -> PurchaseReturnResponse:
+    """Post one partial return atomically (stock + payable + audit)."""
+    return service.create(purchase_id, request, actor_id=user.id)
 
 
 # ── Writes ──────────────────────────────────────────────────────────────

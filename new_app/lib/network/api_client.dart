@@ -1,3 +1,7 @@
+import 'dart:async';
+import 'dart:collection';
+import 'dart:math';
+
 import 'package:dio/dio.dart';
 import '../core/constants.dart';
 
@@ -14,6 +18,11 @@ typedef OnDeviceError = void Function(String code);
 /// the heartbeat identity check, the About page and reconnect verification
 /// all feed one state without an extra request.
 typedef OnSystemInfo = void Function(Map<String, dynamic> data);
+
+/// Fires the moment a response says "PostgreSQL is not available".  The
+/// recovery layer reacts immediately instead of waiting for the next poll,
+/// which is what keeps detection close to the 3 s target.
+typedef OnDatabaseUnavailable = void Function();
 
 /// Public authentication endpoints that never require a JWT.
 ///
@@ -114,6 +123,81 @@ bool shouldHandleSessionExpiry(
 /// received) rather than an HTTP error response from the server.
 bool isConnectionError(DioException e) => e.response == null;
 
+/// True when the server answered but its DATABASE is unavailable.
+///
+/// This is deliberately distinct from [isConnectionError]: the API process
+/// is healthy and the network is fine — PostgreSQL is stopped or still
+/// starting.  The backend reports it as **503** with `SERVICE_UNAVAILABLE`
+/// (never the generic 500 "unexpected error"), so the UI can show a
+/// transient, localized recovery strip and let the backend watchdog start
+/// the service instead of painting a fatal error.
+bool isDatabaseUnavailable(DioException e) {
+  if (e.response == null) return false;
+  final code = backendErrorCode(e);
+  // A licensing 503 (`license_status_unavailable`) is not an outage: it has
+  // its own message and must not be retried or shown as "recovering".
+  if (isLicenseErrorCode(code)) return false;
+  if (e.response?.statusCode == 503) return true;
+  return code == 'SERVICE_UNAVAILABLE' || code == 'DATABASE_ERROR';
+}
+
+/// Bounded retry policy for SAFE requests only.
+///
+/// Only `GET`/`HEAD` are ever retried automatically.  A sale, payment,
+/// purchase, return, debt command or expense is a mutation: re-issuing it
+/// behind the operator's back risks a duplicate transaction, so those are
+/// never retried here — not even with an idempotency key, because the
+/// client cannot prove the server did not already commit it.
+abstract final class ApiRetryPolicy {
+  /// Hard ceiling for automatic retries of one safe request.
+  static const int maxRetryAttempts = 3;
+
+  static const Set<String> retryableMethods = <String>{'GET', 'HEAD'};
+
+  /// Business documents that must never be replayed automatically, even if
+  /// a future refactor turns one into a GET.
+  static const List<String> protectedPaths = <String>[
+    '/api/v1/sales',
+    '/api/v1/pos',
+    '/api/v1/purchases',
+    '/api/v1/returns',
+    '/api/v1/debts',
+    '/api/v1/expenses',
+    '/api/v1/payments',
+  ];
+
+  static bool isProtectedPath(String path) {
+    for (final prefix in protectedPaths) {
+      if (path == prefix || path.startsWith('$prefix/')) return true;
+    }
+    return false;
+  }
+
+  /// [attempt] is the number of retries already performed (0 on the first
+  /// failure).  [maxAttempts] is the number of retries, not total requests.
+  static bool shouldRetry({
+    required String method,
+    required String path,
+    required DioException error,
+    int attempt = 0,
+    int maxAttempts = maxRetryAttempts,
+  }) {
+    if (attempt >= maxAttempts) return false;
+    if (!retryableMethods.contains(method.toUpperCase())) return false;
+    if (isProtectedPath(path)) return false;
+    if (error.requestOptions.extra['no_retry'] == true) return false;
+    if (isConnectionError(error)) return true;
+    return isDatabaseUnavailable(error);
+  }
+
+  /// Exponential backoff with a fixed schedule (jitter is applied by the
+  /// caller's connection layer, not here, so tests are deterministic).
+  static Duration delayFor(int attempt) {
+    final index = (attempt - 1).clamp(0, AppConstants.safeRetryDelays.length - 1);
+    return AppConstants.safeRetryDelays[index];
+  }
+}
+
 /// Extracts the backend-provided message from an error response body.
 ///
 /// Supports:
@@ -185,6 +269,10 @@ class ApiClient {
   OnUnauthorized? _onUnauthorized;
   OnDeviceError? _onDeviceError;
   OnSystemInfo? _onSystemInfo;
+  OnDatabaseUnavailable? _onDatabaseUnavailable;
+
+  /// Shared by every request from this client (one per application).
+  final RetryScheduler retryScheduler = RetryScheduler();
 
   ApiClient({String? baseUrl, Dio? dio}) {
     _dio = dio ??
@@ -200,6 +288,10 @@ class ApiClient {
           ),
         );
 
+    // Order matters: the availability probe must see the FIRST failure
+    // (before the retry delays) so the recovery strip appears promptly.
+    _dio.interceptors.add(_DatabaseAvailabilityInterceptor(this));
+    _dio.interceptors.add(_RetryInterceptor(_dio, retryScheduler));
     _dio.interceptors.add(_AuthInterceptor(this));
     _dio.interceptors.add(LogInterceptor(
       requestBody: true,
@@ -269,6 +361,12 @@ class ApiClient {
     _onSystemInfo = callback;
   }
 
+  /// Registers (or, with null, clears) the database-outage callback used by
+  /// the recovery indicator.
+  void setOnDatabaseUnavailable(OnDatabaseUnavailable? callback) {
+    _onDatabaseUnavailable = callback;
+  }
+
   void _setHeader(String name, String? value) {
     if (value == null || value.isEmpty) {
       _dio.options.headers.remove(name);
@@ -288,6 +386,161 @@ class ApiClient {
 
   void _handleSystemInfo(Map<String, dynamic> data) {
     _onSystemInfo?.call(data);
+  }
+
+  void _handleDatabaseUnavailable() {
+    _onDatabaseUnavailable?.call();
+  }
+}
+
+/// Notifies the recovery layer as soon as a response proves the database is
+/// down.  It never changes the error: the caller still receives the 503.
+class _DatabaseAvailabilityInterceptor extends Interceptor {
+  final ApiClient _client;
+
+  _DatabaseAvailabilityInterceptor(this._client);
+
+  @override
+  void onError(DioException err, ErrorInterceptorHandler handler) {
+    if (isDatabaseUnavailable(err)) _client._handleDatabaseUnavailable();
+    handler.next(err);
+  }
+}
+
+/// ONE bounded queue shared by every safe request.
+///
+/// In an outage, dozens of page providers fail at once.  Retrying each one
+/// in its own timer created a storm; this scheduler caps how many retries are
+/// in flight, applies a jittered backoff and a hard attempt cap.  Mutations
+/// are never scheduled here (`ApiRetryPolicy` decides).
+class RetryScheduler {
+  RetryScheduler({
+    this.maxConcurrent = 2,
+    Future<void> Function(Duration)? sleep,
+    double Function()? jitter,
+  })  : _sleep = sleep ?? Future<void>.delayed,
+        _jitter = jitter ?? _defaultJitter;
+
+  /// Retries allowed to run at the same time (hard ceiling, never 0).
+  final int maxConcurrent;
+  final Future<void> Function(Duration) _sleep;
+  final double Function() _jitter;
+  final Queue<Future<void> Function()> _pending =
+      Queue<Future<void> Function()>();
+
+  int _active = 0;
+  int _peak = 0;
+  int _completed = 0;
+
+  int get active => _active;
+  int get queued => _pending.length;
+  int get peakActive => _peak;
+  int get completed => _completed;
+
+  /// Runs [job] when a slot is free.  Completes when [job] finishes.
+  Future<void> schedule(Future<void> Function() job) {
+    final done = Completer<void>();
+    _pending.add(() async {
+      _active++;
+      if (_active > _peak) _peak = _active;
+      try {
+        await job();
+        if (!done.isCompleted) done.complete();
+      } catch (error, stack) {
+        if (!done.isCompleted) done.completeError(error, stack);
+      } finally {
+        _active--;
+        _completed++;
+        _pump();
+      }
+    });
+    _pump();
+    return done.future;
+  }
+
+  void _pump() {
+    while (_active < maxConcurrent && _pending.isNotEmpty) {
+      unawaited(_pending.removeFirst()());
+    }
+  }
+
+  /// Jittered exponential backoff in `[0.75x, 1.25x]` of the base schedule.
+  Duration backoffFor(int attempt) {
+    final base = ApiRetryPolicy.delayFor(attempt).inMilliseconds;
+    final factor = 0.75 + _jitter().clamp(0.0, 1.0) * 0.5;
+    final ms = (base * factor).round().clamp(100, 8000);
+    return Duration(milliseconds: ms);
+  }
+
+  Future<void> sleepFor(Duration duration) => _sleep(duration);
+
+  static double _defaultJitter() => Random().nextDouble();
+}
+
+/// Retries SAFE requests only ([ApiRetryPolicy]) through one shared queue.
+class _RetryInterceptor extends Interceptor {
+  _RetryInterceptor(this._dio, this._scheduler);
+
+  final Dio _dio;
+  final RetryScheduler _scheduler;
+  final int maxAttempts = ApiRetryPolicy.maxRetryAttempts;
+
+  @override
+  Future<void> onError(
+    DioException err,
+    ErrorInterceptorHandler handler,
+  ) async {
+    final attempt = (err.requestOptions.extra['retry_attempt'] as int?) ?? 0;
+    if (!ApiRetryPolicy.shouldRetry(
+      method: err.requestOptions.method,
+      path: err.requestOptions.path,
+      error: err,
+      attempt: attempt,
+      maxAttempts: maxAttempts,
+    )) {
+      handler.next(err);
+      return;
+    }
+
+    // A single job owns the whole retry loop for this request, so a failed
+    // retry cannot schedule another one behind our back.
+    unawaited(_scheduler.schedule(() async {
+      var current = err;
+      var next = attempt;
+      try {
+        while (next < maxAttempts) {
+        next += 1;
+        await _scheduler.sleepFor(_scheduler.backoffFor(next));
+        final options = err.requestOptions.copyWith(
+          extra: <String, dynamic>{
+            ...err.requestOptions.extra,
+            'retry_attempt': next,
+            // The inner fetch must not re-enter this interceptor.
+            'no_retry': true,
+          },
+        );
+          try {
+            handler.resolve(await _dio.fetch<dynamic>(options));
+            return;
+          } on DioException catch (e) {
+            current = e;
+            if (!ApiRetryPolicy.shouldRetry(
+              method: options.method,
+              path: options.path,
+              error: e,
+              attempt: next,
+              maxAttempts: maxAttempts,
+            )) {
+              break;
+            }
+          }
+        }
+        handler.next(current);
+      } catch (_) {
+        // An unexpected failure must still answer the request.
+        handler.next(current);
+      }
+    }));
   }
 }
 

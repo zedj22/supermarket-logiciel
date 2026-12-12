@@ -547,3 +547,162 @@ def test_cash_counted_once_with_final_status_when_hawl_complete():
     assert result.status == "final"
     assert result.zakat_due == Decimal("5552389.446")
     assert result.provisional_zakat_due is None
+
+
+# ── nisab threshold: below / equal / above (regression) ──────────────────
+
+
+def test_wealth_below_nisab_is_a_result_not_an_error():
+    """Below the nisab the engine returns a normal result: no raise, no due."""
+    result = _base(collectible_receivables=Decimal("1000"))
+    assert result.status == "final"
+    assert result.reaches_nisab is False
+    assert result.zakat_due == Decimal("0.000")
+    assert "BELOW_NISAB" in result.eligibility_reasons
+    assert "BELOW_NISAB" in _codes(result)
+
+
+def test_wealth_exactly_at_nisab_counts_as_reached():
+    result = _base(collectible_receivables=Decimal("2295000"))
+    assert result.nisab_amount == Decimal("2295000.000")
+    assert result.reaches_nisab is True
+    assert "BELOW_NISAB" not in result.eligibility_reasons
+    assert result.zakat_due == Decimal("57375.000")
+
+
+def test_wealth_above_nisab_keeps_the_2_5_percent_formula():
+    result = _base(collectible_receivables=Decimal("4000000"))
+    assert result.reaches_nisab is True
+    assert result.zakat_due == zakat_amount(Decimal("4000000"))
+    assert result.zakat_due == Decimal("100000.000")
+
+
+def test_below_nisab_with_incomplete_hawl_stays_zero():
+    result = _base(
+        hawl_start_date=date(2026, 1, 1),
+        collectible_receivables=Decimal("1000"),
+    )
+    assert result.reaches_nisab is False
+    assert result.hawl_completed is False
+    assert result.zakat_due == Decimal("0.000")
+    assert set(result.eligibility_reasons) == {"BELOW_NISAB", "HAWL_INCOMPLETE"}
+
+
+def test_above_nisab_with_incomplete_hawl_is_not_due_yet():
+    result = _base(
+        hawl_start_date=date(2026, 1, 1),
+        collectible_receivables=Decimal("4000000"),
+    )
+    assert result.reaches_nisab is True
+    assert result.hawl_completed is False
+    assert result.zakat_due == Decimal("0.000")
+    assert result.eligibility_reasons == ["HAWL_INCOMPLETE"]
+
+
+def test_above_nisab_with_complete_hawl_pays_2_5_percent():
+    result = _base(
+        hawl_start_date=date(2025, 1, 1),
+        collectible_receivables=Decimal("4000000"),
+    )
+    assert result.reaches_nisab is True
+    assert result.hawl_completed is True
+    assert result.zakat_due == Decimal("100000.000")
+    assert result.eligibility_reasons == []
+
+
+def test_decimal_values_straddling_the_nisab_boundary():
+    below = _base(
+        nisab_override=Decimal("1000.000"),
+        collectible_receivables=Decimal("999.999"),
+    )
+    assert below.reaches_nisab is False
+    assert below.zakat_due == Decimal("0.000")
+
+    at = _base(
+        nisab_override=Decimal("1000.000"),
+        collectible_receivables=Decimal("1000.000"),
+    )
+    assert at.reaches_nisab is True
+    assert at.zakat_due == Decimal("25.000")
+
+    above = _base(
+        nisab_override=Decimal("1000.000"),
+        collectible_receivables=Decimal("1000.001"),
+    )
+    assert above.reaches_nisab is True
+    assert above.zakat_due == Decimal("25.000")
+
+
+def test_provisional_below_nisab_never_estimates_2_5_percent():
+    result = _base(hawl_start_date=None, collectible_receivables=Decimal("1000"))
+    assert result.status == "provisional"
+    assert result.zakat_due is None
+    assert result.provisional_zakat_due == Decimal("0.000")
+    assert "BELOW_NISAB" in result.eligibility_reasons
+
+
+# ── large manual nisab: 2,000,000,000,000 DA ─────────────────────────────
+#
+# Regression: a manual nisab far above the official reference must be
+# honoured exactly (it wins over the reference by design) and wealth below
+# it is a successful result.  The reported case is a manual nisab of
+# 2,000,000,000,000 DA against imported stock worth 1,180,219,231,958.4 DA.
+
+LARGE_NISAB = Decimal("2000000000000")
+LARGE_WEALTH = Decimal("1180219231958.4")
+
+
+def _large(**overrides):
+    kwargs = dict(
+        gold_price_per_gram=None,
+        nisab_override=LARGE_NISAB,
+        inventory_basis="override",
+        inventory_override_value=LARGE_WEALTH,
+        inventory_override_reason="stocktake",
+        inventory_imported=False,
+        cash_items=[],
+        liability_items=[],
+        collectible_receivables=Decimal("0"),
+    )
+    kwargs.update(overrides)
+    return _base(**kwargs)
+
+
+def test_large_manual_nisab_keeps_the_below_nisab_outcome():
+    result = _large()
+    assert result.nisab_amount == Decimal("2000000000000.000")
+    assert result.nisab_source == "manual"
+    assert result.net_zakatable == Decimal("1180219231958.400")
+    assert result.reaches_nisab is False
+    assert result.zakat_due == Decimal("0.000")
+    assert result.eligibility_reasons == ["BELOW_NISAB"]
+    assert "BELOW_NISAB" in _codes(result)
+
+
+def test_large_manual_nisab_boundaries_are_exact():
+    below = _large(inventory_override_value=Decimal("1999999999999.999"))
+    assert below.reaches_nisab is False
+    assert below.zakat_due == Decimal("0.000")
+
+    at = _large(inventory_override_value=Decimal("2000000000000.000"))
+    assert at.reaches_nisab is True
+    assert at.zakat_due == Decimal("50000000000.000")
+
+    above = _large(inventory_override_value=Decimal("2000000000000.001"))
+    assert above.reaches_nisab is True
+    assert above.zakat_due == Decimal("50000000000.000")
+
+
+def test_large_fractional_wealth_keeps_every_milli():
+    result = _large(inventory_override_value=Decimal("1180219231958.437"))
+    assert result.net_zakatable == Decimal("1180219231958.437")
+    assert result.reaches_nisab is False
+    assert result.zakat_due == Decimal("0.000")
+
+
+def test_large_manual_nisab_provisional_still_never_estimates():
+    result = _large(hawl_start_date=None)
+    assert result.status == "provisional"
+    assert result.zakat_due is None
+    assert result.provisional_zakat_due == Decimal("0.000")
+    assert "BELOW_NISAB" in result.eligibility_reasons

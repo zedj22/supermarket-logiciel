@@ -26,6 +26,7 @@ from app.printing.templates import (
     facture_a4,
     invoice_80mm,
     invoice_a4,
+    purchase_statement,
     receipt_80mm,
     report_table,
 )
@@ -115,6 +116,9 @@ def render_invoice(data: DocumentData, paper: Paper, *, compress: bool = True) -
         if data.receipt is not None:
             story = receipt_80mm.build_flowables(data)
             height = receipt_80mm.estimate_height(data)
+        elif data.statement is not None:
+            story = purchase_statement.build_thermal_flowables(data)
+            height = purchase_statement.estimate_height(data)
         else:
             story = invoice_80mm.build_flowables(data)
             height = invoice_80mm.estimate_height(data)
@@ -136,7 +140,12 @@ def render_invoice(data: DocumentData, paper: Paper, *, compress: bool = True) -
         )
         return buffer.getvalue()
 
-    story = invoice_a4.build_flowables(data)
+    # A return-adjusted purchase statement is its own document; the
+    # original purchase invoice template is used for every other case.
+    if data.statement is not None:
+        story = purchase_statement.build_flowables(data)
+    else:
+        story = invoice_a4.build_flowables(data)
     doc = SimpleDocTemplate(
         buffer,
         pagesize=A4,

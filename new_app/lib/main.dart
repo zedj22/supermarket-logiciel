@@ -1,9 +1,15 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'core/constants.dart';
+import 'core/crash_log.dart';
 import 'core/test_instance.dart';
+import 'core/widgets/unexpected_error_view.dart';
+import 'features/connectivity/db_status_provider.dart';
 import 'features/auth/auth_provider.dart';
 import 'features/auth/credential_storage.dart';
 import 'features/devices/connection_provider.dart';
@@ -33,6 +39,25 @@ const List<LocalizationsDelegate<dynamic>> appLocalizationsDelegates =
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // Release only: a temporary PostgreSQL outage (or any other unexpected
+  // build failure) must never paint Flutter's raw black/grey error box.
+  // Debug keeps the red screen, which is what a developer wants to see.
+  if (kReleaseMode) {
+    // The friendly panel replaces the red screen, but the ORIGINAL error and
+    // its stack are written to `%LOCALAPPDATA%\KlickPos\logs\` first: a
+    // fallback widget must never be the only trace of a defect.
+    ErrorWidget.builder = (FlutterErrorDetails details) {
+      unawaited(logFlutterErrorDetails(details));
+      return const AppUnexpectedErrorView();
+    };
+    final previousOnError = FlutterError.onError;
+    FlutterError.onError = (FlutterErrorDetails details) {
+      unawaited(logFlutterErrorDetails(details));
+      previousOnError?.call(details);
+    };
+  }
+
   // Isolated test instance (development/QA): a second window against its
   // own local backend. These flags exist only as runtime arguments, nothing
   // is persisted, and a normal launch parses an empty option set — so the
@@ -123,8 +148,15 @@ class SupermarketPosApp extends ConsumerWidget {
     // no extra request, no polling.
     ref.read(licenseIngestorProvider);
 
+    // Automatic database recovery: start the indicator/poller on the first
+    // frame so a service that was already stopped at launch is discovered
+    // (decision D3) and the login screen benefits from the same banner.
+    ref.read(dbStatusProvider);
+
     final themeState = ref.watch(themeProvider);
     final localeState = ref.watch(localeProvider);
+    // Keep the release error surface localized without a BuildContext.
+    appLocaleCode = localeState.flutterLocale.languageCode;
     final router = ref.watch(routerProvider);
 
     // ONE MaterialApp for the whole app life. The cold-start splash is a

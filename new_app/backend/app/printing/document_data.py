@@ -148,6 +148,12 @@ class LineItem:
     #: Purchase lines only: TRUE = the line was added to stock at receipt,
     #: FALSE = financial-only (invoice + payable, no stock movement).
     affects_inventory: bool = True
+    #: Return-adjusted purchase statement only (None on every other
+    #: document, so the original invoice templates never draw them).
+    returned_qty: str | None = None
+    remaining_qty: str | None = None
+    returned_amount: str | None = None
+    net_total: str | None = None
 
 
 @dataclass
@@ -210,6 +216,38 @@ class ReceiptSummary:
 
 
 @dataclass
+class ReturnRow:
+    """One confirmed return document, as printed on the statement."""
+
+    number: str
+    date: str
+    total: str
+
+
+@dataclass
+class PurchaseStatement:
+    """Return-adjusted purchase statement block (display strings only).
+
+    Printed by ``build_purchase_statement_document`` only. The original
+    purchase invoice keeps its own template and its original values; this
+    block exists so the adjusted figures are a SEPARATE document (an
+    updated purchase statement), never a rewritten historical invoice.
+    """
+
+    original_total: str
+    returned_total: str
+    net_total: str
+    original_qty: str
+    returned_qty: str
+    remaining_qty: str
+    paid: str
+    net_remaining: str
+    applied_reduction: str
+    unapplied_amount: str
+    returns: list[ReturnRow] = field(default_factory=list)
+
+
+@dataclass
 class MetaBlock:
     locale: str
     generated_at: str
@@ -233,6 +271,10 @@ class DocumentData:
     customer_facing: bool = False
     #: Thermal-receipt block — set by `build_sale_document` only.
     receipt: ReceiptSummary | None = None
+    #: Return-adjusted purchase statement — set by
+    #: `build_purchase_statement_document` only. Its presence routes the
+    #: document to the statement templates, exactly like `receipt`.
+    statement: PurchaseStatement | None = None
 
     @property
     def rtl(self) -> bool:
@@ -634,6 +676,143 @@ def build_purchase_document(
         totals=totals,
         payments=[],
         meta=_meta(locale, purchase.note, generated_at),
+    )
+
+
+def build_purchase_statement_document(
+    purchase: PurchaseResponse,
+    *,
+    locale: str,
+    names: DocumentNames | None = None,
+    generated_at: datetime | None = None,
+) -> DocumentData:
+    """Return-adjusted purchase statement (A4 or 80mm).
+
+    This is a SECOND document for a purchase that has confirmed returns.
+    The original purchase invoice keeps its original values and its own
+    template; nothing here rewrites history. Every printed value is a
+    server-derived fact from the purchase detail payload:
+
+    * per line: original quantity / unit price / line total, the SUM of
+      returned quantities, the remaining quantity, the returned value and
+      the net line total;
+    * header: original invoice total, total returned value, net purchase
+      total, quantity totals, amount paid, applied payable reduction,
+      unapplied return value and the remaining payable after returns;
+    * the confirmed return documents (number, date, total).
+
+    Payment and supplier balance stay separate rows: the net purchase
+    value is never shown as money paid and never as the supplier balance.
+    """
+    names = names or DocumentNames()
+    lines = [
+        LineItem(
+            kind="product",
+            name=_line_name(line, locale=locale),
+            sku=line.product_sku,
+            barcode=line.product_barcode,
+            unit_label=line.purchase_unit_name or line.product_unit,
+            qty=format_qty(line.quantity),
+            unit_price=format_money(line.unit_cost),
+            line_total=format_money(line.line_total),
+            show_money=True,
+            affects_inventory=bool(getattr(line, "affects_inventory", True)),
+            returned_qty=format_qty(
+                getattr(line, "returned_quantity", Decimal("0"))
+            ),
+            remaining_qty=format_qty(
+                getattr(line, "remaining_returnable_quantity", Decimal("0"))
+            ),
+            returned_amount=format_money(
+                _dec(getattr(line, "returned_line_amount", Decimal("0")))
+            ),
+            net_total=format_money(
+                _dec(
+                    getattr(
+                        line,
+                        "net_line_total",
+                        getattr(line, "line_total", Decimal("0")),
+                    )
+                )
+            ),
+        )
+        for line in purchase.lines
+    ]
+
+    discount = _dec(purchase.discount)
+    paid = _dec(purchase.paid)
+    total = _dec(purchase.total)
+    returned_total = _dec(getattr(purchase, "returned_total", Decimal("0")))
+    net_total = _dec(getattr(purchase, "net_total", total - returned_total))
+    applied = _dec(
+        getattr(purchase, "applied_payable_reduction", Decimal("0"))
+    )
+    unapplied = _dec(getattr(purchase, "unapplied_return_amount", Decimal("0")))
+    net_remaining = _dec(getattr(purchase, "net_remaining", Decimal("0")))
+
+    statement = PurchaseStatement(
+        original_total=format_money(total),
+        returned_total=format_money(returned_total),
+        net_total=format_money(net_total),
+        original_qty=format_qty(
+            _dec(getattr(purchase, "original_quantity_total", Decimal("0")))
+        ),
+        returned_qty=format_qty(
+            _dec(getattr(purchase, "returned_quantity_total", Decimal("0")))
+        ),
+        remaining_qty=format_qty(
+            _dec(getattr(purchase, "remaining_quantity_total", Decimal("0")))
+        ),
+        paid=format_money(paid),
+        net_remaining=format_money(net_remaining),
+        applied_reduction=format_money(applied),
+        unapplied_amount=format_money(unapplied),
+        returns=[
+            ReturnRow(
+                number=row.return_number,
+                date=format_datetime(row.return_date),
+                total=format_money(row.total),
+            )
+            for row in getattr(purchase, "returns", []) or []
+        ],
+    )
+
+    totals = TotalsBlock(
+        subtotal=format_money(purchase.subtotal),
+        total=format_money(purchase.total),
+        invoice_discount=format_money(discount) if discount != 0 else None,
+        paid=format_money(purchase.paid),
+        remaining=format_money(
+            max(total - paid, Decimal("0"))
+        ),
+    )
+
+    supplier_name = _present(purchase.supplier_name) or label(
+        "no_supplier", locale
+    )
+    header = HeaderBlock(
+        document_number=purchase.invoice_number,
+        document_title=label("doc_purchase_statement", locale),
+        occurred_at=format_datetime(purchase.purchase_date),
+        occurred_date=format_date(purchase.purchase_date),
+        occurred_time=format_time(purchase.purchase_date),
+        status_label=_status_label(purchase.status, locale),
+        device_id=purchase.device_id,
+        supplier_name=supplier_name,
+        supplier_phone=_present(names.supplier_phone),
+    )
+
+    return DocumentData(
+        store=_store_block(None),
+        header=header,
+        customer=None,
+        supplier=PartyBlock(label_key="supplier", name=supplier_name),
+        cashier_name=names.cashier,
+        lines=lines,
+        totals=totals,
+        payments=[],
+        meta=_meta(locale, purchase.note, generated_at),
+        statement=statement,
     )
 
 

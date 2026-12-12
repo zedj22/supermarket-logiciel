@@ -242,6 +242,10 @@ class SupplierLedgerEntryRepository(BaseRepository[SupplierLedgerEntry]):
         total = self.db.scalar(
             select(func.count()).select_from(stmt.subquery())
         ) or 0
+        # Ordering contract: newest entry first. ``id`` is the stable
+        # tie-breaker for rows that share an ``entry_date`` (legacy rows and
+        # raw-SQL imports). Entries posted by the app carry a microsecond
+        # timestamp, so their order is chronological, never id-luck.
         rows = (
             self.db.execute(
                 stmt.order_by(

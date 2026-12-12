@@ -53,6 +53,20 @@ class PurchaseLineModel {
   /// invoice (and in its total) but posted nothing to inventory.
   final bool affectsInventory;
 
+  /// Partial-return tracking (detail endpoint). All values are summed
+  /// across every CONFIRMED return document, never just the latest one.
+  final String returnedQuantity;
+  final String remainingReturnableQuantity;
+
+  /// `returnedQuantity × unitCost` — the value deducted by returns.
+  final String returnedLineAmount;
+
+  /// `lineTotal - returnedLineAmount` — the net line value.
+  final String netLineTotal;
+
+  /// The stored original line total (never rewritten by returns).
+  final String originalLineTotal;
+
   const PurchaseLineModel({
     required this.id,
     required this.productId,
@@ -70,6 +84,11 @@ class PurchaseLineModel {
     required this.lineTotal,
     this.sellingPrice,
     this.affectsInventory = true,
+    this.returnedQuantity = '0',
+    this.remainingReturnableQuantity = '0',
+    this.returnedLineAmount = '0',
+    this.netLineTotal = '0',
+    this.originalLineTotal = '0',
   });
 
   factory PurchaseLineModel.fromJson(Map<String, dynamic> json) {
@@ -91,6 +110,125 @@ class PurchaseLineModel {
       sellingPrice: json['selling_price']?.toString(),
       // Absent on older servers/payloads: those lines always affected stock.
       affectsInventory: json['affects_inventory'] as bool? ?? true,
+      returnedQuantity: '${json['returned_quantity'] ?? 0}',
+      remainingReturnableQuantity:
+          '${json['remaining_returnable_quantity'] ?? 0}',
+      returnedLineAmount: '${json['returned_line_amount'] ?? 0}',
+      netLineTotal: '${json['net_line_total'] ?? json['line_total'] ?? 0}',
+      originalLineTotal:
+          '${json['original_line_total'] ?? json['line_total'] ?? 0}',
+    );
+  }
+}
+
+/// One line of a partial purchase-return document.
+class PurchaseReturnLineModel {
+  final String id;
+  final String purchaseLineId;
+  final String productId;
+  final String? variantId;
+  final String productName;
+  final String? productSku;
+  final String productUnit;
+  final String? purchaseUnitName;
+  final String? unitMultiplier;
+  final String quantity;
+  final String quantityBase;
+  final String unitCost;
+  final String lineTotal;
+  final bool affectsInventory;
+
+  const PurchaseReturnLineModel({
+    required this.id,
+    required this.purchaseLineId,
+    required this.productId,
+    this.variantId,
+    required this.productName,
+    this.productSku,
+    required this.productUnit,
+    this.purchaseUnitName,
+    this.unitMultiplier,
+    required this.quantity,
+    required this.quantityBase,
+    required this.unitCost,
+    required this.lineTotal,
+    this.affectsInventory = true,
+  });
+
+  factory PurchaseReturnLineModel.fromJson(Map<String, dynamic> json) {
+    return PurchaseReturnLineModel(
+      id: '${json['id'] ?? ''}',
+      purchaseLineId: '${json['purchase_line_id'] ?? ''}',
+      productId: '${json['product_id'] ?? ''}',
+      variantId: json['variant_id'] as String?,
+      productName: '${json['product_name'] ?? ''}',
+      productSku: json['product_sku'] as String?,
+      productUnit: '${json['product_unit'] ?? 'piece'}',
+      purchaseUnitName: json['purchase_unit_name'] as String?,
+      unitMultiplier: json['unit_multiplier']?.toString(),
+      quantity: '${json['quantity'] ?? 0}',
+      quantityBase: '${json['quantity_base'] ?? 0}',
+      unitCost: '${json['unit_cost'] ?? 0}',
+      lineTotal: '${json['line_total'] ?? 0}',
+      affectsInventory: json['affects_inventory'] as bool? ?? true,
+    );
+  }
+}
+
+/// One append-only partial return against a purchase.
+class PurchaseReturnModel {
+  final String id;
+  final String returnNumber;
+  final String purchaseId;
+  final String invoiceNumber;
+  final String? supplierId;
+  final String? supplierName;
+  final String? reason;
+  final String subtotal;
+  final String total;
+  final String payableReduction;
+  final String unappliedAmount;
+  final String? note;
+  final DateTime? returnDate;
+  final List<PurchaseReturnLineModel> lines;
+
+  const PurchaseReturnModel({
+    required this.id,
+    required this.returnNumber,
+    required this.purchaseId,
+    required this.invoiceNumber,
+    this.supplierId,
+    this.supplierName,
+    this.reason,
+    required this.subtotal,
+    required this.total,
+    this.payableReduction = '0',
+    this.unappliedAmount = '0',
+    this.note,
+    this.returnDate,
+    this.lines = const [],
+  });
+
+  factory PurchaseReturnModel.fromJson(Map<String, dynamic> json) {
+    return PurchaseReturnModel(
+      id: '${json['id'] ?? ''}',
+      returnNumber: '${json['return_number'] ?? ''}',
+      purchaseId: '${json['purchase_id'] ?? ''}',
+      invoiceNumber: '${json['invoice_number'] ?? ''}',
+      supplierId: json['supplier_id'] as String?,
+      supplierName: json['supplier_name'] as String?,
+      reason: json['reason'] as String?,
+      subtotal: '${json['subtotal'] ?? 0}',
+      total: '${json['total'] ?? 0}',
+      payableReduction: '${json['payable_reduction'] ?? 0}',
+      unappliedAmount: '${json['unapplied_amount'] ?? 0}',
+      note: json['note'] as String?,
+      returnDate: DateTime.tryParse('${json['return_date'] ?? ''}'),
+      lines: (json['lines'] as List<dynamic>? ?? const [])
+          .map(
+            (e) => PurchaseReturnLineModel.fromJson(e as Map<String, dynamic>),
+          )
+          .toList(),
     );
   }
 }
@@ -124,6 +262,28 @@ class PurchaseModel {
   final DateTime? createdAt;
   final DateTime? updatedAt;
   final List<PurchaseLineModel> lines;
+
+  /// Partial-return tracking (detail endpoint). Every value aggregates
+  /// ALL confirmed return documents.
+  final String returnedTotal;
+  final String netTotal;
+
+  /// Quantity totals in document units (what the lines store).
+  final String originalQuantityTotal;
+  final String returnedQuantityTotal;
+  final String remainingQuantityTotal;
+
+  /// Money taken off the supplier payable by the confirmed returns.
+  final String appliedPayableReduction;
+
+  /// Return value with no payable left to reduce. This model has no
+  /// supplier credit or cash refund, so it is shown as its own figure.
+  final String unappliedReturnAmount;
+
+  /// `max(total - paid - appliedPayableReduction, 0)` — what is still owed
+  /// to the supplier AFTER returns. Never the same as `paid`.
+  final String netRemaining;
+  final List<PurchaseReturnModel> returns;
   final bool idempotentReplay;
 
   const PurchaseModel({
@@ -147,6 +307,15 @@ class PurchaseModel {
     this.createdAt,
     this.updatedAt,
     this.lines = const [],
+    this.returnedTotal = '0',
+    this.netTotal = '0',
+    this.originalQuantityTotal = '0',
+    this.returnedQuantityTotal = '0',
+    this.remainingQuantityTotal = '0',
+    this.appliedPayableReduction = '0',
+    this.unappliedReturnAmount = '0',
+    this.netRemaining = '0',
+    this.returns = const [],
     this.idempotentReplay = false,
   });
 
@@ -181,9 +350,28 @@ class PurchaseModel {
       lines: (json['lines'] as List<dynamic>? ?? const [])
           .map((e) => PurchaseLineModel.fromJson(e as Map<String, dynamic>))
           .toList(),
+      returnedTotal: '${json['returned_total'] ?? 0}',
+      netTotal: '${json['net_total'] ?? json['total'] ?? 0}',
+      originalQuantityTotal: '${json['original_quantity_total'] ?? 0}',
+      returnedQuantityTotal: '${json['returned_quantity_total'] ?? 0}',
+      remainingQuantityTotal: '${json['remaining_quantity_total'] ?? 0}',
+      appliedPayableReduction:
+          '${json['applied_payable_reduction'] ?? 0}',
+      unappliedReturnAmount: '${json['unapplied_return_amount'] ?? 0}',
+      // Older payloads carry no net_remaining: fall back to the original
+      // unpaid amount, which is exactly what they meant before returns.
+      netRemaining: '${json['net_remaining'] ?? json['remaining'] ?? 0}',
+      returns: (json['returns'] as List<dynamic>? ?? const [])
+          .map((e) => PurchaseReturnModel.fromJson(e as Map<String, dynamic>))
+          .toList(),
       idempotentReplay: json['idempotent_replay'] as bool? ?? false,
     );
   }
+
+  bool get hasReturns => returns.isNotEmpty;
+
+  bool get hasUnappliedReturn =>
+      (moneyToMilli(unappliedReturnAmount) ?? 0) != 0;
 
   bool get isDraft => status == PurchaseStatusValue.draft;
   bool get isReceived => status == PurchaseStatusValue.received;

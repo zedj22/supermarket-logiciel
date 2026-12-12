@@ -380,7 +380,17 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
   /// Routing follows the multi-barcode rule: the FIRST code fills an empty
   /// main field, every further unique code becomes a secondary barcode, a
   /// repeat of a registered code changes nothing, and an existing main
-  /// barcode is never replaced by a scan.
+  /// barcode is never replaced by a scan taken while another field has the
+  /// caret.
+  ///
+  /// The one exception is the barcode input itself: when the caret is in
+  /// that field, the burst was typed into it and the gateway rolled the
+  /// field back to its pre-run snapshot — the scan is what the operator
+  /// means for this field, so it replaces what was typed there instead of
+  /// opening a secondary input (a mistyped code is corrected, never
+  /// duplicated). A draft that is already too long to be a barcode is NOT
+  /// overwritten: the value validation is about to refuse must stay
+  /// visible, so the scan is registered as a secondary code instead.
   void _handleScan(String code) {
     if (!mounted) return;
     final value = code.trim();
@@ -400,6 +410,15 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
         // D: contract: a scan into the POS-prefilled form replaces the
         // code it was opened with, so a mis-scan is corrected, not added.
         _replacePrefilledOnNextScan = false;
+        _barcode.value = TextEditingValue(
+          text: value,
+          selection: TextSelection.collapsed(offset: value.length),
+        );
+      } else if (_barcodeFocus.hasFocus &&
+          _barcode.text.trim().length <= 50) {
+        // Scan delivered while the caret is in the barcode input: the code
+        // belongs to that field, replacing what was typed in it (50 is the
+        // same column limit `_validate` enforces on every barcode).
         _barcode.value = TextEditingValue(
           text: value,
           selection: TextSelection.collapsed(offset: value.length),

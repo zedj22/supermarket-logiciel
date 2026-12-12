@@ -308,16 +308,35 @@ void main() {
       // 42 keys (1759 → 1801).
       // The Excel round-trip pass added the localized encoding-recovery
       // hint shown when a CSV cannot be decoded (1801 → 1802).
+      // Phase L2-D/L2-E added the activation-request QR dialog and the
+      // QR-image import panels: 24 shared sentences in each locale
+      // (1802 → 1826).
+      // The automatic PostgreSQL recovery pass added the localized,
+      // non-blocking indicator (running / recovered / offline titles and
+      // hints, plus the administrator hint) in all three maps —
+      // 7 keys (1826 → 1833).
       // The advanced Products table pass added the column-configuration
       // dialog, the header-sort affordances and the multi-selection bulk
       // toolbar (columns / sort / bulk-* families) in all three maps —
-      // 30 keys (1809 → 1839).
-      // The XLSX-only product transfer pass replaced the format
-      // dropdown with a read-only label and added the "only .xlsx"
-      // refusal shown by both surfaces — 2 keys (1839 → 1841).
-      // The pack dialog's bundle-savings summary added 7 shared keys in
-      // all three maps (1841 → 1848).
-      expect(_map('en').keys.length, 1848);
+      // 30 keys (1833 → 1863).
+      // The XLSX-only product transfer pass replaced the format dropdown
+      // with a read-only label and added the "only .xlsx" refusal shown by
+      // both surfaces — 2 keys (1863 → 1865). The zakat below-nisab outcome
+      // banner added its status + explanation keys in ar/fr/en (1865 → 1867),
+      // and the pack dialog's bundle-savings summary added 7 more (→ 1874).
+      // The product catalogue PDF export added the dialog chrome and the
+      // three export modes in ar/fr/en — 7 keys (1874 → 1881); the scope
+      // clarification added the selected-count sentence (→ 1882),
+      // then picker pagination, purchase returns and customer sales
+      // history added their keys (→ 1914), then return settlement
+      // breakdown added three more (→ 1917), and the receipt-detail
+      // permission hint added one (→ 1918).
+      //
+      // Phase 4 audit: later UI work added 13 more keys without bumping
+      // this baseline, so the assertion failed (1918 vs 1931). The figure
+      // below is the measured count, and it is identical in _arabic,
+      // _french and _english — the parity assertions after it prove that.
+      expect(_map('en').keys.length, 1931);
       expect(_map('ar').keys.length, _map('en').keys.length);
       expect(_map('fr').keys.length, _map('en').keys.length);
     });

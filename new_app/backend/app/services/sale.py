@@ -1766,6 +1766,43 @@ class SaleService(BaseService):
             )
         return self._to_sale_response(sale, with_header=True)
 
+    def list_customer_sales(
+        self,
+        customer_id: uuid.UUID,
+        *,
+        page: int = 1,
+        page_size: int = 20,
+        q: str | None = None,
+        date_from=None,
+        date_to=None,
+    ) -> dict[str, Any]:
+        """Complete customer sales history (newest first, paginated)."""
+        customer = self.db.get(Customer, customer_id)
+        if customer is None:
+            raise NotFoundError(
+                message="Customer not found",
+                details={"customer_id": str(customer_id)},
+            )
+        page = max(1, page)
+        page_size = max(1, min(page_size, 100))
+        items, total = self.sales.list_for_customer(
+            customer_id,
+            page=page,
+            page_size=page_size,
+            q=q,
+            date_from=date_from,
+            date_to=date_to,
+        )
+        import math
+
+        return {
+            "items": [self._to_sale_response(s) for s in items],
+            "total": total,
+            "page": page,
+            "page_size": page_size,
+            "pages": math.ceil(total / page_size) if total > 0 else 1,
+        }
+
     def list_sales(
         self, *, page: int = 1, page_size: int = 50, user_id: uuid.UUID | None = None
     ) -> dict[str, Any]:

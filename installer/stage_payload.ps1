@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
   R5 payload staging (contract: installer staging honours customer_package.json).
 
@@ -141,6 +141,18 @@ if ($Mode -eq 'PRODUCTION') {
     if (-not (Test-Path -LiteralPath $pgExe)) { throw "preflight: missing $pgExe" }
     $vcRedist = Join-Path $VENDOR_DIR 'vc_redist.x64.exe'
     if (-not (Test-Path -LiteralPath $vcRedist)) { throw "preflight: missing $vcRedist" }
+}
+
+# H3: never stage a Release bundle whose provenance is missing, whose exe
+# changed, or whose Dart sources changed after the build (stale bundle).
+Write-Host '[stage] verifying the Flutter bundle provenance...'
+$bundleCheck = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) `
+    'flutter_bundle_provenance.ps1'
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $bundleCheck `
+    -Mode Verify -RepoRoot $RepoRoot -ReleaseDir $FLUTTER_REL
+if ($LASTEXITCODE -ne 0) {
+    throw ('the Flutter Release bundle cannot be proven fresh (see BUNDLE_FAILED ' +
+        'above); rebuild it with build_flutter.ps1 before staging')
 }
 
 Write-Host '[stage] verifying vendor SHA-256 pins...'

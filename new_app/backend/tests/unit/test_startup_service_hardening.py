@@ -280,6 +280,65 @@ def test_harden_config_acls_reports_partial_when_an_object_cannot_be_written(
     assert run_production._harden_config_acls(root) == "failed"
 
 
+def test_install_mode_reads_the_installer_record(tmp_path):
+    """The mode marker decides whether the ACL contract applies (Phase 3D:
+    REHEARSAL needs the identity record and both paths to agree)."""
+    app = tmp_path / "app"
+    app.mkdir()
+    (app / "install.txt").write_text("mode=REHEARSAL\n", encoding="utf-8")
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "install_mode.txt").write_text(
+        f"mode=REHEARSAL\ndata_dir={tmp_path}\ninstall_root={app}\n",
+        encoding="utf-8",
+    )
+    assert run_production._install_mode(tmp_path, app_root=app)[0] == "REHEARSAL"
+    (tmp_path / "config" / "install_mode.txt").write_text(
+        "mode=PRODUCTION\n", encoding="utf-8"
+    )
+    assert run_production._install_mode(tmp_path, app_root=app)[0] == "PRODUCTION"
+    # a tree with no marker keeps the Production contract
+    (tmp_path / "config" / "install_mode.txt").unlink()
+    assert run_production._install_mode(tmp_path, app_root=app)[0] == "PRODUCTION"
+
+
+def test_install_mode_defaults_to_production(tmp_path):
+    """No record, or an unusable record, keeps the Production ACL contract."""
+    assert run_production._install_mode(tmp_path)[0] == "PRODUCTION"
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "install_mode.txt").write_text(
+        "mode=\n", encoding="utf-8"
+    )
+    assert run_production._install_mode(tmp_path)[0] == "PRODUCTION"
+    (tmp_path / "config" / "install_mode.txt").write_text(
+        "\x00\xff binary", encoding="utf-8", errors="ignore"
+    )
+    assert run_production._install_mode(tmp_path)[0] == "PRODUCTION"
+
+
+def test_rehearsal_mode_does_not_apply_the_production_acl_contract(
+    tmp_path, monkeypatch
+):
+    """REHEARSAL must not harden credential DACLs; PRODUCTION must."""
+    source = Path(run_production.__file__).read_text(encoding="utf-8")
+    body = source[
+        source.index("install_mode, install_mode_reason = _install_mode(data_dir)") :
+    ]
+    body = body[: body.index("phases.mark(\"acl\")")]
+    assert "if install_mode == \"REHEARSAL\"" in body
+    assert body.index("if install_mode") < body.index("_harden_config_acls")
+    assert 'acl_outcome = "practice"' in body
+    # the production call is still there, unchanged
+    assert "acl_outcome = _harden_config_acls(data_dir)" in body
+
+    root = _data_dir_with_credentials(tmp_path)
+    calls: list[str] = []
+    monkeypatch.setattr(
+        run_production, "_harden_config_acls", lambda _d: calls.append("hardened") or "applied"
+    )
+    assert run_production._install_mode(root)[0] == "PRODUCTION"
+    assert calls == []  # the helper alone never hardens
+
+
 def test_acl_state_refuses_to_skip_when_anything_is_unknown(tmp_path):
     root = _data_dir_with_credentials(tmp_path)
 
@@ -347,12 +406,16 @@ def test_grant_script_only_recurses_where_it_is_measured_safe():
     """Recursion is allowed in exactly two places, both named here.
 
     Measured with the NetworkService harness (2026-11-29): without the second
-    one, ``license\\trial.state``, ``license\\hmac.key``, ``backups\\*.bak``
-    and ``data\\server_id`` created by the LocalSystem-era install stayed
-    ``PermissionError`` for S-1-5-20 after an upgrade, because the old
-    installer had removed inheritance from them.  The data root itself,
-    ``config\\`` (credential contracts), ``logs\\`` (``app.core.acl`` owns its
-    files) and ``postgres\\`` (PostgreSQL owns it) are never recursed into.
+    one, ``backups\\*.bak`` and ``data\\server_id`` created by the
+    LocalSystem-era install stayed ``PermissionError`` for S-1-5-20 after an
+    upgrade, because the old installer had removed inheritance from them.
+    ``license\\`` is NOT in the list any more: ``app.core.acl`` owns it with
+    its own PROTECTED DACL (``license_dir_spec``), and
+    ``/inheritance:e`` there would re-attach the ``C:\\ProgramData`` ACEs
+    ordinary users inherit — exactly the exposure the licence ACL finding
+    describes.  The data root itself, ``config\\`` (credential contracts),
+    ``logs\\`` (``app.core.acl`` owns its files) and ``postgres\\``
+    (PostgreSQL owns it) are never recursed into either.
     """
     source = _grant_script()
     for line in source.splitlines():
@@ -364,9 +427,13 @@ def test_grant_script_only_recurses_where_it_is_measured_safe():
         item.strip().strip("'\"")
         for item in block.split("(")[1].split(")")[0].split(",")
     }
-    assert declared == {"license", "backups", "data", "installers"}
+    assert declared == {"backups", "data", "installers"}
     assert "config" not in declared and "logs" not in declared
     assert "postgres" not in declared
+    assert "license" not in declared, (
+        "license\\ keeps its protected DACL: /inheritance:e would re-attach "
+        "the ordinary-user ACEs"
+    )
 
     # Re-attach inheritance, and only that: no executed line may strip it.
     assert "icacls $dir /T /C /Q /inheritance:e" in source

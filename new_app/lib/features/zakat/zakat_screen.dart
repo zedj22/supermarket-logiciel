@@ -896,6 +896,10 @@ class _ZakatScreenState extends ConsumerState<ZakatScreen>
   Widget _resultCard(ZakatCalculateResponse result, String loc) {
     final r = result.result;
     final theme = Theme.of(context);
+    // Below the nisab is a SUCCESSFUL outcome, not an error: the threshold
+    // is not reached, nothing is due, and the operator must see that
+    // explicitly instead of a generic failure message.
+    final belowNisab = r.reachesNisab == false;
     return ZakatSectionCard(
       testKey: const Key('zakat-result'),
       title: AppStrings.t('zakat_section_result', loc),
@@ -903,6 +907,38 @@ class _ZakatScreenState extends ConsumerState<ZakatScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (belowNisab) ...[
+            Container(
+              key: const Key('zakat-result-below-nisab'),
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.tertiaryContainer,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    AppStrings.t('zakat_status_below_nisab', loc),
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: theme.colorScheme.onTertiaryContainer,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    AppStrings.t('zakat_below_nisab_explanation', loc),
+                    key: const Key('zakat-result-below-nisab-note'),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onTertiaryContainer,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
           ZakatResultRow(
             labelKey: 'zakat_net_zakatable',
             value:
@@ -914,8 +950,11 @@ class _ZakatScreenState extends ConsumerState<ZakatScreen>
             labelKey: r.isProvisional
                 ? 'zakat_provisional_due'
                 : 'zakat_due_amount',
+            // Below a known nisab nothing is due — always 0, including for
+            // a provisional result or a snapshot saved before the server
+            // stopped estimating 2.5 % there.
             value:
-                '${zakatMoneyLabel(r.zakatDue ?? r.provisionalZakatDue)} '
+                '${zakatMoneyLabel(belowNisab ? (r.zakatDue ?? '0.000') : (r.zakatDue ?? r.provisionalZakatDue))} '
                 '${AppStrings.t('currency', loc)}',
             emphasized: true,
             testKey: const Key('zakat-result-due'),

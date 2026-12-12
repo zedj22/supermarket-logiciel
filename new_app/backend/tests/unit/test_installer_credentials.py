@@ -34,11 +34,18 @@ import pytest
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 SETUP_ISS = PROJECT_ROOT / "installer" / "setup.iss"
+# Identity resolution lives in its own include so it can be tested in an
+# isolated Inno host; it is still the shipped logic.
+IDENTITY_ISS = PROJECT_ROOT / "installer" / "identity.iss"
 INSTALLER_PROVISION = PROJECT_ROOT / "installer" / "installer_provision.py"
 
 
 def _iss() -> str:
     return SETUP_ISS.read_text(encoding="utf-8")
+
+
+def _identity() -> str:
+    return IDENTITY_ISS.read_text(encoding="utf-8")
 
 
 def _function_body(source: str, header: str) -> str:
@@ -183,7 +190,7 @@ class TestUninstallReinstall:
         assert "DelTree(DataRoot, " not in body
 
     def test_reinstall_reuses_the_database_named_by_the_surviving_env(self):
-        body = _function_body(_iss(), "procedure ResolveIdentity")
+        body = _function_body(_identity(), "function ResolveIdentity")
         assert "DatabaseNameFromEnv()" in body
         assert "IdentityReused := True;" in body
 
@@ -195,11 +202,11 @@ class TestUninstallReinstall:
         assert any("UpgradeMode or IdentityReused" in line for line in body.splitlines())
 
     def test_the_database_name_comes_from_database_url(self):
-        body = _function_body(_iss(), "function DatabaseNameFromEnv")
+        body = _function_body(_identity(), "function DatabaseNameFromEnv")
         assert "'DATABASE_URL'" in body
         assert "\\config\\.env" in body
         # Only a plain identifier is accepted from the file.
-        assert "Pos(' ', Tail)" in body
+        assert "ValidDbName(Tail)" in body
 
 
 # ─────────────────────────────────────────────────────────────────────────

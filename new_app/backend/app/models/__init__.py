@@ -62,6 +62,10 @@ from app.models.pos import PosHold, ProductFavorite  # noqa: F401
 
 # Purchases
 from app.models.purchase import Purchase, PurchaseLine  # noqa: F401
+from app.models.purchase_return import (  # noqa: F401
+    PurchaseReturn,
+    PurchaseReturnLine,
+)
 
 # Returns
 from app.models.return_doc import Return, ReturnLine  # noqa: F401
@@ -156,6 +160,8 @@ __all__ = [
     # Purchases
     "Purchase",
     "PurchaseLine",
+    "PurchaseReturn",
+    "PurchaseReturnLine",
     # Returns
     "Return",
     "ReturnLine",

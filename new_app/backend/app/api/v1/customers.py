@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import math
 import uuid
+from datetime import datetime
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, Query
@@ -61,9 +62,11 @@ from app.schemas.party import (
     DebtPaymentRequest,
     DebtPaymentResponse,
 )
+from app.schemas.sale import SaleListResponse
 from app.services.customers import CustomerService
 from app.services.debt import DebtService
 from app.services.loyalty import LoyaltyEngine
+from app.services.sale import SaleService
 
 router = APIRouter()
 
@@ -75,6 +78,10 @@ DEFAULT_PAGE_SIZE = 20
 
 def _get_customer_service(db: Session = Depends(get_db)) -> CustomerService:
     return CustomerService(db)
+
+
+def _get_sale_service(db: Session = Depends(get_db)) -> SaleService:
+    return SaleService(db)
 
 
 def _get_debt_service(db: Session = Depends(get_db)) -> DebtService:
@@ -286,6 +293,39 @@ def archive_customer(
     """Soft-archive a customer. 409 when an outstanding balance remains."""
     customer = service.archive(customer_id, actor_id=user.id)
     return _to_response(customer)
+
+
+@router.get(
+    "/{customer_id}/sales",
+    response_model=SaleListResponse,
+    summary="Customer sales history",
+    tags=["customers"],
+)
+def customer_sales_history(
+    customer_id: uuid.UUID,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
+    q: str | None = Query(None, max_length=100),
+    date_from: datetime | None = Query(None),
+    date_to: datetime | None = Query(None),
+    user: User = Depends(require_permission(PermissionScope.CUSTOMER_VIEW)),
+    service: SaleService = Depends(_get_sale_service),
+) -> SaleListResponse:
+    """Every sale of one customer, newest first (paginated).
+
+    Receipt details reuse ``GET /api/v1/sales/{id}`` (pos_sale), so this
+    endpoint returns the same additive summary shape as sale history.
+    """
+    return SaleListResponse(
+        **service.list_customer_sales(
+            customer_id,
+            page=page,
+            page_size=page_size,
+            q=q,
+            date_from=date_from,
+            date_to=date_to,
+        )
+    )
 
 
 # ── Debts (Phase 9) ─────────────────────────────────────────────────────

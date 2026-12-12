@@ -141,6 +141,7 @@ class StockMovementType(str, enum.Enum):
     SALE_VOID = "sale_void"
     PURCHASE = "purchase"
     PURCHASE_DELETE = "purchase_delete"
+    PURCHASE_RETURN = "purchase_return"
     RETURN = "return"
     ADJUSTMENT = "adjustment"
     PACK_COMPONENT = "pack_component"

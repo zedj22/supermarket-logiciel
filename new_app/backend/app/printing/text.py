@@ -76,13 +76,19 @@ def _isolate_european_numbers(text: str) -> str:
     return "".join(out)
 
 
-def shape_text(text: str) -> str:
-    """Sanitize, then reshape + bidi only when Arabic is present."""
+def shape_text(text: str, *, base_dir: str | None = None) -> str:
+    """Sanitize, then reshape + bidi only when Arabic is present.
+
+    ``base_dir="R"`` forces the RTL paragraph direction for a mixed
+    Arabic/Latin string. Auto-detection picks LTR when the string starts
+    with Latin, which puts the Arabic run in the wrong order inside an
+    RTL table cell.
+    """
     text = sanitize_text(text)
     if not contains_arabic(text):
         return text
     shaped = arabic_reshaper.reshape(_isolate_european_numbers(text))
-    return get_display(shaped).replace(_LRM, "")
+    return get_display(shaped, base_dir=base_dir).replace(_LRM, "")
 
 
 def _dec(value: Decimal | float | int | str) -> Decimal:

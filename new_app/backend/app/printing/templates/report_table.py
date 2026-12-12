@@ -9,6 +9,7 @@ applied by `render.py` via NumberedCanvas.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 from reportlab.lib import colors
@@ -26,6 +27,13 @@ class ReportTableBlock:
     headers: list[str]
     rows: list[list[str]]
     totals: list[str] | None = None
+    #: Optional explicit column ratios (scaled to the content width).
+    #: ``None`` keeps the proportional content-length widths.
+    widths: list[float] | None = None
+    #: Force the RTL base direction when shaping a mixed Arabic/Latin
+    #: cell. Auto-detection picks LTR for a string that starts with
+    #: Latin, which reverses the Arabic run inside an RTL cell.
+    rtl_base_mixed: bool = False
 
 
 @dataclass
@@ -41,7 +49,18 @@ class ReportTableInput:
     empty_message: str = ""
 
 
-def _p(text: str, size: float, rtl: bool, *, bold: bool = False, align: str = "left") -> Paragraph:
+_LATIN_LETTER = re.compile(r"[A-Za-z\u00c0-\u024f]")
+
+
+def _p(
+    text: str,
+    size: float,
+    rtl: bool,
+    *,
+    bold: bool = False,
+    align: str = "left",
+    rtl_base_mixed: bool = False,
+) -> Paragraph:
     style = paragraph_style(
         f"rrep-{size}-{bold}-{align}-{rtl}",
         size=size,
@@ -50,7 +69,8 @@ def _p(text: str, size: float, rtl: bool, *, bold: bool = False, align: str = "l
         bold=bold,
         align=align,
     )
-    return Paragraph(shape_text(text), style)
+    base_dir = "R" if (rtl and rtl_base_mixed and _LATIN_LETTER.search(text)) else None
+    return Paragraph(shape_text(text, base_dir=base_dir), style)
 
 
 def _column_widths(headers: list[str], rows: list[list[str]], total_width: float) -> list[float]:
@@ -75,8 +95,21 @@ def _column_widths(headers: list[str], rows: list[list[str]], total_width: float
 def _block_table(block: ReportTableBlock, *, rtl: bool, content_width: float) -> Table:
     header = [_p(text, 9, rtl, bold=True, align="center") for text in block.headers]
     body = [header if not rtl else list(reversed(header))]
+    def cell(value: object):
+        """One Paragraph, or one per explicit line in a mixed-script cell."""
+        lines = [
+            line
+            for line in str(value).split("\n")
+            if line.strip()
+        ]
+        paragraphs = [
+            _p(line, 8.5, rtl, rtl_base_mixed=block.rtl_base_mixed)
+            for line in (lines or [""])
+        ]
+        return paragraphs if len(paragraphs) > 1 else paragraphs[0]
+
     for row in block.rows:
-        cells = [_p(str(cell), 8.5, rtl) for cell in row]
+        cells = [cell(value) for value in row]
         body.append(cells if not rtl else list(reversed(cells)))
     totals_index = None
     if block.totals is not None:
@@ -84,7 +117,11 @@ def _block_table(block: ReportTableBlock, *, rtl: bool, content_width: float) ->
         body.append(cells if not rtl else list(reversed(cells)))
         totals_index = len(body) - 1
 
-    widths = _column_widths(block.headers, block.rows, content_width)
+    if block.widths and sum(block.widths) > 0:
+        scale = content_width / sum(block.widths)
+        widths = [ratio * scale for ratio in block.widths]
+    else:
+        widths = _column_widths(block.headers, block.rows, content_width)
     if rtl:
         widths = list(reversed(widths))
     table = Table(body, colWidths=widths, repeatRows=1)

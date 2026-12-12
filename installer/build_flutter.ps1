@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
   P2 (release blocker): build the Flutter Windows release bundle.
 
@@ -97,6 +97,19 @@ $exe = Get-Item -LiteralPath $ExePath
 $sha = (Get-FileHash -LiteralPath $ExePath -Algorithm SHA256).Hash.ToLowerInvariant()
 $files = Get-ChildItem -LiteralPath $ReleaseDir -Recurse -File
 $bytes = ($files | Measure-Object -Property Length -Sum).Sum
+
+# H3: record WHICH sources produced this bundle.  stage_payload.ps1 and
+# build_release.ps1 re-compute the same digest and refuse a stale bundle, so
+# a Release folder left over from an earlier source tree can never be
+# packaged next to a newer backend.
+$provenanceScript = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) `
+    'flutter_bundle_provenance.ps1'
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $provenanceScript `
+    -Mode Record -RepoRoot $RepoRoot -ReleaseDir $ReleaseDir
+if ($LASTEXITCODE -ne 0) {
+    Write-Host 'BUILD_FLUTTER_FAILED: bundle provenance could not be recorded' -ForegroundColor Red
+    exit 1
+}
 
 $sw.Stop()
 Write-Host ("[flutter] OK {0} files, {1:n1} MB, exe {2:n0} bytes sha256={3} in {4:n1}s" -f `

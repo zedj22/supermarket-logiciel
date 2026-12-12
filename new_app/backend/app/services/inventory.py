@@ -1286,6 +1286,156 @@ class InventoryService(BaseService):
         )
         return summaries
 
+    def return_purchase_lines(
+        self,
+        purchase: Purchase,
+        returned: dict[uuid.UUID, Decimal],
+        *,
+        return_document_id: uuid.UUID,
+        return_number: str,
+        user_id: uuid.UUID | None = None,
+        device_id: str | None = None,
+    ) -> list[dict[str, object]]:
+        """Decrease stock for selected purchase lines (caller owns the tx).
+
+        ``returned`` maps a purchase-line id to the returned DOCUMENT
+        quantity. Base quantity is derived from the line's stored
+        multiplier. PMP never moves on a return. Package lines consume
+        full packages of their own unit and refuse to corrupt sealed
+        packaging state.
+        """
+        products, variants = self._lock_purchase_targets(purchase)
+        plans = self._prepare_purchase_lines(purchase, products, variants)
+        summaries: list[dict[str, object]] = []
+
+        for plan in plans:
+            line: PurchaseLine = plan["line"]
+            qty_doc = returned.get(line.id)
+            if qty_doc is None:
+                continue
+            if not line.affects_inventory:
+                continue
+            product: Product = plan["product"]
+            base_qty = plan["base_qty"]
+            unit_cost: Decimal = plan["unit_cost"]
+            if qty_doc != plan["qty_doc"]:
+                multiplier = to_decimal(line.unit_multiplier or 1)
+                base_qty = (qty_doc * multiplier).quantize(QTY_QUANTUM)
+            avg_after = quantize_money(to_decimal(product.avg_cost))
+
+            if line.variant_id is not None:
+                variant = variants[line.variant_id]
+                before = to_decimal(variant.quantity)
+                after = (before - base_qty).quantize(QTY_QUANTUM)
+                if after < 0 and not product.allow_negative_stock:
+                    raise ConflictError(
+                        message="Purchase return would make stock negative",
+                        details={
+                            "product_id": str(product.id),
+                            "variant_id": str(variant.id),
+                            "before": str(before),
+                            "base_qty": str(base_qty),
+                        },
+                    )
+                variant.quantity = float(after)
+                self._record_movement(
+                    product_id=product.id,
+                    variant_id=variant.id,
+                    movement_type=StockMovementType.PURCHASE_RETURN,
+                    quantity_change=-base_qty,
+                    quantity_before=before,
+                    quantity_after=after,
+                    document_quantity=qty_doc,
+                    document_unit=line.purchase_unit_name or line.product_unit,
+                    purchase_unit_id=line.purchase_unit_id,
+                    unit_cost=unit_cost,
+                    avg_cost_after=avg_after,
+                    reason=f"Purchase return {return_number}",
+                    user_id=user_id,
+                    device_id=device_id,
+                    source_document_type="purchase_return",
+                    source_document_id=return_document_id,
+                )
+                self.db.flush()
+                summaries.append(
+                    {"line_id": line.id, "base_qty": base_qty}
+                )
+                continue
+
+            before = to_decimal(product.quantity)
+            after = (before - base_qty).quantize(QTY_QUANTUM)
+            if after < 0 and not product.allow_negative_stock:
+                raise ConflictError(
+                    message="Purchase return would make stock negative",
+                    details={
+                        "product_id": str(product.id),
+                        "before": str(before),
+                        "base_qty": str(base_qty),
+                    },
+                )
+
+            if line.purchase_unit_id is not None:
+                state = self._load_packaging_state(product)
+                uid = str(line.purchase_unit_id)
+                available = state.full(uid)
+                if available < qty_doc:
+                    raise ConflictError(
+                        message=(
+                            "Not enough sealed packages in stock for this "
+                            "purchase return — break packages first"
+                        ),
+                        details={
+                            "product_id": str(product.id),
+                            "line_id": str(line.id),
+                            "returned_packages": str(qty_doc),
+                            "sealed_packages": str(available),
+                        },
+                    )
+                left = available - qty_doc
+                if left > 0:
+                    state.full_packages[uid] = left
+                else:
+                    state.full_packages.pop(uid, None)
+                state.total_base = after
+                try:
+                    state.sync_loose()
+                except PackagingError as exc:
+                    raise ConflictError(
+                        message=(
+                            "Purchase return conflicts with sealed packages "
+                            "in stock — break packages first"
+                        ),
+                        details={"product_id": str(product.id)},
+                    ) from exc
+                self._save_packaging_state(
+                    product, state, total_base=state.total_base
+                )
+            else:
+                product.quantity = float(after)
+
+            self._record_movement(
+                product_id=product.id,
+                movement_type=StockMovementType.PURCHASE_RETURN,
+                quantity_change=-base_qty,
+                quantity_before=before,
+                quantity_after=after,
+                document_quantity=qty_doc,
+                document_unit=line.purchase_unit_name or line.product_unit,
+                purchase_unit_id=line.purchase_unit_id,
+                packages_change=qty_doc if line.purchase_unit_id else None,
+                unit_cost=unit_cost,
+                avg_cost_after=avg_after,
+                reason=f"Purchase return {return_number}",
+                user_id=user_id,
+                device_id=device_id,
+                source_document_type="purchase_return",
+                source_document_id=return_document_id,
+            )
+            self.db.flush()
+            summaries.append({"line_id": line.id, "base_qty": base_qty})
+
+        return summaries
+
     def _lock_purchase_targets(
         self, purchase: Purchase
     ) -> tuple[dict[uuid.UUID, Product], dict[uuid.UUID, ProductVariant]]:

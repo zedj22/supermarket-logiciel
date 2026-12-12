@@ -68,6 +68,12 @@ if (-not $SkipFlutter) {
     Write-Host '[flutter] SKIPPED (-SkipFlutter): reusing the existing release bundle'
 }
 
+# H3: -SkipFlutter reuses an existing bundle, so the bundle is ALWAYS
+# proven against the current sources before it can be staged - also when it
+# was just rebuilt (a failed record would otherwise go unnoticed).
+Step 'H3 Flutter bundle provenance'
+Invoke-Node 'flutter_bundle_provenance.ps1' @('-Mode', 'Verify', '-RepoRoot', $repoRoot)
+
 Step "stage payload ($tag)"
 Invoke-Node 'stage_payload.ps1' @('-IsolationRoot', $IsolationRoot, '-Mode', $tag)
 

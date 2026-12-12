@@ -16,6 +16,8 @@ import '../pos/pos_toast.dart';
 import '../pos/print_preview_dialog.dart';
 import 'purchase_form_dialog.dart';
 import 'purchase_models.dart';
+import 'purchase_return_dialog.dart';
+import 'purchase_returns_history_dialog.dart';
 import 'purchases_error.dart';
 import 'purchases_providers.dart';
 import '../../core/responsive/responsive.dart';
@@ -121,6 +123,15 @@ class _PurchaseDetailDialogState extends ConsumerState<PurchaseDetailDialog> {
       // A 409 means the document already moved on — re-sync.
       await _reload();
     }
+  }
+
+  Future<void> _returnProducts(PurchaseModel purchase) async {
+    final saved = await showPurchaseReturnDialog(
+      context,
+      purchase: purchase,
+    );
+    if (!mounted || !saved) return;
+    await _reload();
   }
 
   Future<void> _cancel(PurchaseModel purchase) async {
@@ -269,11 +280,20 @@ class _PurchaseDetailDialogState extends ConsumerState<PurchaseDetailDialog> {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        purchase.invoiceNumber,
+                // Header + return summary scroll as ONE block. A short
+                // window (1366x768 laptop) must never overflow the dialog:
+                // the fixed block scrolls, the line list keeps the rest.
+                Flexible(
+                  fit: FlexFit.loose,
+                  child: SingleChildScrollView(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                purchase.invoiceNumber,
                         key: const Key('purchase-detail-invoice'),
                         style: theme.textTheme.titleLarge,
                       ),
@@ -333,46 +353,164 @@ class _PurchaseDetailDialogState extends ConsumerState<PurchaseDetailDialog> {
                       horizontal: 16,
                       vertical: 8,
                     ),
-                    child: Row(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        _DetailTotal(
-                          labelKey: 'subtotal',
-                          value: formatMoney(purchase.subtotal),
-                          testKey: 'purchase-detail-subtotal',
+                        Row(
+                          children: [
+                            _DetailTotal(
+                              labelKey: 'subtotal',
+                              value: formatMoney(purchase.subtotal),
+                              testKey: 'purchase-detail-subtotal',
+                            ),
+                            _DetailTotal(
+                              labelKey: 'discount',
+                              value: formatMoney(purchase.discount),
+                              testKey: 'purchase-detail-discount',
+                            ),
+                            _DetailTotal(
+                              labelKey: 'total',
+                              value: formatMoney(purchase.total),
+                              testKey: 'purchase-detail-total',
+                              emphasized: true,
+                            ),
+                            _DetailTotal(
+                              labelKey: 'paid',
+                              value: formatMoney(purchase.paid),
+                              testKey: 'purchase-detail-paid',
+                            ),
+                            _DetailTotal(
+                              labelKey: 'remaining',
+                              value: formatMoney(purchase.unpaid),
+                              testKey: 'purchase-detail-remaining',
+                            ),
+                            // Only when the payment exceeded the total: the
+                            // excess is the supplier advance, never a
+                            // negative balance.
+                            if (purchase.overpaymentMilli > 0)
+                              _DetailTotal(
+                                labelKey: 'bulk_purchase_overpayment',
+                                value: formatMoney(purchase.overpayment),
+                                testKey: 'purchase-detail-overpayment',
+                              ),
+                          ],
                         ),
-                        _DetailTotal(
-                          labelKey: 'discount',
-                          value: formatMoney(purchase.discount),
-                          testKey: 'purchase-detail-discount',
-                        ),
-                        _DetailTotal(
-                          labelKey: 'total',
-                          value: formatMoney(purchase.total),
-                          testKey: 'purchase-detail-total',
-                          emphasized: true,
-                        ),
-                        _DetailTotal(
-                          labelKey: 'paid',
-                          value: formatMoney(purchase.paid),
-                          testKey: 'purchase-detail-paid',
-                        ),
-                        _DetailTotal(
-                          labelKey: 'remaining',
-                          value: formatMoney(purchase.unpaid),
-                          testKey: 'purchase-detail-remaining',
-                        ),
-                        // Only when the payment exceeded the total: the excess
-                        // is the supplier advance, never a negative balance.
-                        if (purchase.overpaymentMilli > 0)
-                          _DetailTotal(
-                            labelKey: 'bulk_purchase_overpayment',
-                            value: formatMoney(purchase.overpayment),
-                            testKey: 'purchase-detail-overpayment',
+                        if (purchase.hasReturns) ...[
+                          const Divider(height: 8),
+                          // No separate heading row: every figure below is
+                          // self-labelled and the divider separates the
+                          // block. This keeps the whole summary inside a
+                          // 1366x768 window without scrolling.
+                          // Original figures stay visible above; these rows
+                          // are the return adjustment, never a rewrite of
+                          // the historical invoice.
+                          Wrap(
+                            key: const Key('purchase-detail-returns-summary'),
+                            children: [
+                              _DetailTotal(
+                                labelKey: 'purchase_return_already_total',
+                                value: formatMoney(purchase.returnedTotal),
+                                testKey: 'purchase-detail-returned-total',
+                                fixedWidth: 150,
+                              ),
+                              _DetailTotal(
+                                labelKey: 'purchase_return_net_total',
+                                value: formatMoney(purchase.netTotal),
+                                testKey: 'purchase-detail-net-total',
+                                emphasized: true,
+                                fixedWidth: 150,
+                              ),
+                              // 150 each keeps all five figures on ONE row
+                              // inside the ~800px card (a short 1366x768
+                              // window must not push the quantity line out).
+                              _DetailTotal(
+                                labelKey: 'purchase_net_remaining',
+                                value: formatMoney(purchase.netRemaining),
+                                testKey: 'purchase-detail-net-remaining',
+                                fixedWidth: 150,
+                              ),
+                              _DetailTotal(
+                                labelKey: 'purchase_return_applied',
+                                value: formatMoney(
+                                  purchase.appliedPayableReduction,
+                                ),
+                                testKey: 'purchase-detail-applied-reduction',
+                                fixedWidth: 150,
+                              ),
+                              if (purchase.hasUnappliedReturn)
+                                _DetailTotal(
+                                  labelKey: 'purchase_return_unapplied',
+                                  value: formatMoney(
+                                    purchase.unappliedReturnAmount,
+                                  ),
+                                  testKey: 'purchase-detail-unapplied',
+                                  fixedWidth: 150,
+                                ),
+                            ],
                           ),
+                          const SizedBox(height: 2),
+                          // Quantity totals and the unit disclaimer share one
+                          // line to keep the whole summary inside the dialog.
+                          Wrap(
+                            spacing: 12,
+                            runSpacing: 2,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(
+                                '${AppStrings.t('purchase_original_qty', loc)}: '
+                                '${purchase.originalQuantityTotal}'
+                                ' · '
+                                '${AppStrings.t('purchase_returned_qty_total', loc)}: '
+                                '${purchase.returnedQuantityTotal}'
+                                ' · '
+                                '${AppStrings.t('purchase_remaining_qty_total', loc)}: '
+                                '${purchase.remainingQuantityTotal}',
+                                key: const Key('purchase-detail-qty-summary'),
+                                style: theme.textTheme.bodySmall,
+                              ),
+                              Text(
+                                AppStrings.t('purchase_qty_units_note', loc),
+                                key: const Key(
+                                  'purchase-detail-qty-units-note',
+                                ),
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  fontStyle: FontStyle.italic,
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (purchase.hasUnappliedReturn)
+                            Text(
+                              AppStrings.t(
+                                'purchase_return_unapplied_hint',
+                                loc,
+                              ),
+                              key: const Key(
+                                'purchase-detail-unapplied-hint',
+                              ),
+                              style: theme.textTheme.bodySmall,
+                            ),
+                        ],
                       ],
                     ),
                   ),
                 ),
+                if (purchase.returns.isNotEmpty)
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: TextButton.icon(
+                      key: const Key('purchase-detail-return-history'),
+                      onPressed: () => showPurchaseReturnsHistoryDialog(
+                        context,
+                        purchase: purchase,
+                      ),
+                      icon: const Icon(Icons.history, size: 18),
+                      label: Text(
+                        '${AppStrings.t('purchase_return_history', loc)} '
+                        '(${purchase.returns.length})',
+                      ),
+                    ),
+                  ),
                 if (purchase.note != null && purchase.note!.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 4),
@@ -381,7 +519,11 @@ class _PurchaseDetailDialogState extends ConsumerState<PurchaseDetailDialog> {
                       key: const Key('purchase-detail-note'),
                     ),
                   ),
-                const SizedBox(height: 8),
+                            const SizedBox(height: 8),
+                      ],
+                    ),
+                  ),
+                ),
                 Text(
                   AppStrings.t('purchase_lines', loc),
                   key: const Key('purchase-detail-lines-title'),
@@ -406,6 +548,7 @@ class _PurchaseDetailDialogState extends ConsumerState<PurchaseDetailDialog> {
                             return ListTile(
                               key: Key('purchase-detail-line-$index'),
                               dense: true,
+                              isThreeLine: true,
                               title: Text(
                                 [
                                   line.productName,
@@ -415,20 +558,47 @@ class _PurchaseDetailDialogState extends ConsumerState<PurchaseDetailDialog> {
                                 ].join(' · '),
                                 key: Key('purchase-detail-line-name-$index'),
                               ),
-                              // Bidi: the optional Arabic "Base:" segment
-                              // stays natural; each grouped amount is its
-                              // own LTR isolate (whole-string LTR still
-                              // reverses digits after Arabic — W7).
-                              subtitle: Text(
-                                '${line.quantity} $unit × '
-                                '${bidiIsolateLtr(formatMoney(line.unitCost))}'
-                                '${line.baseQtyEquivalent == null ? '' : ' '
-                                    '· ${AppStrings.t('base', loc)}: '
-                                    '${bidiIsolateLtr(line.baseQtyEquivalent!)}'}',
-                                key: Key('purchase-detail-line-math-$index'),
+                              // Original values first, then the return
+                              // adjustment, per line. Every amount is its
+                              // own LTR isolate (W7 bidi rule).
+                              subtitle: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '${line.quantity} $unit × '
+                                    '${bidiIsolateLtr(formatMoney(line.unitCost))}'
+                                    ' · '
+                                    '${AppStrings.t('purchase_original_line_total', loc)}: '
+                                    '${bidiIsolateLtr(formatMoney(line.originalLineTotal))}',
+                                    key: Key(
+                                      'purchase-detail-line-math-$index',
+                                    ),
+                                  ),
+                                  Text(
+                                    '${AppStrings.t('purchase_return_already_returned', loc)}: '
+                                    '${line.returnedQuantity}'
+                                    ' · '
+                                    '${AppStrings.t('purchase_return_remaining', loc)}: '
+                                    '${line.remainingReturnableQuantity}'
+                                    ' · '
+                                    '${AppStrings.t('purchase_returned_line_amount', loc)}: '
+                                    '${bidiIsolateLtr(formatMoney(line.returnedLineAmount))}',
+                                    key: Key(
+                                      'purchase-detail-line-returned-$index',
+                                    ),
+                                  ),
+                                  Text(
+                                    '${AppStrings.t('purchase_net_line_total', loc)}: '
+                                    '${bidiIsolateLtr(formatMoney(line.netLineTotal))}',
+                                    key: Key(
+                                      'purchase-detail-line-net-$index',
+                                    ),
+                                  ),
+                                ],
                               ),
+                              // Trailing value = net line total after returns.
                               trailing: numericText(
-                                formatMoney(line.lineTotal),
+                                formatMoney(line.netLineTotal),
                                 key: Key('purchase-detail-line-total-$index'),
                                 style: theme.textTheme.titleSmall?.copyWith(
                                   fontWeight: FontWeight.w700,
@@ -451,6 +621,21 @@ class _PurchaseDetailDialogState extends ConsumerState<PurchaseDetailDialog> {
         ),
         // Printing is always an explicit action, and reuses the shared
         // preview + print services (A4 invoice or 80mm thermal receipt).
+        // A purchase with confirmed returns gets a SECOND, clearly labelled
+        // statement; the original invoice print button below is unchanged.
+        if (detail.value != null && detail.value!.hasReturns)
+          TextButton.icon(
+            key: const Key('purchase-detail-print-statement'),
+            onPressed: () => showPrintPreviewDialog(
+              context,
+              documentType: 'purchase_statement',
+              documentId: detail.value!.id,
+              initialPaper: 'A4',
+              papers: const ['A4', '80mm'],
+            ),
+            icon: const Icon(Icons.receipt_long_outlined, size: 18),
+            label: Text(AppStrings.t('purchase_print_statement', loc)),
+          ),
         if (detail.value != null)
           TextButton.icon(
             key: const Key('purchase-detail-print'),
@@ -487,6 +672,13 @@ class _PurchaseDetailDialogState extends ConsumerState<PurchaseDetailDialog> {
               label: Text(AppStrings.t('delete_draft', loc)),
             ),
         ],
+        if (detail.value != null && detail.value!.isReceived && canCreate)
+          OutlinedButton.icon(
+            key: const Key('purchase-detail-return'),
+            onPressed: () => _returnProducts(detail.value!),
+            icon: const Icon(Icons.assignment_return_outlined, size: 18),
+            label: Text(AppStrings.t('purchase_return_action', loc)),
+          ),
         if (detail.value != null && detail.value!.isReceived && canDelete)
           ElevatedButton.icon(
             key: const Key('purchase-detail-cancel'),
@@ -505,22 +697,35 @@ class _DetailTotal extends StatelessWidget {
   final bool emphasized;
   final String testKey;
 
+  /// Inside a `Wrap` an `Expanded` has no bounded width, so those rows pass
+  /// a fixed width instead.
+  final double? fixedWidth;
+
   const _DetailTotal({
     required this.labelKey,
     required this.value,
     required this.testKey,
     this.emphasized = false,
+    this.fixedWidth,
   });
 
   @override
   Widget build(BuildContext context) {
     final loc = Localizations.localeOf(context).languageCode;
     final theme = Theme.of(context);
-    return Expanded(
-      child: Padding(
-        key: Key(testKey),
-        padding: const EdgeInsets.symmetric(horizontal: 6),
-        child: Column(
+    return fixedWidth == null
+        ? Expanded(child: _buildBody(context, loc, theme))
+        : SizedBox(
+            width: fixedWidth,
+            child: _buildBody(context, loc, theme),
+          );
+  }
+
+  Widget _buildBody(BuildContext context, String loc, ThemeData theme) {
+    return Padding(
+      key: Key(testKey),
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
@@ -537,7 +742,6 @@ class _DetailTotal extends StatelessWidget {
                   : theme.textTheme.titleSmall,
             ),
           ],
-        ),
       ),
     );
   }

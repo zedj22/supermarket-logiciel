@@ -36,6 +36,19 @@ ACL contract
     ``pg_admin.env``), so granting the service account anything would only
     widen exposure of the superuser password.
 
+``license\\``
+    inheritance removed; NetworkService **Modify**, Administrators and SYSTEM
+    **Full**, and no ACE for ordinary users.  ``license\\`` holds
+    ``trial.state`` and ``license.state`` — the two files that decide whether
+    this installation is licensed — plus ``hmac.key``.  While the directory
+    inherited the ``C:\\ProgramData`` DACL, every ordinary user kept the
+    inherited *read* ACE and the directory's ``WRITE_DATA/ADD_FILE`` right, so
+    a trial or licence state file could be replaced or removed by a non-admin
+    session.  The contract is applied to the directory (inheritable) **and**
+    to the files that already exist there, so an installation that is being
+    upgraded gets the protected DACL too.  Only ACEs change: file contents,
+    the HMAC key and the DPAPI seal are never read or rewritten here.
+
 ``logs\\``
     inheritance **kept**; NetworkService Modify, Administrators and SYSTEM
     Full — an administrator must be able to read ``install_steps.log``,
@@ -86,6 +99,16 @@ ADMIN_ONLY_FILES: tuple[str, ...] = ("pg_admin.env",)
 
 #: Sub-directories of DATA_DIR that must never be re-ACLed recursively.
 UNTOUCHED_DIRS: tuple[str, ...] = ("postgres",)
+
+#: State files the backend writes into ``license\\`` (StateStore envelopes).
+#: Listed for documentation and for the tests: the directory contract already
+#: covers every child file, including ones this build does not know yet.
+LICENSE_STATE_FILES: tuple[str, ...] = (
+    "trial.state",
+    "license.state",
+    "hmac.key",
+    "install.keypair",
+)
 
 
 @dataclass(frozen=True)
@@ -158,6 +181,60 @@ def logs_dir_spec(path: Path) -> AclSpec:
     )
 
 
+def backups_dir_spec(path: Path) -> AclSpec:
+    """``backups\\``: service account and administrators only.
+
+    Phase 3C.  A pre-migration dump contains every customer row, so the
+    directory must not be readable by ordinary users.  Inheritance is
+    removed (``/inheritance:r``) and the three SIDs get inheritable grants
+    ``(OI)(CI)`` so NEW backup files receive the intended DACL automatically.
+
+    ``include_children`` is deliberately False: existing backup files are
+    never re-ACLed here.  Changing files a customer already holds is a
+    controlled upgrade decision, not something a backend start may do.
+    """
+    return AclSpec(
+        name=str(path),
+        aces=(
+            (SID_NETWORK_SERVICE, "M"),
+            (SID_ADMINISTRATORS, "F"),
+            (SID_SYSTEM, "F"),
+        ),
+        protected=True,
+        inherit_flags="(OI)(CI)",
+        include_children=False,
+    )
+
+
+def license_dir_spec(path: Path) -> AclSpec:
+    """``license\\``: trial/licence state, service account and admins only.
+
+    ``trial.state`` and ``license.state`` must not be writable or deletable by
+    an ordinary user, and ``hmac.key`` must not be readable by one either.
+    The DACL is therefore protected (``/inheritance:r``), which drops the
+    ``C:\\ProgramData`` ACEs ordinary users inherit, and only the three
+    well-known SIDs are granted.
+
+    ``include_children`` is True: an upgrade over an existing installation
+    must bring ``trial.state`` / ``license.state`` onto the same protected
+    contract, not only files created later.  ``icacls`` changes ACEs only —
+    the bytes of the state envelopes and the sealed HMAC key stay as they are,
+    so an existing licence, its device binding, its expiry and the
+    ``APP_SECRET_KEY`` behaviour are untouched.
+    """
+    return AclSpec(
+        name=str(path),
+        aces=(
+            (SID_NETWORK_SERVICE, "M"),
+            (SID_ADMINISTRATORS, "F"),
+            (SID_SYSTEM, "F"),
+        ),
+        protected=True,
+        inherit_flags="(OI)(CI)",
+        include_children=True,
+    )
+
+
 def config_dir_spec(path: Path) -> AclSpec:
     """``config\\`` itself: inheritable grants so later files are readable."""
     return AclSpec(
@@ -206,30 +283,50 @@ def _run(argv: list[str]) -> subprocess.CompletedProcess[str]:
 
 
 def apply_spec(path: Path | str, spec: AclSpec, *, runner=_run) -> None:
-    """Apply one spec; a non-zero icacls exit is an error (no silent skip)."""
+    """Apply one spec; a non-zero icacls exit is an error (no silent skip).
+
+    A directory that covers its children is handled **children first, then the
+    directory**.  ``/inheritance:r`` on the directory drops the ACEs that let
+    the CALLING account see inside it (ordinary users, and a non-elevated
+    installer on a licensed PC), so listing the children afterwards fails with
+    ``PermissionError``.  Applying the child DACLs first removes that window:
+    Windows keeps them unchanged afterwards because each child is now protected
+    and no longer takes inherited ACEs from its parent.
+    """
     target = Path(path)
     if not target.exists():
         raise FileNotFoundError(f"cannot apply ACLs to missing {target}")
+
+    if spec.include_children and target.is_dir():
+        try:
+            children = [child for child in sorted(target.iterdir()) if child.is_file()]
+        except OSError as exc:
+            # Usually the calling account already lost the right to list the
+            # directory.  Report it as an ACL failure: the directory DACL is
+            # left exactly as it was.
+            raise AclError(
+                f"cannot list {target} to apply the ACL to its files "
+                f"({exc}); the directory DACL was not changed"
+            ) from exc
+        for child in children:
+            child_spec = AclSpec(
+                name=str(child),
+                aces=spec.aces,
+                protected=spec.protected,
+            )
+            completed = runner(icacls_argv(child, child_spec))
+            if completed.returncode != 0:
+                raise AclError(
+                    f"icacls failed for {child} "
+                    f"(exit {completed.returncode})"
+                )
+
     completed = runner(icacls_argv(target, spec))
     if completed.returncode != 0:
         raise AclError(
             f"icacls failed for {target} (exit {completed.returncode}): "
             f"{(completed.stdout or '') + (completed.stderr or '')}".strip()
         )
-    if spec.include_children and target.is_dir():
-        for child in sorted(target.iterdir()):
-            if child.is_file():
-                child_spec = AclSpec(
-                    name=str(child),
-                    aces=spec.aces,
-                    protected=spec.protected,
-                )
-                completed = runner(icacls_argv(child, child_spec))
-                if completed.returncode != 0:
-                    raise AclError(
-                        f"icacls failed for {child} "
-                        f"(exit {completed.returncode})"
-                    )
 
 
 class AclError(RuntimeError):
@@ -334,6 +431,12 @@ def harden_data_dir(data_dir: Path | str, *, runner=_run) -> AclReport:
                 targets.append((path, admin_file_spec(path)))
     if logs.is_dir():
         targets.append((logs, logs_dir_spec(logs)))
+    backups = root / "backups"
+    if backups.is_dir():
+        targets.append((backups, backups_dir_spec(backups)))
+    license_dir = root / "license"
+    if license_dir.is_dir():
+        targets.append((license_dir, license_dir_spec(license_dir)))
 
     for path, spec in targets:
         if root / UNTOUCHED_DIRS[0] in path.parents:  # pragma: no cover - guard
@@ -372,6 +475,16 @@ def verify_data_dir(data_dir: Path | str, *, runner=_run) -> AclReport:
         checks.append((logs, logs_dir_spec(logs)))
     else:
         report.problems.append(f"missing log directory {logs}")
+    backups = root / "backups"
+    if backups.is_dir():
+        checks.append((backups, backups_dir_spec(backups)))
+    else:
+        report.problems.append(f"missing backup directory {backups}")
+    license_dir = root / "license"
+    if license_dir.is_dir():
+        checks.append((license_dir, license_dir_spec(license_dir)))
+    else:
+        report.problems.append(f"missing license directory {license_dir}")
 
     for path, spec in checks:
         for problem in verify_spec(path, spec, runner=runner):

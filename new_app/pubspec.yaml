@@ -1,7 +1,7 @@
 name: supermarket_pos
 description: "Supermarket POS - Desktop Point of Sale System"
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.0.1+2
 
 environment:
   sdk: ^3.12.2
@@ -30,6 +30,8 @@ dependencies:
   # local — no online QR service, no network request, nothing is sent
   # anywhere; the request code never leaves this machine.
   qr: ^3.0.2
+  zxing_lib: ^1.1.4
+  image: ^4.13.1
 
 dev_dependencies:
   flutter_test:

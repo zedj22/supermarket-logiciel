@@ -55,6 +55,47 @@ class SaleRepository(BaseRepository[Sale]):
 
         return int(self.db.scalar(select(func.count()).select_from(Sale)) or 0)
 
+    def list_for_customer(
+        self,
+        customer_id: uuid.UUID,
+        *,
+        page: int = 1,
+        page_size: int = 20,
+        q: str | None = None,
+        date_from=None,
+        date_to=None,
+    ) -> tuple[Sequence[Sale], int]:
+        """Paginated customer history, newest first."""
+        from sqlalchemy import func, or_
+
+        filters = [Sale.customer_id == customer_id]
+        if q and q.strip():
+            pattern = f"%{q.strip()}%"
+            filters.append(
+                or_(
+                    Sale.invoice_number.ilike(pattern),
+                    Sale.note.ilike(pattern),
+                )
+            )
+        if date_from is not None:
+            filters.append(Sale.sale_date >= date_from)
+        if date_to is not None:
+            filters.append(Sale.sale_date <= date_to)
+        total = int(
+            self.db.scalar(
+                select(func.count()).select_from(Sale).where(*filters)
+            )
+            or 0
+        )
+        stmt = (
+            select(Sale)
+            .where(*filters)
+            .order_by(Sale.sale_date.desc(), Sale.id.desc())
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        )
+        return list(self.db.scalars(stmt).all()), total
+
 
 class PosHoldRepository(BaseRepository[PosHold]):
     """Persistence for server-side holds."""

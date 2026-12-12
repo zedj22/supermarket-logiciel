@@ -9,6 +9,7 @@ import '../../core/constants.dart';
 import '../../core/strings.dart';
 import '../../l10n/locale_provider.dart';
 import '../../network/api_client.dart';
+import '../connectivity/db_recovery_banner.dart';
 import '../devices/connection_provider.dart';
 import '../devices/device_identity.dart';
 import 'auth_provider.dart';
@@ -107,7 +108,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       });
     } on DioException catch (e) {
       if (!mounted) return;
-      if (_isLocalBackendUnreachable(e)) {
+      // A stopped PostgreSQL instance is a TEMPORARY outage, not a failed
+      // login: keep probing while the backend watchdog starts the service,
+      // exactly like a service that has not bound its port yet.
+      if (_isLocalBackendUnreachable(e) || isDatabaseUnavailable(e)) {
         _waitForLocalService();
         return;
       }
@@ -338,6 +342,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 mainAxisSize: MainAxisSize.min,
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
+                  const DbRecoveryBanner(),
+                  const SizedBox(height: 12),
                   Icon(Icons.store, size: 64, color: theme.colorScheme.primary),
                   const SizedBox(height: 16),
                   Text(

@@ -14,6 +14,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/locale_provider.dart';
 import '../auth/auth_provider.dart';
+import '../pos/pos_models.dart' show SaleDetail;
 import 'clients_error.dart';
 import 'customer_models.dart';
 
@@ -397,6 +398,129 @@ final debtHistoryProvider = StateNotifierProvider.family<
   (ref, customerId) {
     final dio = ref.watch(apiClientProvider).dio;
     return DebtHistoryNotifier(
+      dio,
+      customerId,
+      () => ref.read(localeProvider).flutterLocale.languageCode,
+    );
+  },
+);
+
+// ---------------------------------------------------------------------------
+// Customer sales history (GET /api/v1/customers/{id}/sales)
+// ---------------------------------------------------------------------------
+
+class CustomerSalesState {
+  final String customerId;
+  final List<SaleDetail> items;
+  final int total;
+  final int page;
+  final int pages;
+  final String search;
+  final bool loading;
+  final String? error;
+
+  const CustomerSalesState({
+    required this.customerId,
+    this.items = const [],
+    this.total = 0,
+    this.page = 1,
+    this.pages = 1,
+    this.search = '',
+    this.loading = false,
+    this.error,
+  });
+
+  CustomerSalesState copyWith({
+    List<SaleDetail>? items,
+    int? total,
+    int? page,
+    int? pages,
+    String? search,
+    bool? loading,
+    String? error,
+    bool clearError = false,
+  }) {
+    return CustomerSalesState(
+      customerId: customerId,
+      items: items ?? this.items,
+      total: total ?? this.total,
+      page: page ?? this.page,
+      pages: pages ?? this.pages,
+      search: search ?? this.search,
+      loading: loading ?? this.loading,
+      error: clearError ? null : (error ?? this.error),
+    );
+  }
+}
+
+class CustomerSalesNotifier extends StateNotifier<CustomerSalesState> {
+  final Dio _dio;
+  final String Function() _localeCode;
+  Timer? _debounce;
+  int _requestId = 0;
+
+  CustomerSalesNotifier(this._dio, String customerId, this._localeCode)
+      : super(CustomerSalesState(customerId: customerId)) {
+    load();
+  }
+
+  Future<void> load({int? page}) async {
+    final targetPage = page ?? state.page;
+    final requestId = ++_requestId;
+    state = state.copyWith(loading: true, page: targetPage, clearError: true);
+    try {
+      final response = await _dio.get(
+        '$kCustomersPath/${state.customerId}/sales',
+        queryParameters: {
+          'page': targetPage,
+          'page_size': 20,
+          if (state.search.trim().isNotEmpty) 'q': state.search.trim(),
+        },
+      );
+      if (requestId != _requestId) return;
+      final data = response.data as Map<String, dynamic>;
+      state = state.copyWith(
+        items: (data['items'] as List<dynamic>? ?? const [])
+            .map((e) => SaleDetail.fromJson(e as Map<String, dynamic>))
+            .toList(),
+        total: data['total'] as int? ?? 0,
+        pages: data['pages'] as int? ?? 1,
+        loading: false,
+        clearError: true,
+      );
+    } on DioException catch (e) {
+      if (requestId != _requestId) return;
+      state = state.copyWith(
+        loading: false,
+        error: clientsApiMessage(e, _localeCode()),
+      );
+    }
+  }
+
+  void setSearch(String value) {
+    _debounce?.cancel();
+    _debounce = Timer(kCustomersSearchDebounce, () {
+      state = state.copyWith(search: value, page: 1);
+      load();
+    });
+  }
+
+  void setPage(int page) => load(page: page);
+
+  void refresh() => load(page: state.page);
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    super.dispose();
+  }
+}
+
+final customerSalesProvider = StateNotifierProvider.family<
+    CustomerSalesNotifier, CustomerSalesState, String>(
+  (ref, customerId) {
+    final dio = ref.watch(apiClientProvider).dio;
+    return CustomerSalesNotifier(
       dio,
       customerId,
       () => ref.read(localeProvider).flutterLocale.languageCode,

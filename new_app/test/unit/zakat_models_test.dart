@@ -4,6 +4,7 @@
 // backend's decimal string and the helpers only build localization keys
 // mirroring `app/domain/zakat.py` enum values / warning codes.
 import 'package:flutter_test/flutter_test.dart';
+import 'package:supermarket_pos/core/money.dart';
 import 'package:supermarket_pos/features/zakat/zakat_models.dart';
 
 void main() {
@@ -345,6 +346,29 @@ void main() {
       expect(detail.inputs.zakatDate, '2026-10-16');
       expect(detail.payments.single.method, 'cash');
       expect(detail.payments.single.amount, '50.000');
+    });
+  });
+
+  group('large money values (manual nisab 2,000,000,000,000 DA)', () {
+    test('a 13-digit manual nisab is serialized unchanged', () {
+      const input = ZakatCalculationInput(
+        zakatDate: '2026-10-16',
+        nisabOverride: '2000000000000.000',
+      );
+      final json = input.toJson();
+      expect(json['nisab_override'], '2000000000000.000');
+      expect(
+        ZakatCalculationInput.fromJson(json).nisabOverride,
+        '2000000000000.000',
+      );
+    });
+
+    test('integer-milli parsing keeps every digit (no float, no int32)', () {
+      expect(moneyToMilli('2000000000000'), 2000000000000000);
+      expect(milliToMoney(2000000000000000), '2000000000000.000');
+      expect(moneyToMilli('1180219231958.4'), 1180219231958400);
+      expect(milliToMoney(1180219231958400), '1180219231958.400');
+      expect(moneyToMilli('1180219231958.437'), 1180219231958437);
     });
   });
 

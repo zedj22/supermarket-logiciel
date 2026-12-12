@@ -170,7 +170,113 @@ Map<String, dynamic> _calculateJson() => <String, dynamic>{
         'liability_item_count': 0,
         'net_zakatable': '1000.000',
         'zakat_rate': '0.025',
-        'zakat_due': '25.000',
+        'zakat_due': '0.000',
+        'provisional_zakat_due': null,
+        'reaches_nisab': false,
+        'eligibility_reasons': ['BELOW_NISAB'],
+      },
+    };
+
+/// The server's REAL below-nisab body (net 7,000 < nisab 2,295,000):
+/// a successful calculation with a zero amount due — never an error.
+Map<String, dynamic> _belowNisabJson() => <String, dynamic>{
+      'store_name': 'Klick Market',
+      'generated_at': '2026-11-05T10:00:00Z',
+      'result': <String, dynamic>{
+        'zakat_date': '2026-10-16',
+        'status': 'final',
+        'missing_fields': <dynamic>[],
+        'warnings': <dynamic>[
+          {
+            'code': 'BELOW_NISAB',
+            'detail': {'net': '7000.000', 'nisab': '2295000.000'},
+          },
+        ],
+        'hawl_start_date': '2025-10-01',
+        'hawl_days_elapsed': 380,
+        'hawl_completed': true,
+        'gold_price_per_gram': '27000.000',
+        'nisab_amount': '2295000.000',
+        'nisab_source': 'gold_price',
+        'inventory_basis': 'market',
+        'inventory_value': '2000.000',
+        'inventory_source': 'imported',
+        'inventory_imported_value': '2000.000',
+        'inventory_excluded_value': '0.000',
+        'inventory_product_count': 1,
+        'inventory_included_count': 1,
+        'cash_provided': true,
+        'cash_total': '5000.000',
+        'cash_item_count': 1,
+        'collectible_receivables': '0.000',
+        'doubtful_receivables': null,
+        'other_receivables_total': '0.000',
+        'receivables_included_total': '0.000',
+        'receivable_item_count': 0,
+        'debt_treatment': 'deduct_all',
+        'liabilities_total_entered': '0.000',
+        'deductions_applied': '0.000',
+        'liabilities_skipped_amount': '0.000',
+        'liabilities_skipped_count': 0,
+        'liability_item_count': 0,
+        'net_zakatable': '7000.000',
+        'zakat_rate': '0.025',
+        'zakat_due': '0.000',
+        'provisional_zakat_due': null,
+        'reaches_nisab': false,
+        'eligibility_reasons': ['BELOW_NISAB'],
+      },
+    };
+
+/// The reported large-value case: imported stock worth
+/// 1,180,219,231,958.4 DA against a MANUAL nisab of 2,000,000,000,000 DA.
+/// A successful calculation with a zero amount due — never a 422.
+Map<String, dynamic> _largeBelowNisabJson() => <String, dynamic>{
+      'store_name': 'Klick Market',
+      'generated_at': '2026-12-08T10:00:00Z',
+      'result': <String, dynamic>{
+        'zakat_date': '2026-10-16',
+        'status': 'final',
+        'missing_fields': <dynamic>[],
+        'warnings': <dynamic>[
+          {
+            'code': 'BELOW_NISAB',
+            'detail': {
+              'net': '1180219231958.400',
+              'nisab': '2000000000000.000',
+            },
+          },
+        ],
+        'hawl_start_date': '2025-10-01',
+        'hawl_days_elapsed': 380,
+        'hawl_completed': true,
+        'gold_price_per_gram': null,
+        'nisab_amount': '2000000000000.000',
+        'nisab_source': 'manual',
+        'inventory_basis': 'market',
+        'inventory_value': '1180219231958.400',
+        'inventory_source': 'imported',
+        'inventory_imported_value': '1180219231958.400',
+        'inventory_excluded_value': '0.000',
+        'inventory_product_count': 1200,
+        'inventory_included_count': 1200,
+        'cash_provided': false,
+        'cash_total': null,
+        'cash_item_count': 0,
+        'collectible_receivables': '0.000',
+        'doubtful_receivables': null,
+        'other_receivables_total': '0.000',
+        'receivables_included_total': '0.000',
+        'receivable_item_count': 0,
+        'debt_treatment': 'deduct_all',
+        'liabilities_total_entered': '0.000',
+        'deductions_applied': '0.000',
+        'liabilities_skipped_amount': '0.000',
+        'liabilities_skipped_count': 0,
+        'liability_item_count': 0,
+        'net_zakatable': '1180219231958.400',
+        'zakat_rate': '0.025',
+        'zakat_due': '0.000',
         'provisional_zakat_due': null,
         'reaches_nisab': false,
         'eligibility_reasons': ['BELOW_NISAB'],
@@ -462,7 +568,14 @@ void main() {
       final due = tester.widget<Text>(
         find.byKey(const Key('zakat-result-due')),
       );
-      expect(due.data, contains('25'));
+      expect(due.data, startsWith('0 '));
+
+      // Below the nisab the card states the outcome instead of an error.
+      expect(find.byKey(const Key('zakat-form-error')), findsNothing);
+      expect(
+        find.byKey(const Key('zakat-result-below-nisab')),
+        findsOneWidget,
+      );
 
       // Warning localized through `zakat_warn_below_nisab` (the tile
       // appends server detail values after the localized text).
@@ -483,6 +596,139 @@ void main() {
       // Payload carried the normalized money string.
       expect(calculateBodies.single['collectible_receivables'], '100.000');
       expect(calculateBodies.single['zakat_date'], '2026-10-16');
+    });
+
+    testWidgets(
+        'below nisab: successful result with zero due, never an error',
+        (tester) async {
+      final dio = MockDio();
+      stubRequests(dio, calculateJson: _belowNisabJson);
+      final container = await pumpLogin(tester, dio);
+
+      containerGoZakat(container);
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.byKey(const Key('zakat-field-collectible')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('zakat-field-collectible')),
+        '100',
+      );
+      await tester.pump();
+
+      await tester.ensureVisible(find.byKey(const Key('zakat-calculate')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('zakat-calculate')));
+      await tester.pumpAndSettle();
+
+      // No exception, no generic error: the request succeeded.
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const Key('zakat-form-error')), findsNothing);
+      expect(find.byKey(const Key('zakat-result')), findsOneWidget);
+
+      // Status "Below Nisab" + the explanation, in the active locale.
+      expect(
+        find.byKey(const Key('zakat-result-below-nisab')),
+        findsOneWidget,
+      );
+      expect(
+        find.text(AppStrings.t('zakat_status_below_nisab', 'ar')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('zakat-result-below-nisab-note')),
+        findsOneWidget,
+      );
+
+      // Zakat due is 0 DA, never 2.5 % of the below-nisab net.
+      final due = tester.widget<Text>(
+        find.byKey(const Key('zakat-result-due')),
+      );
+      expect(due.data, startsWith('0 '));
+      expect(due.data, isNot(contains('175')));
+
+      // The net and nisab are still shown so the operator can verify.
+      final net = tester.widget<Text>(
+        find.byKey(const Key('zakat-result-net')),
+      );
+      expect(net.data, contains('7 000'));
+      final nisab = tester.widget<Text>(
+        find.byKey(const Key('zakat-result-nisab')),
+      );
+      expect(nisab.data, contains('2 295 000'));
+    });
+
+    testWidgets(
+        'large manual nisab: 1,180,219,231,958.4 below 2,000,000,000,000 '
+        'is Below Nisab, not a validation error', (tester) async {
+      final dio = MockDio();
+      stubRequests(dio, calculateJson: _largeBelowNisabJson);
+      final container = await pumpLogin(tester, dio);
+
+      containerGoZakat(container);
+      await tester.pumpAndSettle();
+
+      // Imported stock only: the receivables field is required, so it is
+      // entered as zero exactly like the reported scenario.
+      await tester.ensureVisible(
+        find.byKey(const Key('zakat-field-collectible')),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('zakat-field-collectible')),
+        '0',
+      );
+      await tester.pump();
+
+      await tester.ensureVisible(
+        find.byKey(const Key('zakat-field-nisab-override')),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('zakat-field-nisab-override')),
+        '2000000000000',
+      );
+      await tester.pump();
+
+      await tester.ensureVisible(find.byKey(const Key('zakat-calculate')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('zakat-calculate')));
+      await tester.pumpAndSettle();
+
+      // The 13-digit manual nisab reached the wire unchanged: no float, no
+      // int32, no truncation, and no gold price alongside it.
+      expect(calculateBodies.single['nisab_override'], '2000000000000.000');
+      expect(calculateBodies.single['collectible_receivables'], '0.000');
+      expect(
+        calculateBodies.single.containsKey('gold_price_per_gram'),
+        isFalse,
+      );
+
+      // No error surface at all: the request succeeded.
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const Key('zakat-form-error')), findsNothing);
+      expect(find.text(AppStrings.t('validation_error', 'ar')), findsNothing);
+
+      // Below-nisab outcome with 0 DA due.
+      expect(
+        find.byKey(const Key('zakat-result-below-nisab')),
+        findsOneWidget,
+      );
+      final due = tester.widget<Text>(
+        find.byKey(const Key('zakat-result-due')),
+      );
+      expect(due.data, startsWith('0 '));
+      expect(due.data, isNot(contains('29')));
+
+      // Every digit is rendered back, grouped, without rounding.
+      final net = tester.widget<Text>(
+        find.byKey(const Key('zakat-result-net')),
+      );
+      expect(net.data, contains('1 180 219 231 958.4'));
+      final nisab = tester.widget<Text>(
+        find.byKey(const Key('zakat-result-nisab')),
+      );
+      expect(nisab.data, contains('2 000 000 000 000'));
     });
 
     testWidgets('empty required fields block the request', (tester) async {

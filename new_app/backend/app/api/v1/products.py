@@ -88,6 +88,10 @@ from app.services.promotions import PromotionService
 
 router = APIRouter()
 
+#: Hard cap for the explicit "select all matching products" picker action.
+#: It is far above a realistic catalogue while still bounding one response.
+SELECT_ALL_MAX = 20_000
+
 
 def _get_product_service(db: Session = Depends(get_db)) -> ProductService:
     return ProductService(db)
@@ -229,6 +233,43 @@ def list_products(
         page=page,
         page_size=effective_page_size,
         pages=_pages(total, effective_page_size),
+    )
+
+
+@router.get(
+    "/select-all",
+    response_model=ProductListResponse,
+    summary="Select all products matching a picker filter",
+    tags=["products"],
+)
+def select_all_products(
+    search: str | None = Query(None, max_length=200),
+    category_id: uuid.UUID | None = Query(None),
+    user: User = Depends(require_permission(PermissionScope.PRODUCT_VIEW)),
+    service: ProductService = Depends(_get_product_service),
+) -> ProductListResponse:
+    """Every ACTIVE product matching the current picker filter.
+
+    The purchase product picker uses this for its explicit "select all
+    matching" action instead of walking pages in Flutter. The same search
+    and category predicates as ``GET /products`` apply, and the hard cap
+    keeps an accidental unbounded response from exhausting memory.
+    """
+    items, total = service.list(
+        page=1,
+        page_size=SELECT_ALL_MAX,
+        search=search,
+        category_id=category_id,
+        status="active",
+        sort_by="name",
+        sort_order="asc",
+    )
+    return ProductListResponse(
+        items=[to_product_response(p) for p in items],
+        total=total,
+        page=1,
+        page_size=SELECT_ALL_MAX,
+        pages=1,
     )
 
 

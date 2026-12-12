@@ -57,7 +57,15 @@ def api(tmp_path):
     app.include_router(settings_router, prefix=SETTINGS_URL)
     app.dependency_overrides[get_db] = override_db
     # Stub auth/permission dependencies; keep the DB and service providers.
-    for route in app.routes:
+    #
+    # The routes are read from ``settings_router.routes``, NOT from
+    # ``app.routes``: FastAPI >= 0.140 includes a router lazily, so
+    # ``app.routes`` holds a single ``_IncludedRouter`` object with no
+    # ``dependant`` attribute.  Walking it found nothing to override, so every
+    # request ran the real ``get_current_user`` and the whole file failed with
+    # "Missing authentication token" (fastapi 0.141.1).  The router itself
+    # still owns its APIRoute objects, each with its ``dependant`` tree.
+    for route in settings_router.routes:
         for dep in getattr(getattr(route, "dependant", None), "dependencies", []) or []:
             name = getattr(dep.call, "__name__", "")
             if dep.call is get_db or name == "_get_settings_service":

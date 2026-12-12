@@ -19,7 +19,14 @@ from pydantic import Field, model_validator
 
 from app.schemas.common import StrictBaseModel
 
-MONEY_MAX = Decimal("999999999999.999")
+#: Ceiling of every zakat money field: the snapshots store money as
+#: ``NUMERIC(18,3)`` (``app/db/base.numeric_money``), i.e. 15 integer
+#: digits.  The bound must match the COLUMN, not the 12-digit ceiling the
+#: sale/expense tables use — a manual nisab of 2,000,000,000,000 DA (or an
+#: inventory valuation above 10^12) is a legitimate operator figure and
+#: used to be refused with 422 VALIDATION_ERROR before it ever reached the
+#: engine.
+MONEY_MAX = Decimal("999999999999999.999")
 
 #: One page of imported inventory lines returned by the context endpoint.
 INVENTORY_LINES_LIMIT = 500

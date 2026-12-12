@@ -277,6 +277,59 @@ class TestAdministratorCredentialsAreUntouched:
             assert forbidden not in joined, forbidden
 
 
+class TestCommandLine:
+    """``python -m app.core.rbac_bootstrap`` — audit by default, seed on --apply."""
+
+    def test_default_is_a_read_only_audit(self, monkeypatch, capsys):
+        calls: list[str] = []
+
+        def _audit():
+            calls.append("audit")
+            return rbac.RbacReport(ok=True)
+
+        def _seed():  # pragma: no cover - must not run
+            calls.append("seed")
+            return rbac.RbacReport(ok=True)
+
+        monkeypatch.setattr(rbac, "audit_rbac", _audit)
+        monkeypatch.setattr(rbac, "initialize_rbac", _seed)
+
+        assert rbac.run_rbac_audit([]) == 0
+        assert calls == ["audit"]
+        assert "RBAC complete" in capsys.readouterr().out
+
+    def test_apply_seeds_then_reports(self, monkeypatch):
+        report = rbac.RbacReport(ok=True, seeded={"permissions": 31})
+        calls: list[str] = []
+
+        def _seed():
+            calls.append("seed")
+            return report
+
+        monkeypatch.setattr(rbac, "initialize_rbac", _seed)
+        monkeypatch.setattr(
+            rbac,
+            "audit_rbac",
+            lambda: pytest.fail("audit_rbac must not run on its own with --apply"),
+        )
+
+        assert rbac.run_rbac_audit(["--apply"]) == 0
+        assert calls == ["seed"]
+
+    def test_incomplete_catalog_exits_non_zero(self, monkeypatch, capsys):
+        monkeypatch.setattr(
+            rbac, "audit_rbac", lambda: rbac.RbacReport(ok=False, missing_roles=("admin",))
+        )
+        assert rbac.run_rbac_audit([]) == 1
+        assert "missing roles: admin" in capsys.readouterr().err
+
+    def test_unknown_argument_is_refused(self, monkeypatch):
+        monkeypatch.setattr(
+            rbac, "audit_rbac", lambda: pytest.fail("must not reach the database")
+        )
+        assert rbac.run_rbac_audit(["--force"]) == 2
+
+
 class TestCatalogConstants:
     def test_required_roles_come_from_the_seed_mapping(self):
         assert rbac.REQUIRED_ROLES == tuple(ROLE_PERMISSIONS)

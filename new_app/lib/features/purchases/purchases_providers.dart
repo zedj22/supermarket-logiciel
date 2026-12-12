@@ -270,6 +270,29 @@ class PurchasesNotifier extends StateNotifier<PurchasesState> {
     }
   }
 
+  /// POST /api/v1/purchases/{id}/returns — partial, append-only return.
+  Future<(PurchaseReturnModel?, PosApiError?)> createReturn(
+    String purchaseId,
+    Map<String, dynamic> payload,
+  ) async {
+    try {
+      final response = await _dio.post(
+        '$kPurchasesPath/$purchaseId/returns',
+        data: payload,
+      );
+      refresh();
+      onStockMutation?.call();
+      return (
+        PurchaseReturnModel.fromJson(
+          response.data as Map<String, dynamic>,
+        ),
+        null,
+      );
+    } on DioException catch (e) {
+      return (null, purchasesApiError(e, _localeCode()));
+    }
+  }
+
   /// DELETE /api/v1/purchases/{id} — hard-delete a DRAFT (audited).
   Future<PosApiError?> deleteDraft(String id) async {
     try {
