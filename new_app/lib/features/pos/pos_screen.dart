@@ -114,6 +114,7 @@ import 'print_document.dart';
 import 'print_preview_dialog.dart';
 import 'print_service.dart';
 import 'qty_multiplier_dialog.dart';
+import 'receipt_viewer_dialog.dart';
 import 'sale_history_dialog.dart';
 
 // Layout mode + adaptive cart panel width live in pos_layout.dart (the
@@ -2141,6 +2142,27 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     _restoreSearchFocusAfterDialog();
   }
 
+  /// Tab — open the LATEST saved receipt (read-only) in the existing detail
+  /// viewer, then walk older/newer receipts with Left/Right Arrow.
+  ///
+  /// The guard covers a rapid double press inside one frame (before the
+  /// dialog route's focus scope takes over), so two viewers can never stack.
+  /// Nothing is created and no sale is touched: the viewer only reads the
+  /// sale history. Focus returns to the usual POS home on close.
+  bool _receiptViewerOpen = false;
+
+  Future<void> _openReceiptViewer() async {
+    if (_receiptViewerOpen) return;
+    _receiptViewerOpen = true;
+    try {
+      await showReceiptViewerDialog(context);
+    } finally {
+      _receiptViewerOpen = false;
+    }
+    if (!mounted) return;
+    _restoreScanHome();
+  }
+
   /// Cash Change Calculator (button + Ctrl+Shift+C) — see
   /// `cash_change_dialog.dart`. Pure UI: it reads the LAST completed
   /// `CheckoutResult` and writes nothing, so it can never move money.
@@ -3340,6 +3362,11 @@ class _PosScreenState extends ConsumerState<PosScreen> {
           control: true,
           shift: true,
         ): _openCashChangeCalculator,
+        // Tab — the receipt viewer on the latest saved sale, from the SAFE
+        // (non-editing) POS context only. See PosReceiptTabActivator: any
+        // focused editable control and every modifier combination keep
+        // Tab's ordinary meaning (field traversal / the OS).
+        const PosReceiptTabActivator(): _openReceiptViewer,
         const PosQtyShortcutActivator(PosQtyShortcutKind.increment): () =>
             _incrementActiveLine(),
         const PosQtyShortcutActivator(PosQtyShortcutKind.decrement): () =>

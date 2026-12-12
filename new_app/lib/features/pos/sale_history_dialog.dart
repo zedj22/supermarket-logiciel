@@ -11,8 +11,9 @@ import '../../core/number_format.dart';
 import '../../core/numeric_text.dart';
 import '../../core/strings.dart';
 import '../../l10n/locale_provider.dart';
+import 'pos_models.dart';
 import 'pos_providers.dart';
-import 'sale_detail_dialog.dart';
+import 'receipt_viewer_dialog.dart';
 import '../../core/responsive/responsive.dart';
 
 Future<void> showSaleHistoryDialog(BuildContext context) {
@@ -38,12 +39,12 @@ class _SaleHistoryDialogState extends ConsumerState<SaleHistoryDialog> {
     );
   }
 
-  Future<void> _openDetail(String saleId, String invoiceNumber) async {
-    await showSaleDetailDialog(
-      context,
-      saleId: saleId,
-      invoiceNumber: invoiceNumber,
-    );
+  /// Opens the SAME receipt viewer the POS Tab shortcut uses, starting at the
+  /// tapped row of the page this list shows — so Left/Right walk the receipts
+  /// here too, in the history's own order.
+  Future<void> _openDetail(SaleHistoryItem sale, int index) async {
+    final page = ref.read(saleHistoryProvider).page;
+    await showReceiptBrowserDialog(context, page: page, index: index);
     // Refresh list after detail closes (sale unchanged, but cheap).
     if (!mounted) return;
     await ref.read(saleHistoryProvider.notifier).load();
@@ -120,7 +121,7 @@ class _SaleHistoryDialogState extends ConsumerState<SaleHistoryDialog> {
                               key: Key('sale-row-total-${sale.id}'),
                               style: theme.textTheme.titleSmall,
                             ),
-                            onTap: () => _openDetail(sale.id, sale.invoiceNumber),
+                            onTap: () => _openDetail(sale, index),
                           );
                         },
                       ),

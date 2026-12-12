@@ -1389,6 +1389,11 @@ class SaleHistoryState {
   final List<SaleHistoryItem> items;
   final int total;
   final int page;
+
+  /// Rows the server returned for one page (`page_size` in the response).
+  /// The receipt viewer needs it to tell the LAST page apart from a full
+  /// one — it never loads the whole sales history into memory.
+  final int pageSize;
   final bool loading;
   final String? error;
 
@@ -1396,6 +1401,7 @@ class SaleHistoryState {
     this.items = const [],
     this.total = 0,
     this.page = 1,
+    this.pageSize = 50,
     this.loading = false,
     this.error,
   });
@@ -1417,6 +1423,7 @@ class SaleHistoryNotifier extends StateNotifier<SaleHistoryState> {
       items: state.items,
       total: state.total,
       page: page,
+      pageSize: state.pageSize,
       loading: true,
     );
     try {
@@ -1432,6 +1439,7 @@ class SaleHistoryNotifier extends StateNotifier<SaleHistoryState> {
         items: items,
         total: data['total'] as int? ?? items.length,
         page: data['page'] as int? ?? page,
+        pageSize: data['page_size'] as int? ?? 50,
       );
     } on DioException catch (e) {
       state = SaleHistoryState(error: _message(e), page: page);

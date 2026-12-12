@@ -53,11 +53,42 @@ Future<void> showSaleDetailDialog(
   );
 }
 
+/// Receipt-browser links for the SAME detail dialog.
+///
+/// The Tab shortcut (POS) and the Sale History list hand one of these in, so
+/// one dialog can walk the saved receipts without a second history view. The
+/// dialog never fetches the list itself: it receives one sale id at a time
+/// and reloads when that id changes. With `navigation == null` the dialog is
+/// exactly the plain viewer it always was (no arrow keys, no navigator).
+class SaleDetailNavigation {
+  const SaleDetailNavigation({
+    required this.canGoOlder,
+    required this.canGoNewer,
+    required this.onOlder,
+    required this.onNewer,
+    this.position,
+  });
+
+  /// A previous (older) receipt exists.
+  final bool canGoOlder;
+
+  /// A next (newer) receipt exists.
+  final bool canGoNewer;
+
+  final VoidCallback onOlder;
+  final VoidCallback onNewer;
+
+  /// `3 / 12` position counted from the NEWEST receipt; null when the total
+  /// is unknown.
+  final String? position;
+}
+
 /// Formats a base-unit quantity for display (48 → "48", 4.5 → "4.5").
 /// Integer digits are space-grouped (presentation only).
 String _fmtQty(double value) {
-  if (value == value.roundToDouble())
+  if (value == value.roundToDouble()) {
     return formatGrouped(value.toInt().toString());
+  }
   final fixed = value.toStringAsFixed(3);
   return formatGrouped(
     fixed.replaceFirst(RegExp(r'0+$'), '').replaceFirst(RegExp(r'\.$'), ''),
@@ -170,7 +201,16 @@ class SaleDetailDialog extends ConsumerStatefulWidget {
   final String saleId;
   final String? invoiceNumber;
 
-  const SaleDetailDialog({super.key, required this.saleId, this.invoiceNumber});
+  /// Optional receipt-browser links (Tab shortcut / Sale History arrows).
+  /// Null for the plain viewer opened from a history row.
+  final SaleDetailNavigation? navigation;
+
+  const SaleDetailDialog({
+    super.key,
+    required this.saleId,
+    this.invoiceNumber,
+    this.navigation,
+  });
 
   @override
   ConsumerState<SaleDetailDialog> createState() => _SaleDetailDialogState();
@@ -187,6 +227,21 @@ class _SaleDetailDialogState extends ConsumerState<SaleDetailDialog> {
   void initState() {
     super.initState();
     Future.microtask(_load);
+  }
+
+  @override
+  void didUpdateWidget(covariant SaleDetailDialog oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.saleId != widget.saleId) {
+      // Receipt navigation: the SAME viewer shows another saved sale. Drop
+      // the old document first (its invoice number would stay in the title
+      // while the new GET is in flight) and load the new one.
+      setState(() {
+        _sale = null;
+        _printError = null;
+      });
+      Future.microtask(_load);
+    }
   }
 
   Future<void> _load() async {
@@ -390,11 +445,19 @@ class _SaleDetailDialogState extends ConsumerState<SaleDetailDialog> {
     final canVoid = ref.watch(hasPermissionProvider('pos_void'));
     final canReturn = ref.watch(hasPermissionProvider('pos_return'));
 
-    return AlertDialog(
+    final navigation = widget.navigation;
+    final dialog = AlertDialog(
       key: const Key('sale-detail-dialog'),
-      title: Text(
-        sale?.invoiceNumber ?? widget.invoiceNumber ?? '',
-        key: const Key('sale-detail-invoice'),
+      title: Row(
+        children: [
+          Expanded(
+            child: Text(
+              sale?.invoiceNumber ?? widget.invoiceNumber ?? '',
+              key: const Key('sale-detail-invoice'),
+            ),
+          ),
+          if (navigation != null) _navigationRow(loc, navigation),
+        ],
       ),
       content: ResponsiveDialogBody(
         maxWidth: 560,
@@ -509,6 +572,57 @@ class _SaleDetailDialogState extends ConsumerState<SaleDetailDialog> {
           key: const Key('sale-detail-close'),
           onPressed: () => Navigator.pop(context),
           child: Text(AppStrings.t('close', loc)),
+        ),
+      ],
+    );
+
+    if (navigation == null) return dialog;
+    // Arrow keys belong to the receipt viewer while it is open: the modal
+    // route's scope owns them here, so no POS shortcut can see a press.
+    // A boundary press (no older / no newer receipt) does nothing.
+    return CallbackShortcuts(
+      bindings: <ShortcutActivator, VoidCallback>{
+        const SingleActivator(LogicalKeyboardKey.arrowLeft): () {
+          if (navigation.canGoOlder) navigation.onOlder();
+        },
+        const SingleActivator(LogicalKeyboardKey.arrowRight): () {
+          if (navigation.canGoNewer) navigation.onNewer();
+        },
+      },
+      child: Focus(autofocus: true, child: dialog),
+    );
+  }
+
+  /// Compact navigator (older ‹ position › newer) for the receipt viewer.
+  ///
+  /// Forced LTR on purpose: the buttons follow the RECEIPT order, not the
+  /// UI language, so "older" stays on the left in every locale.
+  Widget _navigationRow(String loc, SaleDetailNavigation nav) {
+    final position = nav.position;
+    return Row(
+      key: const Key('sale-detail-navigator'),
+      mainAxisSize: MainAxisSize.min,
+      textDirection: TextDirection.ltr,
+      children: [
+        IconButton(
+          key: const Key('sale-nav-older'),
+          tooltip: AppStrings.t('prev', loc),
+          visualDensity: VisualDensity.compact,
+          onPressed: nav.canGoOlder ? nav.onOlder : null,
+          icon: const Icon(Icons.chevron_left),
+        ),
+        if (position != null)
+          Text(
+            bidiIsolateLtr(position),
+            key: const Key('sale-nav-position'),
+            style: Theme.of(context).textTheme.labelMedium,
+          ),
+        IconButton(
+          key: const Key('sale-nav-newer'),
+          tooltip: AppStrings.t('next', loc),
+          visualDensity: VisualDensity.compact,
+          onPressed: nav.canGoNewer ? nav.onNewer : null,
+          icon: const Icon(Icons.chevron_right),
         ),
       ],
     );
