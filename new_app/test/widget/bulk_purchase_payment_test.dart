@@ -126,6 +126,18 @@ MockDio _dio(List<Map<String, dynamic>> Function(String query) search) {
   ) async {
     final path = invocation.positionalArguments.first as String? ?? '';
     final data = invocation.namedArguments[#data];
+    if (path.contains('/products/available') ||
+        path.contains('/products/select-all')) {
+      final body = Map<String, dynamic>.from((data as Map?) ?? const {});
+      final items = search((body['search'] as String?) ?? '');
+      return ok(path, {
+        'items': items,
+        'total': items.length,
+        'page': 1,
+        'page_size': 50,
+        'pages': 1,
+      });
+    }
     if (path.endsWith('/products')) {
       // Purchase quick-create: echo the name back as a real product row.
       final body = Map<String, dynamic>.from(data as Map);

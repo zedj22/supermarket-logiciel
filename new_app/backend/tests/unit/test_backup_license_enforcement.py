@@ -202,10 +202,20 @@ def client(engine, state_dir: Path, trial_enforcement: str):
 # ── helpers ────────────────────────────────────────────────────────────
 
 
-def _seed_trial(state_dir: Path, *, age: timedelta = timedelta(0)) -> Path:
-    """Write ``trial.state`` as if the first start happened `age` ago."""
+def _seed_trial(
+    state_dir: Path,
+    *,
+    age: timedelta = timedelta(0),
+    clock=None,
+) -> Path:
+    """Write ``trial.state`` as if the first start happened `age` ago.
+
+    `clock` pins the seeded instant so a caller can also freeze the clock of
+    every later licensing read at the same value (see
+    `test_restore_never_touches_the_license_state_directory`).
+    """
     (state_dir / f"{STATE_NAME}.state").unlink(missing_ok=True)
-    first_start = datetime.now(UTC) - age
+    first_start = (clock or (lambda: datetime.now(UTC)))() - age
     TrialManager(state_dir=state_dir, clock=lambda: first_start).ensure_started()
     return state_dir
 
@@ -728,8 +738,24 @@ def test_backup_is_independent_of_the_install_that_created_it(
 def test_restore_never_touches_the_license_state_directory(
     service, state_dir, trial_enforcement, monkeypatch
 ):
-    """A restored database must not overwrite or reset licensing state."""
-    _seed_trial(state_dir)
+    """A restored database must not overwrite or reset licensing state.
+
+    The licensing clock is pinned to the seeded instant for the whole test.
+    Without that, the *assertion harness* races a legitimate write: a
+    licensing read persists the monotonic mark (``max_seen_at``) once per
+    second while the real clock runs — `BackupService.restore` takes a
+    safety backup, whose signed manifest stamps the trial's ``install_id``
+    (``services/backup_manifest.py``), so a read really does happen inside
+    the call. That heartbeat re-encrypts the SAME payload, so the file's
+    bytes differ (DPAPI uses fresh randomness) while the state itself is
+    identical — a byte comparison against the real clock is therefore
+    timing-dependent (it passed alone and failed in the full suite). With
+    the clock pinned, ``observed_at == max_seen_at`` and no heartbeat is
+    due, so any byte that changes below was changed by the restore itself.
+    """
+    frozen = datetime.now(UTC)
+    monkeypatch.setattr("app.licensing.trial._utc_now", lambda: frozen)
+    _seed_trial(state_dir, clock=lambda: frozen)
     before_status = TrialManager(state_dir=state_dir).status()
 
     # The licence directory is a plain directory, never the catalogue.

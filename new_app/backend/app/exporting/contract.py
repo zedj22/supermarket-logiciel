@@ -190,7 +190,9 @@ def _financial(payload, locale: str) -> list[ExportBlock]:
         _t("kpi_discounts_total", locale),
         _t("kpi_sales_after_discounts", locale),
         _t("kpi_returns_count", locale),
-        _t("kpi_returns_total", locale),
+        # Perspective A: refunds matched to the sales in this period, the
+        # figure `net_sales` subtracts (never the return-period activity).
+        _t("kpi_returns_on_sales", locale),
         _t("kpi_net_sales", locale),
         _t("kpi_invoices", locale),
         _t("kpi_items_sold", locale),
@@ -279,7 +281,7 @@ def _financial_pdf(payload, locale: str) -> list[ExportBlock]:
                 _t("kpi_discounts_total", locale),
                 _t("kpi_sales_after_discounts", locale),
                 _t("kpi_returns_count", locale),
-                _t("kpi_returns_total", locale),
+                _t("kpi_returns_on_sales", locale),
                 _t("kpi_net_sales", locale),
                 _t("kpi_invoices", locale),
                 _t("kpi_items_sold", locale),
@@ -513,61 +515,84 @@ def _categories(payload, locale: str) -> list[ExportBlock]:
 
 
 def _daily(payload, locale: str) -> list[ExportBlock]:
+    """One row per day, sales-performance first, then the day's cash flow.
+
+    The two return perspectives are adjacent columns so they can never be
+    read as one figure: `Returns on sales` is the refunds matched to the
+    day's own sales (`gross sales - returns on sales = net sales`), while
+    `Return activity (by date)` is what was refunded on that day.
+    """
     headers = [
         _t("col_date", locale),
+        # The day's sales before returns, after discounts — the figure the
+        # returns subtract from, so `sales after discounts - returns on
+        # sales = net sales` always closes (gross before discounts stays in
+        # the financial report).
+        _t("kpi_sales_after_discounts", locale),
+        _t("kpi_returns_on_sales", locale),
         _t("kpi_net_sales", locale),
+        _t("kpi_return_activity", locale),
         _t("col_cogs", locale),
         _t("col_gross_profit", locale),
         _t("col_expenses", locale),
         _t("col_net_profit", locale),
         _t("kpi_invoices", locale),
         _t("kpi_items_sold", locale),
-        _t("kpi_returns_total", locale),
     ]
-    kinds = ["date", "money", "money", "money", "money", "money", "int", "money", "money"]
+    kinds = [
+        "date", "money", "money", "money", "money", "money",
+        "money", "money", "money", "int", "money",
+    ]
     rows = [
         [
             cell(row.date),
+            cell(row.sales_after_discounts),
+            cell(row.attributed_returns_total),
             cell(row.net_sales),
+            cell(row.returns_total),
             cell(row.cogs_net),
             cell(row.gross_profit),
             cell(row.expenses),
             cell(row.net_profit),
             cell(row.invoice_count),
             cell(row.items_sold),
-            cell(row.returns_total),
         ]
         for row in payload.items
     ]
     t = payload.totals
     totals = [
         _t("label_total", locale),
+        cell(t.sales_after_discounts),
+        cell(t.returns_total),
         cell(t.net_sales),
+        cell(t.return_activity_total),
         cell(t.cogs_net),
         cell(t.gross_profit),
         cell(t.expenses_total),
         cell(t.net_profit),
         cell(t.invoice_count),
         cell(t.items_sold),
-        cell(t.returns_total),
     ]
     return [ExportBlock(headers=headers, rows=rows, kinds=kinds, totals=totals)]
 
 
 def _hourly(payload, locale: str) -> list[ExportBlock]:
+    """Same four sales-performance figures as the daily table, per hour."""
     headers = [
         _t("col_hour", locale),
+        _t("kpi_sales_after_discounts", locale),
+        _t("kpi_returns_on_sales", locale),
         _t("kpi_net_sales", locale),
-        _t("col_gross", locale),
-        _t("kpi_returns_total", locale),
+        _t("kpi_return_activity", locale),
         _t("kpi_invoices", locale),
     ]
-    kinds = ["date", "money", "money", "money", "int"]
+    kinds = ["date", "money", "money", "money", "money", "int"]
     rows = [
         [
             cell(row.hour),
-            cell(row.net_sales),
             cell(row.sales_total),
+            cell(row.attributed_returns_total),
+            cell(row.net_sales),
             cell(row.returns_total),
             cell(row.invoice_count),
         ]
@@ -576,10 +601,11 @@ def _hourly(payload, locale: str) -> list[ExportBlock]:
     t = payload.totals
     totals = [
         _t("label_total", locale),
-        cell(t.net_sales),
         # No aggregate for gross sales_total (§5 reports discounted figures).
         "",
         cell(t.returns_total),
+        cell(t.net_sales),
+        cell(t.return_activity_total),
         cell(t.invoice_count),
     ]
     return [ExportBlock(headers=headers, rows=rows, kinds=kinds, totals=totals)]

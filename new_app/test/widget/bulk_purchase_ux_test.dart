@@ -153,6 +153,20 @@ MockDio _dio(
   ) async {
     final path = invocation.positionalArguments.first as String? ?? '';
     final data = invocation.namedArguments[#data];
+    if (path.contains('/products/available') ||
+        path.contains('/products/select-all')) {
+      final body = Map<String, dynamic>.from((data as Map?) ?? const {});
+      final query = (body['search'] as String?) ?? '';
+      captured.searches.add(query);
+      final items = search(query);
+      return ok(path, {
+        'items': items,
+        'total': items.length,
+        'page': 1,
+        'page_size': 50,
+        'pages': 1,
+      });
+    }
     if (path.contains('/purchases')) {
       captured.posted.add(Map<String, dynamic>.from(data as Map));
       return ok(path, {

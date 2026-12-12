@@ -43,6 +43,25 @@ LABELS: dict[str, tuple[str, str, str]] = {
     "kpi_net_sales": ("صافي المبيعات", "Ventes nettes", "Net sales"),
     "kpi_returns_count": ("المرتجعات", "Retours", "Returns"),
     "kpi_returns_total": ("قيمة المرتجعات", "Montant des retours", "Returns amount"),
+    # The two return perspectives (same wording as strings.dart). `kpi_returns_
+    # on_sales` is perspective A (refunds matched to the sale that earned the
+    # revenue); `kpi_return_activity` is perspective B (refunds by their own
+    # return date). The two are never added together.
+    "kpi_returns_on_sales": (
+        "مرتجعات على هذه المبيعات",
+        "Retours sur ces ventes",
+        "Returns on these sales",
+    ),
+    "kpi_return_activity": (
+        "حركة المرتجعات (حسب التاريخ)",
+        "Activité des retours (par date)",
+        "Return activity (by date)",
+    ),
+    "col_returns_attributed": (
+        "مرتجعات على المبيعات",
+        "Retours sur ventes",
+        "Returns on sales",
+    ),
     "kpi_invoices": ("الفواتير", "Factures", "Invoices"),
     "kpi_items_sold": ("القطع المباعة", "Articles vendus", "Items sold"),
     "kpi_cogs": ("تكلفة البضاعة المباعة", "Coût des ventes", "COGS"),
@@ -209,8 +228,14 @@ LABELS: dict[str, tuple[str, str, str]] = {
     "col_unit": ("الوحدة", "Unité", "Unit"),
     "col_gross": ("الإجمالي", "Brut", "Gross"),
     "col_net_revenue": ("الإيراد الصافي", "Revenu net", "Net revenue"),
+    # Product/category columns: these refunds belong to the sales in the
+    # period (perspective A), so the header says so (strings.dart wording).
     "col_returns_qty": ("كمية المرتجع", "Qté retournée", "Returns qty"),
-    "col_returns_amount": ("قيمة المرتجع", "Montant retourné", "Returns amount"),
+    "col_returns_amount": (
+        "مرتجعات على المبيعات",
+        "Retours sur ventes",
+        "Returns on sales",
+    ),
     "col_cogs": ("التكلفة", "Coût", "COGS"),
     "col_gross_profit": ("الربح الإجمالي", "Bénéfice brut", "Gross profit"),
     # Markup ON COST (profit / net COGS) — same wording as strings.dart.

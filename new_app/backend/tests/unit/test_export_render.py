@@ -229,8 +229,11 @@ def _categories() -> CategoryReportResponse:
 
 
 def _daily() -> DailyReportResponse:
+    # 950 sales - 20 returns on those sales = 930 net; 45 refunded that day.
     row = DailyReportRow(
         date=_EPOCH,
+        sales_after_discounts=D("950.000"),
+        attributed_returns_total=D("20.000"),
         net_sales=D("930.000"),
         cogs_net=D("588.000"),
         gross_profit=D("342.000"),
@@ -238,7 +241,7 @@ def _daily() -> DailyReportResponse:
         net_profit=D("312.000"),
         invoice_count=7,
         items_sold=D("42.000"),
-        returns_total=D("20.000"),
+        returns_total=D("45.000"),
     )
     return DailyReportResponse(
         date_from=_EPOCH, date_to=_END, items=[row], totals=_report_totals()
@@ -246,11 +249,13 @@ def _daily() -> DailyReportResponse:
 
 
 def _hourly() -> HourlyReportResponse:
+    # 150 sold - 30 of those sales refunded = 120 net; 5 refunded this hour.
     row = HourlyReportRow(
         hour=datetime(2026, 1, 1, 10, 0),
         net_sales=D("120.000"),
-        sales_total=D("120.000"),
-        returns_total=D("0.000"),
+        sales_total=D("150.000"),
+        attributed_returns_total=D("30.000"),
+        returns_total=D("5.000"),
         invoice_count=2,
     )
     return HourlyReportResponse(
@@ -592,7 +597,73 @@ def test_totals_rules_match_csv_contract():
     assert sales_totals[6] == "200.000"  # subtotal
 
     hourly = build_spec("hourly", _payload("hourly"), locale="en")
-    assert hourly.blocks[0].totals[2] == ""  # no gross aggregate
+    # hourly totals: label, gross (no aggregate), returns on sales, net,
+    # activity, invoices.
+    assert hourly.blocks[0].totals[1] == ""  # no gross aggregate
+    assert hourly.blocks[0].totals[3] == "930.000"  # net sales aggregate
+
+
+def test_exports_keep_the_two_return_perspectives_apart():
+    """PDF/XLSX must never label two different figures "returns".
+
+    Perspective A (`Returns on these sales`) is the refunds matched to the
+    period's OWN sales; perspective B (`Return activity (by date)`) is what
+    was refunded in the period. The daily/hourly blocks carry both as
+    separate columns, and `sales after discounts - returns on these sales =
+    net sales` closes on every row and on the totals row.
+    """
+    daily = build_spec("daily", _payload("daily"), locale="en")
+    block = daily.blocks[0]
+    assert block.headers[1:5] == [
+        label("kpi_sales_after_discounts", "en"),
+        label("kpi_returns_on_sales", "en"),
+        label("kpi_net_sales", "en"),
+        label("kpi_return_activity", "en"),
+    ]
+    row = block.rows[0]
+    assert D(row[1]) == D("950.000")  # sales after discounts
+    assert D(row[2]) == D("20.000")  # returns attributed to those sales
+    assert D(row[3]) == D("930.000")  # net sales
+    assert D(row[4]) == D("45.000")  # return activity of the day
+    assert D(row[1]) - D(row[2]) == D(row[3])
+    totals = block.totals
+    assert totals is not None
+    assert D(totals[1]) - D(totals[2]) == D(totals[3])
+    assert D(totals[4]) == D("0.000")  # fixture totals carry no activity
+
+    hourly = build_spec("hourly", _payload("hourly"), locale="en")
+    assert hourly.blocks[0].headers[1:5] == block.headers[1:5]
+    hour_row = hourly.blocks[0].rows[0]
+    assert D(hour_row[1]) - D(hour_row[2]) == D(hour_row[3])
+    assert D(hour_row[4]) == D("5.000")
+
+    # Financial: the returned amount is the sale-attributed figure, and it
+    # is labelled as such (no generic "returns amount" column).
+    financial = build_spec("financial", _fin(returns_total=D("20.000")), locale="en")
+    fin_headers = financial.blocks[0].headers
+    assert label("kpi_returns_on_sales", "en") in fin_headers
+    assert label("kpi_returns_total", "en") not in fin_headers
+
+    # Product/category columns say the refunds belong to their sales.
+    assert label("col_returns_amount", "en") == "Returns on sales"
+    for report in ("products", "categories"):
+        spec = build_spec(report, _payload(report), locale="en")
+        headers = spec.blocks[0].headers
+        assert label("col_returns_amount", "en") in headers
+        assert headers.index(label("col_returns_amount", "en")) == headers.index(
+            label("col_returns_qty", "en")
+        ) + 1
+
+    # Every locale carries both labels, and they are never the same string.
+    for locale in ("ar", "fr", "en"):
+        spec = build_spec("daily", _payload("daily"), locale=locale)
+        headers = spec.blocks[0].headers
+        attributed = label("kpi_returns_on_sales", locale)
+        activity = label("kpi_return_activity", locale)
+        assert attributed in headers
+        assert activity in headers
+        assert attributed != activity
+        assert headers.index(attributed) < headers.index(activity)
 
 
 def test_build_spec_unknown_report():
@@ -886,6 +957,36 @@ def test_report_pdf_arabic_shaped_title():
     assert shaped in text  # shaped + reordered form is what got drawn
     if shaped != title_ar:
         assert title_ar not in text  # raw unshaped sequence absent
+
+
+def test_report_pdf_names_both_return_perspectives():
+    """The printed time reports carry both labels, in every locale."""
+    from app.printing.text import shape_text
+
+    for locale in ("ar", "fr", "en"):
+        for report in ("daily", "hourly"):
+            spec = build_spec(report, _payload(report), locale=locale)
+            raw = render_report_pdf(
+                _report_input(
+                    title=label(f"report_{report}", locale),
+                    locale=locale,
+                    rtl=(locale == "ar"),
+                    meta_lines=[],
+                    blocks=[
+                        ReportTableBlock(headers=b.headers, rows=b.rows)
+                        for b in spec.blocks
+                    ],
+                    generated_at=f"{label('generated', locale)}: 2026-02-03T04:05:06",
+                ),
+                compress=False,
+            )
+            text = _pdf_text(raw)
+            for key in ("kpi_returns_on_sales", "kpi_return_activity"):
+                # A long header wraps inside its PDF cell, so the label is
+                # not one contiguous run in the extracted text: every word
+                # must still be drawn (and none may be dropped/clipped).
+                for word in label(key, locale).split():
+                    assert shape_text(word) in text, (locale, report, key, word)
 
 
 def test_report_pdf_empty_message():

@@ -121,6 +121,47 @@ def _return_line_kind():
     )
 
 
+def _return_attribution_where(
+    date_from: date, date_to: date, device_id: str | None = None
+) -> list:
+    """Conditions for returns ATTRIBUTED TO the sales of this window.
+
+    The caller must outer-join ``Sale`` on ``Sale.id == Return.sale_id``.
+
+    A linked return belongs to the period of its sale: a December sale that
+    is returned in January still nets to zero in December's sales
+    performance. An independent return (no ``sale_id``) has no original sale
+    to belong to, so its own date decides.
+
+    This is the *sales performance* view. The *return period* view is
+    :func:`_return_activity_where` — the same documents, counted by
+    ``return_date``. A return is only ever counted once in each view.
+    """
+    linked = and_(
+        Return.sale_id.isnot(None),
+        Sale.status == SaleStatus.COMPLETED.value,
+        *_window(Sale.sale_date, date_from, date_to),
+    )
+    independent = and_(
+        Return.sale_id.is_(None),
+        *_window(Return.return_date, date_from, date_to),
+    )
+    if device_id:
+        linked = and_(linked, Sale.device_id == device_id)
+        independent = and_(independent, Return.device_id == device_id)
+    return [or_(linked, independent)]
+
+
+def _return_activity_where(
+    date_from: date, date_to: date, device_id: str | None = None
+) -> list:
+    """Conditions for the RETURN-PERIOD view: returns posted in the window."""
+    conds: list = list(_window(Return.return_date, date_from, date_to))
+    if device_id:
+        conds.append(Return.device_id == device_id)
+    return conds
+
+
 def _year(column):
     return extract("year", column)
 
@@ -378,31 +419,31 @@ class ReportRepository:
             items_sold = line_values["items_sold"]
             cogs = line_values["cogs"]
 
-        return_where: list = list(_window(Return.return_date, date_from, date_to))
-        if device_id:
-            return_where.append(Return.device_id == device_id)
-
-        # §5.7 device rows AND the §5.1 returns totals from ONE grouping:
-        # the grand count/total come from SUM() OVER () across the grouped
-        # rows (the grand total of cnt is not COUNT(*).over(), which would
-        # only count device groups), so the standalone count+sum scan is
-        # unnecessary (§15 mechanism).
+        # §5.1 `returns_*` is the SALES-PERFORMANCE figure: each return is
+        # attributed to the period that owns its sale (a December sale
+        # returned in January nets to zero in December). §5.7 device rows
+        # come from the same grouping, credited to the SALE's device, so a
+        # device's net sales and its attributed returns describe the same
+        # invoices.
+        attribution = _return_attribution_where(date_from, date_to, device_id)
         _ret_g = (
             select(
-                Return.device_id,
-                func.count(Return.id).label("invoice_count"),
+                func.coalesce(Sale.device_id, Return.device_id).label("device_id"),
+                func.count(Return.id).label("return_count"),
                 func.coalesce(func.sum(Return.total), 0).label("returns_total"),
             )
-            .where(*return_where)
-            .group_by(Return.device_id)
+            .select_from(Return)
+            .outerjoin(Sale, Sale.id == Return.sale_id)
+            .where(*attribution)
+            .group_by(func.coalesce(Sale.device_id, Return.device_id))
             .subquery()
         )
         returns_rows = self.db.execute(
             select(
                 _ret_g.c.device_id,
-                _ret_g.c.invoice_count,
+                _ret_g.c.return_count,
                 _ret_g.c.returns_total,
-                func.sum(_ret_g.c.invoice_count).over(),
+                func.sum(_ret_g.c.return_count).over(),
                 func.sum(_ret_g.c.returns_total).over(),
             ).select_from(_ret_g)
         ).all()
@@ -412,9 +453,22 @@ class ReportRepository:
         else:
             returns_count, returns_total = 0, 0
 
+        # The RETURN-PERIOD view: the same documents counted by their own
+        # date. Both figures are exposed so a report can show "returns on
+        # this period's sales" beside "returns made in this period" without
+        # either being counted twice.
+        activity_count, activity_total = self.db.execute(
+            select(
+                func.count(Return.id),
+                func.coalesce(func.sum(Return.total), 0),
+            )
+            .select_from(Return)
+            .where(*_return_activity_where(date_from, date_to, device_id))
+        ).one()
+
         # §5.7 device rows: sales side came from the grouped branch above,
-        # returns side from the grouping above — merged like the legacy
-        # UNION did, without a second full scan of `sales`.
+        # returns side from the attribution grouping above — merged on the
+        # sale's device, without a second full scan of `sales`.
         device_rows: list[dict[str, Any]] = []
         if include_device_rows:
             device_returns: dict[str | None, Any] = {
@@ -449,7 +503,8 @@ class ReportRepository:
             select(func.coalesce(func.sum(ReturnLine.unit_cost * _return_base_qty()), 0))
             .select_from(ReturnLine)
             .join(Return, Return.id == ReturnLine.return_id)
-            .where(*return_where)
+            .outerjoin(Sale, Sale.id == Return.sale_id)
+            .where(*attribution)
             .scalar_subquery()
         )
         debt_subq = (
@@ -481,6 +536,8 @@ class ReportRepository:
             "cogs": to_decimal(cogs),
             "returns_count": int(returns_count or 0),
             "returns_total": to_decimal(returns_total),
+            "return_activity_count": int(activity_count or 0),
+            "return_activity_total": to_decimal(activity_total or 0),
             "returns_cost": to_decimal(returns_cost or 0),
             "debt_collected": to_decimal(debt_collected or 0),
             "device_rows": device_rows,
@@ -542,10 +599,12 @@ class ReportRepository:
             Sale.status == SaleStatus.COMPLETED.value,
             *_window(Sale.sale_date, date_from, date_to),
         ]
-        return_where: list = list(_window(Return.return_date, date_from, date_to))
         if device_id:
             sale_where.append(Sale.device_id == device_id)
-            return_where.append(Return.device_id == device_id)
+        # Sales-performance view: a return is credited to the period that
+        # owns its sale, so a row's `return_amount` always describes the
+        # sales shown beside it — even when the refund was paid later.
+        attribution = _return_attribution_where(date_from, date_to, device_id)
 
         # §15 mechanism: aggregate on (kind, item_id) alone first — name,
         # sku and category are functionally determined by the item, so the
@@ -659,9 +718,10 @@ class ReportRepository:
             )
             .select_from(ReturnLine)
             .join(Return, Return.id == ReturnLine.return_id)
+            .outerjoin(Sale, Sale.id == Return.sale_id)
             .outerjoin(Product, Product.id == ReturnLine.product_id)
             .outerjoin(Category, Category.id == Product.category_id)
-            .where(*return_where)
+            .where(*attribution)
             .group_by(
                 func.coalesce(ReturnLine.product_id, ReturnLine.pack_id),
                 _return_line_kind(),
@@ -1017,6 +1077,60 @@ class ReportRepository:
             .group_by(DayBucket(Expense.expense_date)),
         ]
 
+    def attributed_returns(
+        self,
+        *,
+        date_from: date,
+        date_to: date,
+        device_id: str | None = None,
+        hourly: bool = False,
+    ) -> dict[tuple[int, ...], tuple[Decimal, Decimal]]:
+        """Confirmed refunds (and their cost) totalled on the OWNING period.
+
+        Keys are the ``(year, month, day)`` (plus the hour when ``hourly``)
+        of the SALE a return belongs to; an independent return falls back to
+        its own date. The time reports use this for ``net_sales`` while their
+        ``returns_total`` series keeps describing return ACTIVITY in the
+        bucket, so a refund is visible in both views and counted once in
+        each.
+
+        One query: the per-document cost comes from a grouped subquery, so
+        ``SUM(Return.total)`` is never multiplied by the line count.
+        """
+        owned = func.coalesce(Sale.sale_date, Return.return_date)
+        keys = [_year(owned), _month(owned), _day(owned)]
+        if hourly:
+            keys.append(_hour(owned))
+        cost_by_document = (
+            select(
+                ReturnLine.return_id.label("return_id"),
+                func.sum(ReturnLine.unit_cost * _return_base_qty()).label("cost"),
+            )
+            .group_by(ReturnLine.return_id)
+            .subquery("return_cost_by_doc")
+        )
+        stmt = (
+            select(
+                *keys,
+                func.coalesce(func.sum(Return.total), 0),
+                func.coalesce(func.sum(cost_by_document.c.cost), 0),
+            )
+            .select_from(Return)
+            .outerjoin(Sale, Sale.id == Return.sale_id)
+            .outerjoin(
+                cost_by_document, cost_by_document.c.return_id == Return.id
+            )
+            .where(*_return_attribution_where(date_from, date_to, device_id))
+            .group_by(*keys)
+        )
+        out: dict[tuple[int, ...], tuple[Decimal, Decimal]] = {}
+        for row in self.db.execute(stmt).all():
+            if row[0] is None:
+                continue
+            key = tuple(int(part) for part in row[: len(keys)])
+            out[key] = (to_decimal(row[-2] or 0), to_decimal(row[-1] or 0))
+        return out
+
     def daily_rows(
         self, *, date_from: date, date_to: date, device_id: str | None = None
     ) -> tuple[dict[tuple[int, int, int], dict[str, Any]], dict[str, Any], dict[str, Any]]:
@@ -1057,9 +1171,16 @@ class ReportRepository:
             else self._zero_totals(self._LINE_TOTALS_TIME)
         )
 
+        attributed = self.attributed_returns(
+            date_from=date_from, date_to=date_to, device_id=device_id
+        )
         out: dict[tuple[int, int, int], dict[str, Any]] = {}
         for row in result:
-            out[(int(row[0]), int(row[1]), int(row[2]))] = {
+            key = (int(row[0]), int(row[1]), int(row[2]))
+            refund, refund_cost = attributed.get(
+                key, (Decimal("0"), Decimal("0"))
+            )
+            out[key] = {
                 "sales_total": to_decimal(row[3] or 0),
                 "invoice_count": int(row[4] or 0),
                 "items_sold": to_decimal(row[5] or 0),
@@ -1067,6 +1188,8 @@ class ReportRepository:
                 "returns_total": to_decimal(row[7] or 0),
                 "returns_count": int(row[8] or 0),
                 "returns_cost": to_decimal(row[9] or 0),
+                "attributed_returns_total": refund,
+                "attributed_returns_cost": refund_cost,
                 "expenses": to_decimal(row[10] or 0),
             }
         return out, sales_values, line_values
@@ -1173,14 +1296,19 @@ class ReportRepository:
             else self._zero_totals(self._LINE_TOTALS_TIME)
         )
 
+        attributed = self.attributed_returns(
+            date_from=date_from, date_to=date_to, device_id=device_id, hourly=True
+        )
         out: dict[tuple[int, int, int, int], dict[str, Any]] = {}
         for row in result:
-            out[(int(row[0]), int(row[1]), int(row[2]), int(row[3]))] = {
+            key = (int(row[0]), int(row[1]), int(row[2]), int(row[3]))
+            out[key] = {
                 "sales_total": to_decimal(row[4] or 0),
                 "invoice_count": int(row[5] or 0),
                 "returns_total": to_decimal(row[6] or 0),
                 "returns_count": int(row[7] or 0),
                 "items_sold": to_decimal(row[8] or 0),
+                "attributed_returns_total": attributed.get(key, (Decimal("0"), Decimal("0")))[0],
             }
         return out, sales_values, line_values
 
@@ -1222,6 +1350,17 @@ class ReportRepository:
             else self._zero_totals(self._LINE_TOTALS_TIME)
         )
 
+        attributed_hours: dict[int, Decimal] = {}
+        for key, (refund, _cost) in self.attributed_returns(
+            date_from=date_from,
+            date_to=date_to,
+            device_id=device_id,
+            hourly=True,
+        ).items():
+            attributed_hours[key[-1]] = (
+                attributed_hours.get(key[-1], Decimal("0")) + refund
+            )
+
         out: dict[int, dict[str, Any]] = {}
         for row in result:
             out[int(row[0])] = {
@@ -1230,6 +1369,9 @@ class ReportRepository:
                 "returns_total": to_decimal(row[3] or 0),
                 "returns_count": int(row[4] or 0),
                 "items_sold": to_decimal(row[5] or 0),
+                "attributed_returns_total": attributed_hours.get(
+                    int(row[0]), Decimal("0")
+                ),
             }
         return out, sales_values, line_values
 

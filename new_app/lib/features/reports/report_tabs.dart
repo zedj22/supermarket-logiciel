@@ -160,8 +160,12 @@ class _FinancialTabState extends ConsumerState<FinancialTab>
                   _tile('kpi_discounts_total', _m(r.discountsTotal)),
                   _tile(
                       'kpi_sales_after_discounts', _m(r.salesAfterDiscounts)),
+                  // Two return views: the refunds that belong to these sales
+                  // (they reduce net sales) and the refunds paid in this
+                  // period (activity, which a later period may own).
                   _tile('kpi_returns_count', '${r.returnsCount}'),
-                  _tile('kpi_returns_total', _m(r.returnsTotal)),
+                  _tile('kpi_returns_on_sales', _m(r.returnsTotal)),
+                  _tile('kpi_return_activity', _m(r.returnActivityTotal)),
                   _tile('kpi_net_sales', _m(r.netSales)),
                   _tile('kpi_invoices', '${r.invoiceCount}'),
                   _tile('kpi_items_sold', _m(r.itemsSold)),
@@ -582,40 +586,51 @@ class _DailyTabState extends ConsumerState<DailyTab>
                     key: const Key('daily-table'),
                     loc: loc,
                     columns: const [
-                      ReportColumn('col_date'),
+                      // Fixed width: an ISO date is wider than its short
+                      // heading and must never break across two lines.
+                      ReportColumn('col_date', width: 118),
+                      // Performance first (sales after discounts − returns on
+                      // sales = net), then activity of the day, then the
+                      // cost/profit block.
+                      ReportColumn('kpi_sales_after_discounts', numeric: true),
+                      ReportColumn('kpi_returns_on_sales', numeric: true),
                       ReportColumn('kpi_net_sales', numeric: true),
+                      ReportColumn('kpi_return_activity', numeric: true),
                       ReportColumn('col_cogs', numeric: true),
                       ReportColumn('col_gross_profit', numeric: true),
                       ReportColumn('col_expenses', numeric: true),
                       ReportColumn('col_net_profit', numeric: true),
                       ReportColumn('kpi_invoices', numeric: true),
                       ReportColumn('kpi_items_sold', numeric: true),
-                      ReportColumn('kpi_returns_total', numeric: true),
                     ],
                     rows: [
                       for (final row in page.items)
                         [
                           row.date,
+                          _m(row.salesAfterDiscounts),
+                          _m(row.attributedReturnsTotal),
                           _m(row.netSales),
+                          _m(row.returnsTotal),
                           _m(row.cogsNet),
                           _m(row.grossProfit),
                           _m(row.expenses),
                           _m(row.netProfit),
                           '${row.invoiceCount}',
                           _m(row.itemsSold),
-                          _m(row.returnsTotal),
                         ],
                     ],
                     totalsRow: [
                       AppStrings.t('label_total', loc),
+                      _m(page.totals.salesAfterDiscounts),
+                      _m(page.totals.returnsTotal),
                       _m(page.totals.netSales),
+                      _m(page.totals.returnActivityTotal),
                       _m(page.totals.cogsNet),
                       _m(page.totals.grossProfit),
                       _m(page.totals.expensesTotal),
                       _m(page.totals.netProfit),
                       '${page.totals.invoiceCount}',
                       _m(page.totals.itemsSold),
-                      _m(page.totals.returnsTotal),
                     ],
                   ),
                 ),
@@ -699,27 +714,31 @@ class _HourlyTabState extends ConsumerState<HourlyTab>
                     key: const Key('hourly-table'),
                     loc: loc,
                     columns: const [
-                      ReportColumn('col_hour'),
+                      // `2026-09-01T09:00:00Z` is long: never wrap it.
+                      ReportColumn('col_hour', width: 182),
+                      ReportColumn('kpi_sales_after_discounts', numeric: true),
+                      ReportColumn('kpi_returns_on_sales', numeric: true),
                       ReportColumn('kpi_net_sales', numeric: true),
-                      ReportColumn('col_gross', numeric: true),
-                      ReportColumn('kpi_returns_total', numeric: true),
+                      ReportColumn('kpi_return_activity', numeric: true),
                       ReportColumn('kpi_invoices', numeric: true),
                     ],
                     rows: [
                       for (final row in page.items)
                         [
                           reportHourLabel(row.hour),
-                          _m(row.netSales),
                           _m(row.salesTotal),
+                          _m(row.attributedReturnsTotal),
+                          _m(row.netSales),
                           _m(row.returnsTotal),
                           '${row.invoiceCount}',
                         ],
                     ],
                     totalsRow: [
                       AppStrings.t('label_total', loc),
-                      _m(page.totals.netSales),
                       '',
                       _m(page.totals.returnsTotal),
+                      _m(page.totals.netSales),
+                      _m(page.totals.returnActivityTotal),
                       '${page.totals.invoiceCount}',
                     ],
                   ),

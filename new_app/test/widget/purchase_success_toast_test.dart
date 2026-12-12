@@ -109,6 +109,17 @@ MockDio _dio() {
     invocation,
   ) async {
     final path = invocation.positionalArguments.first as String? ?? '';
+    if (path.contains('/products/available') ||
+        path.contains('/products/select-all')) {
+      final items = [_product('prod-1', 'Lait')];
+      return ok(path, {
+        'items': items,
+        'total': items.length,
+        'page': 1,
+        'page_size': 50,
+        'pages': 1,
+      });
+    }
     if (path.contains('/purchases')) {
       return ok(path, {
         'id': 'purchase-1',

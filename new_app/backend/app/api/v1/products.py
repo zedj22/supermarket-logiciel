@@ -44,12 +44,14 @@ from sqlalchemy.orm import Session
 
 from app.api.dependencies import require_permission
 from app.core.constants import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE
+from app.core.exceptions import ValidationError
 from app.db.session import get_db
 from app.models.catalog import Product
 from app.models.enums import PermissionScope
 from app.models.user import User
 from app.schemas.catalog import (
     BarcodeLookupResponse,
+    ProductAvailableRequest,
     PackagingStateResponse,
     ProductBarcodeListResponse,
     ProductBarcodeResponse,
@@ -91,6 +93,55 @@ router = APIRouter()
 #: Hard cap for the explicit "select all matching products" picker action.
 #: It is far above a realistic catalogue while still bounding one response.
 SELECT_ALL_MAX = 20_000
+
+#: Hard cap for the URL-based ``exclude_ids`` list only. A dashboard or
+#: script that passes ids in a query string stays bounded (a URL has a
+#: transport limit), but the PICKER never uses that form: its draft is sent
+#: in a request body (``POST /products/available``) where the transport has
+#: no such limit, so a purchase with thousands of lines works. The list has
+#: no logical maximum — :func:`_exclude_ids` only de-duplicates it.
+MAX_URL_EXCLUDE_IDS = 1_000
+
+
+def _exclude_ids(
+    raw: list[uuid.UUID] | None, *, url_bound: bool = False
+) -> list[uuid.UUID]:
+    """De-duplicate an exclusion list (duplicates only widen the statement).
+
+    ``url_bound`` applies the transport bound of a query string; the request
+    body path (``POST /products/available``) is unbounded and chunked in SQL,
+    so a draft with thousands of staged products is excluded in full.
+    """
+    unique = list(dict.fromkeys(raw or []))
+    if url_bound and len(unique) > MAX_URL_EXCLUDE_IDS:
+        raise ValidationError(
+            message=(
+                "A query-string exclusion is limited to "
+                f"{MAX_URL_EXCLUDE_IDS} ids; use POST /products/available "
+                "for a larger document"
+            ),
+            details={"count": len(unique), "max": MAX_URL_EXCLUDE_IDS},
+            code="PRODUCT_EXCLUDE_TOO_MANY",
+        )
+    return unique
+
+
+def _available_response(
+    service: ProductService,
+    items,
+    total: int,
+    page: int,
+    page_size: int,
+) -> ProductListResponse:
+    return ProductListResponse(
+        items=attach_promotions(
+            service.db, [to_product_response(p) for p in items]
+        ),
+        total=total,
+        page=page,
+        page_size=page_size,
+        pages=_pages(total, page_size),
+    )
 
 
 def _get_product_service(db: Session = Depends(get_db)) -> ProductService:
@@ -211,6 +262,14 @@ def list_products(
     sort_order: str = Query(
         "asc", pattern="^(asc|desc)$", description="Sort direction"
     ),
+    exclude_ids: list[uuid.UUID] | None = Query(
+        None,
+        description=(
+            "Product ids to omit from the result (repeat the parameter). "
+            "Used by document pickers to hide already-added products; the "
+            "total and the pages describe the eligible set."
+        ),
+    ),
     user: User = Depends(require_permission(PermissionScope.PRODUCT_VIEW)),
     service: ProductService = Depends(_get_product_service),
 ) -> ProductListResponse:
@@ -224,16 +283,9 @@ def list_products(
         status=status,
         sort_by=sort_by,
         sort_order=sort_order,
+        exclude_ids=_exclude_ids(exclude_ids, url_bound=True),
     )
-    return ProductListResponse(
-        items=attach_promotions(
-            service.db, [to_product_response(p) for p in items]
-        ),
-        total=total,
-        page=page,
-        page_size=effective_page_size,
-        pages=_pages(total, effective_page_size),
-    )
+    return _available_response(service, items, total, page, effective_page_size)
 
 
 @router.get(
@@ -245,6 +297,13 @@ def list_products(
 def select_all_products(
     search: str | None = Query(None, max_length=200),
     category_id: uuid.UUID | None = Query(None),
+    exclude_ids: list[uuid.UUID] | None = Query(
+        None,
+        description=(
+            "Product ids to omit (already on the document). Same exclusion "
+            "rule as GET /products."
+        ),
+    ),
     user: User = Depends(require_permission(PermissionScope.PRODUCT_VIEW)),
     service: ProductService = Depends(_get_product_service),
 ) -> ProductListResponse:
@@ -254,6 +313,8 @@ def select_all_products(
     matching" action instead of walking pages in Flutter. The same search
     and category predicates as ``GET /products`` apply, and the hard cap
     keeps an accidental unbounded response from exhausting memory.
+    ``exclude_ids`` uses the identical rule as ``GET /products``, so "select
+    all matching" can never re-add a product that is already staged.
     """
     items, total = service.list(
         page=1,
@@ -263,6 +324,76 @@ def select_all_products(
         status="active",
         sort_by="name",
         sort_order="asc",
+        exclude_ids=_exclude_ids(exclude_ids, url_bound=True),
+    )
+    return ProductListResponse(
+        items=[to_product_response(p) for p in items],
+        total=total,
+        page=1,
+        page_size=SELECT_ALL_MAX,
+        pages=1,
+    )
+
+
+@router.post(
+    "/available",
+    response_model=ProductListResponse,
+    summary="Eligible products for a document picker",
+    tags=["products"],
+)
+def available_products(
+    request: ProductAvailableRequest,
+    user: User = Depends(require_permission(PermissionScope.PRODUCT_VIEW)),
+    service: ProductService = Depends(_get_product_service),
+) -> ProductListResponse:
+    """One page of ACTIVE products that are NOT already on the document.
+
+    The exclusion is a SQL predicate shared by every other filter, so the
+    ``total`` and the page window describe the eligible set: paging can
+    never skip or repeat a row because excluded products sat between two
+    pages. ``exclude_ids`` travels in the body (no URL length limit) and is
+    chunked inside the query, so a purchase with thousands of staged lines
+    still works.
+    """
+    page_size = min(request.page_size, MAX_PAGE_SIZE)
+    items, total = service.list(
+        page=request.page,
+        page_size=page_size,
+        search=request.search,
+        category_id=request.category_id,
+        status="active",
+        sort_by="name",
+        sort_order="asc",
+        exclude_ids=_exclude_ids(request.exclude_ids),
+    )
+    return _available_response(service, items, total, request.page, page_size)
+
+
+@router.post(
+    "/select-all",
+    response_model=ProductListResponse,
+    summary="Select all products matching a picker filter",
+    tags=["products"],
+)
+def select_all_products_for_picker(
+    request: ProductAvailableRequest,
+    user: User = Depends(require_permission(PermissionScope.PRODUCT_VIEW)),
+    service: ProductService = Depends(_get_product_service),
+) -> ProductListResponse:
+    """Every ACTIVE product matching the filter and NOT already added.
+
+    The body form of :func:`select_all_products`: same query, same
+    restriction, but the exclusion list is not limited by a URL.
+    """
+    items, total = service.list(
+        page=1,
+        page_size=SELECT_ALL_MAX,
+        search=request.search,
+        category_id=request.category_id,
+        status="active",
+        sort_by="name",
+        sort_order="asc",
+        exclude_ids=_exclude_ids(request.exclude_ids),
     )
     return ProductListResponse(
         items=[to_product_response(p) for p in items],
@@ -290,6 +421,14 @@ def search_products(
         False, description="Include archived products (default: active only)"
     ),
     limit: int = Query(20, ge=1, le=50, description="Bounded result size"),
+    exclude_ids: list[uuid.UUID] | None = Query(
+        None,
+        description=(
+            "Product ids to omit from the result (repeat the parameter). "
+            "Used by document pickers to hide already-added products; the "
+            "total describes the eligible set."
+        ),
+    ),
     user: User = Depends(require_permission(PermissionScope.PRODUCT_VIEW)),
     service: ProductService = Depends(_get_product_service),
 ) -> ProductSearchResponse:
@@ -299,6 +438,7 @@ def search_products(
         barcode=barcode,
         include_archived=include_archived,
         limit=limit,
+        exclude_ids=_exclude_ids(exclude_ids, url_bound=True),
     )
     return ProductSearchResponse(
         items=attach_promotions(

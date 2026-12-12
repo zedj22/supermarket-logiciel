@@ -69,7 +69,16 @@ class DashboardTopProduct {
 class DashboardReport {
   final String dateFrom;
   final String dateTo;
+  /// NET sales: gross after discounts minus confirmed returns (server §5.1
+  /// `net_sales`). The two inputs arrive beside it so the card can show the
+  /// gross → returns → net relationship without recomputing anything.
   final String todaySales;
+  final String todayGrossSales;
+  final String todayReturnsTotal;
+  final int todayReturnsCount;
+
+  /// Refunds PAID today, whatever sale they belong to (return-period view).
+  final String todayReturnActivityTotal;
   final int todayInvoices;
   final String todayNetProfit;
   final String todayExpenses;
@@ -86,6 +95,10 @@ class DashboardReport {
     required this.dateFrom,
     required this.dateTo,
     required this.todaySales,
+    required this.todayGrossSales,
+    required this.todayReturnsTotal,
+    required this.todayReturnsCount,
+    required this.todayReturnActivityTotal,
     required this.todayInvoices,
     required this.todayNetProfit,
     required this.todayExpenses,
@@ -104,6 +117,11 @@ class DashboardReport {
       dateFrom: _str(json['date_from']) ?? '',
       dateTo: _str(json['date_to']) ?? '',
       todaySales: _str(json['today_sales']) ?? '0',
+      todayGrossSales: _str(json['today_gross_sales']) ?? '0',
+      todayReturnsTotal: _str(json['today_returns_total']) ?? '0',
+      todayReturnsCount: (json['today_returns_count'] as num?)?.toInt() ?? 0,
+      todayReturnActivityTotal:
+          _str(json['today_return_activity_total']) ?? '0',
       todayInvoices: (json['today_invoices'] as num?)?.toInt() ?? 0,
       todayNetProfit: _str(json['today_net_profit']) ?? '0',
       todayExpenses: _str(json['today_expenses']) ?? '0',

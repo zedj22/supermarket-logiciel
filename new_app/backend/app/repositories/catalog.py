@@ -47,6 +47,25 @@ CATEGORY_SORT_FIELDS: frozenset[str] = frozenset(
 #: printed figure can never disagree.
 PRODUCT_EXPRESSION_SORT_FIELDS: frozenset[str] = frozenset({"profit"})
 
+def product_exclude_predicates(
+    exclude_ids: Sequence[uuid.UUID] | None,
+) -> list:
+    """SQL predicates that omit the given product ids from a result set.
+
+    Used by the purchase product picker: the products already staged on the
+    invoice must disappear from the eligible catalogue BEFORE pagination, so
+    page N of the eligible set never contains (and never shifts because of)
+    an already-added row. The list is chunked so an arbitrary number of
+    staged lines can never exceed a backend's bind-variable ceiling, and a
+    repeated id is collapsed so the statement stays small.
+    """
+    unique = list(dict.fromkeys(exclude_ids or ()))
+    return [
+        Product.id.notin_(unique[start : start + _ID_CHUNK])
+        for start in range(0, len(unique), _ID_CHUNK)
+    ]
+
+
 def product_search_predicate(term: str):
     """SQL predicate: name, main barcode, or ANY secondary barcode.
 
@@ -207,14 +226,22 @@ class ProductRepository(BaseRepository[Product]):
         status: str = "active",
         sort_by: str = "name",
         sort_order: str = "asc",
+        exclude_ids: Sequence[uuid.UUID] | None = None,
     ) -> tuple[Sequence[Product], int]:
         """Paginated product list with search/category/archive filters.
 
         Returns (items, total). Category loads via Product.category
         selectin only. Product.variants / Product.selling_units are
         noload on the model — never fetched on this path.
+
+        ``exclude_ids`` omits products that are already on the caller's
+        document (the purchase picker's staged lines). It joins the SAME
+        predicate list as every other filter, so both the ``total`` and the
+        page window are computed on the eligible set — pagination therefore
+        never skips or repeats a row because excluded products sat between
+        two pages.
         """
-        filters: list = []
+        filters: list = list(product_exclude_predicates(exclude_ids))
 
         if status == "active":
             filters.append(Product.archived_at.is_(None))
@@ -277,15 +304,22 @@ class ProductRepository(BaseRepository[Product]):
         barcode: str | None = None,
         include_archived: bool = False,
         limit: int = DEFAULT_SEARCH_LIMIT,
+        exclude_ids: Sequence[uuid.UUID] | None = None,
     ) -> tuple[Sequence[Product], int]:
         """Bounded catalog search: exact barcode and/or name/barcode LIKE.
 
         Exact barcode (POS scan path) takes precedence over text matching.
         ``total`` is capped at :data:`SEARCH_TOTAL_CAP` (see above).
+
+        ``exclude_ids`` behaves exactly as in :meth:`list_products`: the
+        exclusion is part of the shared predicate list, so the bounded page
+        and the count describe the same eligible rows (the purchase picker
+        uses this endpoint for its first page and keeps the same ordering -
+        name, then id - as the paginated catalog list).
         """
         bounded_limit = max(1, min(limit, MAX_SEARCH_LIMIT))
 
-        predicates = []
+        predicates = list(product_exclude_predicates(exclude_ids))
         if barcode and barcode.strip():
             predicates.append(Product.barcode == barcode.strip())
         elif text and text.strip():

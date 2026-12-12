@@ -178,6 +178,34 @@ MockDio _dio(_Captured captured) {
       'pages': 1,
     }),
   );
+  // The multi picker reads its eligible pages from the body endpoint.
+  when(() => dio.post(any(), data: any(named: 'data'))).thenAnswer((
+    invocation,
+  ) async {
+    final path = invocation.positionalArguments.first as String;
+    final body = Map<String, dynamic>.from(
+      (invocation.namedArguments[#data] as Map?) ?? const {},
+    );
+    captured.requests.add({'path': path, ...body});
+    final category = body['category_id'] as String?;
+    final q = (body['search'] as String? ?? '').trim();
+    final excluded = (body['exclude_ids'] as List?)?.cast<String>() ?? const [];
+    final items = _products
+        .where((p) => !excluded.contains(p['id']))
+        .where(
+          (p) =>
+              (category == null || p['category_id'] == category) &&
+              _matches(p, q),
+        )
+        .toList();
+    return _ok(path, {
+      'items': items,
+      'total': items.length,
+      'page': 1,
+      'page_size': 50,
+      'pages': 1,
+    });
+  });
   return dio;
 }
 
@@ -263,8 +291,11 @@ void main() {
         findsOneWidget,
       );
     }
-    // No category was sent: the picker still uses its bounded search.
-    expect(captured.requests.first['path'], '/api/v1/products/search');
+    // No category was sent: every page comes from the eligible endpoint.
+    expect(
+      captured.requests.first['path'],
+      '/api/v1/products/available',
+    );
   });
 
   testWidgets('selecting a category displays only its products', (
@@ -288,7 +319,7 @@ void main() {
       findsNothing,
     );
     final request = captured.requests.lastWhere(
-      (r) => r['path'] == '/api/v1/products',
+      (r) => r['path'] == '/api/v1/products/available',
     );
     expect(request['category_id'], _bakery);
   });
@@ -314,7 +345,7 @@ void main() {
       findsNothing,
     );
     final request = captured.requests.lastWhere(
-      (r) => r['path'] == '/api/v1/products',
+      (r) => r['path'] == '/api/v1/products/available',
     );
     expect(request['category_id'], _dairy);
     expect(request['search'], 'milk');

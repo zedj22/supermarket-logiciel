@@ -89,6 +89,9 @@ def test_dashboard_bare_request_defaults_to_today(client, admin_headers, scenari
     assert body["date_to"] == _today().isoformat()
     assert set(body) >= {
         "today_sales",
+        "today_gross_sales",
+        "today_returns_total",
+        "today_returns_count",
         "today_invoices",
         "today_net_profit",
         "today_expenses",
@@ -104,11 +107,24 @@ def test_dashboard_bare_request_defaults_to_today(client, admin_headers, scenari
 
 
 def test_dashboard_kpis_match_financial_report(client, admin_headers, scenario):
-    """§7 KPIs must be produced by the §5 formulas, not a second variant."""
+    """§7 KPIs must be produced by the §5 formulas, not a second variant.
+
+    The sales card is NET sales (§5.1): a confirmed return lowers it in the
+    same request. The gross figure and the returns stay visible beside it,
+    and both come from the same query.
+    """
     dash = _get(client, admin_headers, "/dashboard")
     fin = _get(client, admin_headers, "/reports/financial")
 
-    assert Decimal(dash["today_sales"]) == Decimal(fin["sales_after_discounts"])
+    assert Decimal(dash["today_sales"]) == Decimal(fin["net_sales"])
+    assert Decimal(dash["today_gross_sales"]) == Decimal(
+        fin["sales_after_discounts"]
+    )
+    assert Decimal(dash["today_returns_total"]) == Decimal(fin["returns_total"])
+    assert dash["today_returns_count"] == fin["returns_count"]
+    assert Decimal(dash["today_sales"]) == Decimal(
+        dash["today_gross_sales"]
+    ) - Decimal(dash["today_returns_total"])
     assert dash["today_invoices"] == fin["invoice_count"]
     assert Decimal(dash["today_net_profit"]) == Decimal(fin["net_profit"])
     assert Decimal(dash["today_expenses"]) == Decimal(fin["expenses_total"])
@@ -119,7 +135,11 @@ def test_dashboard_kpis_match_financial_report(client, admin_headers, scenario):
 def test_dashboard_scenarios_kpis(client, admin_headers, scenario):
     dash = _get(client, admin_headers, "/dashboard")
 
-    assert Decimal(dash["today_sales"]) == Decimal("835.000")
+    # 835.000 sold after discounts − 100.000 returned = 735.000 net.
+    assert Decimal(dash["today_gross_sales"]) == Decimal("835.000")
+    assert Decimal(dash["today_returns_total"]) == Decimal("100.000")
+    assert dash["today_returns_count"] == 1
+    assert Decimal(dash["today_sales"]) == Decimal("735.000")
     assert dash["today_invoices"] == 7
     assert Decimal(dash["today_net_profit"]) == Decimal("189.500")
     assert Decimal(dash["today_expenses"]) == Decimal("170.500")
@@ -167,7 +187,7 @@ def test_dashboard_period_shapes_detail_lists_not_kpis(
     assert yesterday["recent_sales"] == []
     assert yesterday["top_products"] == []
     # "today" KPIs are always today's (C1 UTC rule), whatever the period is
-    assert Decimal(yesterday["today_sales"]) == Decimal("835.000")
+    assert Decimal(yesterday["today_sales"]) == Decimal("735.000")
     assert yesterday["today_invoices"] == 7
 
 

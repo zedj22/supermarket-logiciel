@@ -259,7 +259,17 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
         // instead of one wall of ten equal tiles — the values and their
         // `kpi-*` keys are exactly the server snapshot as before.
         _kpiGroup(loc, 'kpi_group_today', [
+          // Net sales first (gross − the returns belonging to today's
+          // sales), with the two inputs beside it so the card is never read
+          // as gross. The last tile is the RETURN-PERIOD view: refunds paid
+          // today, which a later period may own.
           _kpi('kpi_today_sales', formatMoney(data.todaySales)),
+          _kpi('kpi_gross_sales', formatMoney(data.todayGrossSales)),
+          _kpi('kpi_returns_on_sales', formatMoney(data.todayReturnsTotal)),
+          _kpi(
+            'kpi_return_activity',
+            formatMoney(data.todayReturnActivityTotal),
+          ),
           _kpi('kpi_invoices', '${data.todayInvoices}'),
           _kpi('kpi_today_profit', formatMoney(data.todayNetProfit)),
           _kpi('kpi_today_expenses', formatMoney(data.todayExpenses)),

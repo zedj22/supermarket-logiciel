@@ -28,3 +28,14 @@ bg
 
 cd /d "D:\prjts\supermarket_logiciel 2\new_app\backend"
 .venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8010
+
+bg
+cd "D:\prjts\supermarket_logiciel 2\new_app\backend"
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8010 --reload
+
+app
+cd "D:\prjts\supermarket_logiciel 2\new_app"
+flutter run -d windows --dart-define=SERVER_BASE_URL=http://127.0.0.1:8010
+
+
+now i want to add a tab shortcut in pos when click on it it show the last rreceipt and i can navigate throught the receipts with arrows left and right

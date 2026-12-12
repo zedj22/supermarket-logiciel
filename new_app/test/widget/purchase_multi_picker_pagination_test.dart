@@ -85,6 +85,38 @@ MockDio _dio() {
       data: {'items': <dynamic>[], 'total': 0, 'pages': 1},
     ),
   );
+  // Eligible pages + select-all travel in a POST body.
+  when(() => dio.post(any(), data: any(named: 'data'))).thenAnswer((
+    invocation,
+  ) async {
+    final path = invocation.positionalArguments.first as String;
+    final body = Map<String, dynamic>.from(
+      (invocation.namedArguments[#data] as Map?) ?? const {},
+    );
+    Response<dynamic> ok(Object? data) => Response(
+      requestOptions: RequestOptions(path: path),
+      statusCode: 200,
+      data: data,
+    );
+    final excluded = (body['exclude_ids'] as List?)?.cast<String>() ?? const [];
+    final q = (body['search'] as String?)?.toLowerCase() ?? '';
+    final eligible = _all
+        .where((p) => !excluded.contains(p['id']))
+        .where((p) => (p['name'] as String).toLowerCase().contains(q))
+        .toList();
+    if (path.contains('/select-all')) {
+      return ok({'items': eligible, 'total': eligible.length, 'pages': 1});
+    }
+    final page = body['page'] as int? ?? 1;
+    final size = body['page_size'] as int? ?? 50;
+    final start = (page - 1) * size;
+    return ok({
+      'items': eligible.skip(start).take(size).toList(),
+      'total': eligible.length,
+      'page': page,
+      'pages': (eligible.length / size).ceil(),
+    });
+  });
   return dio;
 }
 

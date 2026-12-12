@@ -318,6 +318,7 @@ class ProductService(BaseService):
         status: str = "active",
         sort_by: str = "name",
         sort_order: str = "asc",
+        exclude_ids: list[uuid.UUID] | None = None,
     ) -> tuple[Sequence[Product], int]:
         status = _normalize_status(status)
         return self.repo.list_products(
@@ -328,6 +329,7 @@ class ProductService(BaseService):
             status=status,
             sort_by=sort_by,
             sort_order=sort_order,
+            exclude_ids=exclude_ids,
         )
 
     def get(self, product_id: uuid.UUID) -> Product:
@@ -340,12 +342,14 @@ class ProductService(BaseService):
         barcode: str | None = None,
         include_archived: bool = False,
         limit: int = DEFAULT_SEARCH_LIMIT,
+        exclude_ids: list[uuid.UUID] | None = None,
     ) -> tuple[Sequence[Product], int]:
         return self.repo.search(
             text=text,
             barcode=barcode,
             include_archived=include_archived,
             limit=limit,
+            exclude_ids=exclude_ids,
         )
 
     def list_low_stock(

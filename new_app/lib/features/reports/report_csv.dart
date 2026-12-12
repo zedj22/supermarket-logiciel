@@ -78,7 +78,8 @@ String financialCsv(FinancialReport r, String loc) {
       _t('kpi_discounts_total', loc),
       _t('kpi_sales_after_discounts', loc),
       _t('kpi_returns_count', loc),
-      _t('kpi_returns_total', loc),
+      _t('kpi_returns_on_sales', loc),
+      _t('kpi_return_activity', loc),
       _t('kpi_net_sales', loc),
       _t('kpi_invoices', loc),
       _t('kpi_items_sold', loc),
@@ -113,6 +114,7 @@ String financialCsv(FinancialReport r, String loc) {
       r.salesAfterDiscounts,
       '${r.returnsCount}',
       r.returnsTotal,
+      r.returnActivityTotal,
       r.netSales,
       '${r.invoiceCount}',
       r.itemsSold,
@@ -285,40 +287,49 @@ String categoriesCsv(CategoryReportPage page, String loc) {
 
 /// Daily timeline CSV (§8 R4).
 String dailyCsv(DailyReportPage page, String loc) {
+  // Same column order as the server XLSX/PDF block: performance first
+  // (gross − returns on sales = net), then the day's return activity, then
+  // the cost/profit block.
   final rows = <List<String>>[
     [
       _t('col_date', loc),
+      _t('kpi_sales_after_discounts', loc),
+      _t('kpi_returns_on_sales', loc),
       _t('kpi_net_sales', loc),
+      _t('kpi_return_activity', loc),
       _t('col_cogs', loc),
       _t('col_gross_profit', loc),
       _t('col_expenses', loc),
       _t('col_net_profit', loc),
       _t('kpi_invoices', loc),
       _t('kpi_items_sold', loc),
-      _t('kpi_returns_total', loc),
     ],
     for (final row in page.items)
       [
         row.date,
+        row.salesAfterDiscounts,
+        row.attributedReturnsTotal,
         row.netSales,
+        row.returnsTotal,
         row.cogsNet,
         row.grossProfit,
         row.expenses,
         row.netProfit,
         '${row.invoiceCount}',
         row.itemsSold,
-        row.returnsTotal,
       ],
     <String>[
       _t('label_total', loc),
+      page.totals.salesAfterDiscounts,
+      page.totals.returnsTotal,
       page.totals.netSales,
+      page.totals.returnActivityTotal,
       page.totals.cogsNet,
       page.totals.grossProfit,
       page.totals.expensesTotal,
       page.totals.netProfit,
       '${page.totals.invoiceCount}',
       page.totals.itemsSold,
-      page.totals.returnsTotal,
     ],
   ];
   return buildCsv(rows);
@@ -331,24 +342,27 @@ String hourlyCsv(HourlyReportPage page, String loc) {
   final rows = <List<String>>[
     [
       _t('col_hour', loc),
+      _t('kpi_sales_after_discounts', loc),
+      _t('kpi_returns_on_sales', loc),
       _t('kpi_net_sales', loc),
-      _t('col_gross', loc),
-      _t('kpi_returns_total', loc),
+      _t('kpi_return_activity', loc),
       _t('kpi_invoices', loc),
     ],
     for (final row in page.items)
       [
         row.hour,
-        row.netSales,
         row.salesTotal,
+        row.attributedReturnsTotal,
+        row.netSales,
         row.returnsTotal,
         '${row.invoiceCount}',
       ],
     <String>[
       _t('label_total', loc),
-      page.totals.netSales,
       '',
       page.totals.returnsTotal,
+      page.totals.netSales,
+      page.totals.returnActivityTotal,
       '${page.totals.invoiceCount}',
     ],
   ];

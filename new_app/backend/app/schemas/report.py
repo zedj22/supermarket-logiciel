@@ -40,8 +40,16 @@ class FinancialReportResponse(StrictBaseModel):
     invoice_discounts: Decimal
     discounts_total: Decimal
     sales_after_discounts: Decimal
+    #: SALES-PERFORMANCE returns — each refund credited to the period that
+    #: owns its sale (a December sale returned in January nets to zero in
+    #: December). These are the figures ``net_sales`` subtracts.
     returns_count: int
     returns_total: Decimal
+    #: RETURN-PERIOD activity — the same documents counted by their own
+    #: ``return_date``. Never added to (or subtracted from) the figures above.
+    #: Defaulted so payloads built before this field existed stay valid.
+    return_activity_count: int = 0
+    return_activity_total: Decimal = Decimal("0.000")
     net_sales: Decimal
     invoice_count: int
     items_sold: Decimal
@@ -90,6 +98,8 @@ class ReportTotals(StrictBaseModel):
     sales_after_discounts: Decimal
     returns_count: int
     returns_total: Decimal
+    return_activity_count: int = 0
+    return_activity_total: Decimal = Decimal("0.000")
     net_sales: Decimal
     cogs: Decimal
     returns_cost: Decimal
@@ -177,6 +187,12 @@ class CategoryReportResponse(StrictBaseModel):
 
 class DailyReportRow(StrictBaseModel):
     date: date
+    #: Sales of THIS day before any return (the exported ``Sales after
+    #: discounts`` column). ``net_sales`` is this figure minus
+    #: ``attributed_returns_total``, so the three columns always close.
+    sales_after_discounts: Decimal = Decimal("0.000")
+    #: Sales performance of THIS day: its sales minus the returns that
+    #: belong to those sales, whenever the refund was actually paid.
     net_sales: Decimal
     cogs_net: Decimal
     gross_profit: Decimal
@@ -184,7 +200,11 @@ class DailyReportRow(StrictBaseModel):
     net_profit: Decimal
     invoice_count: int
     items_sold: Decimal
+    #: Refunds PAID on this day (return-period activity), not the amount
+    #: ``net_sales`` subtracts.
     returns_total: Decimal
+    #: Refunds attributed to this day's sales (``net_sales`` input).
+    attributed_returns_total: Decimal = Decimal("0.000")
 
 
 class DailyReportResponse(StrictBaseModel):
@@ -199,7 +219,10 @@ class HourlyReportRow(StrictBaseModel):
     hour: datetime
     net_sales: Decimal
     sales_total: Decimal
+    #: Return activity of the hour (by return date).
     returns_total: Decimal
+    #: Refunds attributed to the hour's sales (``net_sales`` input).
+    attributed_returns_total: Decimal = Decimal("0.000")
     invoice_count: int
 
 
@@ -441,9 +464,23 @@ class DashboardTopProduct(StrictBaseModel):
 
 
 class DashboardResponse(StrictBaseModel):
+    """§7 snapshot.
+
+    ``today_sales`` is NET sales (§5.1 ``net_sales`` = gross after discounts
+    minus confirmed returns) because it is the card an operator reads as
+    "what did we sell today". The two inputs stay visible beside it
+    (``today_gross_sales`` / ``today_returns_total``) so the card can never
+    look inconsistent with the profit card, and so nobody has to guess
+    whether a return was already taken off.
+    """
+
     date_from: date
     date_to: date
     today_sales: Decimal
+    today_gross_sales: Decimal
+    today_returns_total: Decimal
+    today_returns_count: int
+    today_return_activity_total: Decimal = Decimal("0.000")
     today_invoices: int
     today_net_profit: Decimal
     today_expenses: Decimal

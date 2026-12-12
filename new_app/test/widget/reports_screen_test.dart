@@ -390,6 +390,18 @@ void main() {
       expect(find.byKey(const Key('financial-content')), findsOneWidget);
       expect(find.byKey(const Key('kpi-kpi_gross_sales')), findsOneWidget);
       expect(find.byKey(const Key('kpi-kpi_gross_sales-value')), findsOneWidget);
+      // The device table sits below the KPI sections and the KPI list now
+      // carries the two return perspectives, so scroll it into view (the
+      // list builds lazily).
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('financial-devices')),
+        200,
+        scrollable: find.descendant(
+          of: find.byKey(const Key('financial-content')),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      await tester.pumpAndSettle();
       expect(find.byKey(const Key('financial-devices')), findsOneWidget);
 
       // export_data renders the export button (§10).

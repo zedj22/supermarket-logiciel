@@ -61,6 +61,8 @@ _EMPTY_DAY: dict[str, Any] = {
     "returns_total": Decimal("0"),
     "returns_count": 0,
     "returns_cost": Decimal("0"),
+    "attributed_returns_total": Decimal("0"),
+    "attributed_returns_cost": Decimal("0"),
     "expenses": Decimal("0"),
 }
 
@@ -70,6 +72,7 @@ _EMPTY_HOUR: dict[str, Any] = {
     "returns_total": Decimal("0"),
     "returns_count": 0,
     "items_sold": Decimal("0"),
+    "attributed_returns_total": Decimal("0"),
 }
 
 
@@ -232,8 +235,13 @@ class ReportService:
             "invoice_discounts": _money(block["invoice_discounts"]),
             "discounts_total": _money(block["discounts_total"]),
             "sales_after_discounts": _money(block["sales_after_discounts"]),
+            # SALES-PERFORMANCE returns (attributed to the owning sale) — the
+            # figures net_sales and cogs_net subtract. `return_activity_*`
+            # below counts the same documents in their own period.
             "returns_count": block["returns_count"],
             "returns_total": _money(block["returns_total"]),
+            "return_activity_count": block["return_activity_count"],
+            "return_activity_total": _money(block["return_activity_total"]),
             "net_sales": _money(net_sales),
             "invoice_count": block["invoice_count"],
             "items_sold": _money(block["items_sold"]),
@@ -282,6 +290,8 @@ class ReportService:
             sales_after_discounts=fields["sales_after_discounts"],
             returns_count=fields["returns_count"],
             returns_total=fields["returns_total"],
+            return_activity_count=fields["return_activity_count"],
+            return_activity_total=fields["return_activity_total"],
             net_sales=fields["net_sales"],
             cogs=fields["cogs"],
             returns_cost=fields["returns_cost"],
@@ -486,13 +496,19 @@ class ReportService:
         cursor = date_from
         while cursor <= date_to:
             values = data.get((cursor.year, cursor.month, cursor.day), _EMPTY_DAY)
-            net_sales = values["sales_total"] - values["returns_total"]
-            cogs_net = values["cogs"] - values["returns_cost"]
+            # Performance: the sales of THIS day, net of the returns that
+            # belong to them (a later refund still nets the sale to zero).
+            attributed = values["attributed_returns_total"]
+            net_sales = values["sales_total"] - attributed
+            cogs_net = values["cogs"] - values["attributed_returns_cost"]
             gross_profit = net_sales - cogs_net
             net_profit = gross_profit - values["expenses"]
             items.append(
                 DailyReportRow(
                     date=cursor,
+                    # The day's own sales, before the returns attributed to
+                    # them (``net_sales`` = this − attributed returns).
+                    sales_after_discounts=_money(values["sales_total"]),
                     net_sales=_money(net_sales),
                     cogs_net=_money(cogs_net),
                     gross_profit=_money(gross_profit),
@@ -501,6 +517,7 @@ class ReportService:
                     invoice_count=values["invoice_count"],
                     items_sold=_money(values["items_sold"]),
                     returns_total=_money(values["returns_total"]),
+                    attributed_returns_total=_money(attributed),
                 )
             )
             cursor += timedelta(days=1)
@@ -543,9 +560,14 @@ class ReportService:
             items.append(
                 HourlyReportRow(
                     hour=cursor,
-                    net_sales=_money(sales_total - returns_total),
+                    net_sales=_money(
+                        sales_total - values["attributed_returns_total"]
+                    ),
                     sales_total=_money(sales_total),
                     returns_total=_money(returns_total),
+                    attributed_returns_total=_money(
+                        values["attributed_returns_total"]
+                    ),
                     invoice_count=values["invoice_count"],
                 )
             )
@@ -584,7 +606,9 @@ class ReportService:
             items.append(
                 PeakHourRow(
                     hour=hour,
-                    net_sales=_money(values["sales_total"] - values["returns_total"]),
+                    net_sales=_money(
+                        values["sales_total"] - values["attributed_returns_total"]
+                    ),
                     invoice_count=values["invoice_count"],
                     items_sold=_money(values["items_sold"]),
                 )
@@ -955,7 +979,13 @@ class ReportService:
         return DashboardResponse(
             date_from=date_from,
             date_to=date_to,
-            today_sales=today_fields["sales_after_discounts"],
+            # Net sales: a confirmed return lowers the card in the same
+            # request that lowers today's profit (§5.1 net_sales rule).
+            today_sales=today_fields["net_sales"],
+            today_gross_sales=today_fields["sales_after_discounts"],
+            today_returns_total=today_fields["returns_total"],
+            today_returns_count=today_fields["returns_count"],
+            today_return_activity_total=today_fields["return_activity_total"],
             today_invoices=today_fields["invoice_count"],
             today_net_profit=today_fields["net_profit"],
             today_expenses=today_fields["expenses_total"],

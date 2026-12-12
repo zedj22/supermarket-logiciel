@@ -336,7 +336,12 @@ void main() {
       // this baseline, so the assertion failed (1918 vs 1931). The figure
       // below is the measured count, and it is identical in _arabic,
       // _french and _english — the parity assertions after it prove that.
-      expect(_map('en').keys.length, 1931);
+      // The purchase picker's explicit select-loaded label added 1 key in
+      // ar/fr/en (1931 → 1932): "select all" alone never said whether it
+      // meant the loaded rows or every matching product. The two return
+      // perspectives then added 3 keys (returns on sales, return activity,
+      // the attributed-returns column) in ar/fr/en — 1935.
+      expect(_map('en').keys.length, 1935);
       expect(_map('ar').keys.length, _map('en').keys.length);
       expect(_map('fr').keys.length, _map('en').keys.length);
     });

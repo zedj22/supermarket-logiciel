@@ -83,8 +83,15 @@ class FinancialReport {
   final String invoiceDiscounts;
   final String discountsTotal;
   final String salesAfterDiscounts;
+  /// Sales-performance returns: refunds belonging to the sales of the period
+  /// (a December sale returned in January nets to zero in December).
   final int returnsCount;
   final String returnsTotal;
+
+  /// Return-period activity: the same documents counted by their own date.
+  /// Never added to, or subtracted from, the figures above.
+  final int returnActivityCount;
+  final String returnActivityTotal;
   final String netSales;
   final int invoiceCount;
   final String itemsSold;
@@ -130,6 +137,8 @@ class FinancialReport {
     required this.salesAfterDiscounts,
     required this.returnsCount,
     required this.returnsTotal,
+    required this.returnActivityCount,
+    required this.returnActivityTotal,
     required this.netSales,
     required this.invoiceCount,
     required this.itemsSold,
@@ -167,6 +176,9 @@ class FinancialReport {
       salesAfterDiscounts: _str(json['sales_after_discounts']) ?? '0',
       returnsCount: (json['returns_count'] as num?)?.toInt() ?? 0,
       returnsTotal: _str(json['returns_total']) ?? '0',
+      returnActivityCount:
+          (json['return_activity_count'] as num?)?.toInt() ?? 0,
+      returnActivityTotal: _str(json['return_activity_total']) ?? '0',
       netSales: _str(json['net_sales']) ?? '0',
       invoiceCount: (json['invoice_count'] as num?)?.toInt() ?? 0,
       itemsSold: _str(json['items_sold']) ?? '0',
@@ -204,6 +216,8 @@ class ReportTotals {
   final String salesAfterDiscounts;
   final int returnsCount;
   final String returnsTotal;
+  final int returnActivityCount;
+  final String returnActivityTotal;
   final String netSales;
   final String cogs;
   final String returnsCost;
@@ -220,6 +234,8 @@ class ReportTotals {
     required this.salesAfterDiscounts,
     required this.returnsCount,
     required this.returnsTotal,
+    required this.returnActivityCount,
+    required this.returnActivityTotal,
     required this.netSales,
     required this.cogs,
     required this.returnsCost,
@@ -238,6 +254,9 @@ class ReportTotals {
       salesAfterDiscounts: _str(json['sales_after_discounts']) ?? '0',
       returnsCount: (json['returns_count'] as num?)?.toInt() ?? 0,
       returnsTotal: _str(json['returns_total']) ?? '0',
+      returnActivityCount:
+          (json['return_activity_count'] as num?)?.toInt() ?? 0,
+      returnActivityTotal: _str(json['return_activity_total']) ?? '0',
       netSales: _str(json['net_sales']) ?? '0',
       cogs: _str(json['cogs']) ?? '0',
       returnsCost: _str(json['returns_cost']) ?? '0',
@@ -256,6 +275,8 @@ class ReportTotals {
     salesAfterDiscounts: '0',
     returnsCount: 0,
     returnsTotal: '0',
+    returnActivityCount: 0,
+    returnActivityTotal: '0',
     netSales: '0',
     cogs: '0',
     returnsCost: '0',
@@ -492,6 +513,10 @@ class CategoryReportPage {
 /// §8 R4 row — one business day (UTC bucket, A1).
 class DailyReportRow {
   final String date;
+
+  /// The day's own sales before any return (`netSales` = this −
+  /// ``attributedReturnsTotal``), after document discounts.
+  final String salesAfterDiscounts;
   final String netSales;
   final String cogsNet;
   final String grossProfit;
@@ -499,10 +524,16 @@ class DailyReportRow {
   final String netProfit;
   final int invoiceCount;
   final String itemsSold;
+
+  /// Refunds PAID on this day (return-period activity).
   final String returnsTotal;
+
+  /// Refunds attributed to this day's sales (the `netSales` input).
+  final String attributedReturnsTotal;
 
   const DailyReportRow({
     required this.date,
+    this.salesAfterDiscounts = '0',
     required this.netSales,
     required this.cogsNet,
     required this.grossProfit,
@@ -511,11 +542,13 @@ class DailyReportRow {
     required this.invoiceCount,
     required this.itemsSold,
     required this.returnsTotal,
+    required this.attributedReturnsTotal,
   });
 
   factory DailyReportRow.fromJson(Map<String, dynamic> json) {
     return DailyReportRow(
       date: _str(json['date']) ?? '',
+      salesAfterDiscounts: _str(json['sales_after_discounts']) ?? '0',
       netSales: _str(json['net_sales']) ?? '0',
       cogsNet: _str(json['cogs_net']) ?? '0',
       grossProfit: _str(json['gross_profit']) ?? '0',
@@ -524,6 +557,8 @@ class DailyReportRow {
       invoiceCount: (json['invoice_count'] as num?)?.toInt() ?? 0,
       itemsSold: _str(json['items_sold']) ?? '0',
       returnsTotal: _str(json['returns_total']) ?? '0',
+      attributedReturnsTotal:
+          _str(json['attributed_returns_total']) ?? '0',
     );
   }
 }
@@ -565,7 +600,12 @@ class HourlyReportRow {
   final String hour;
   final String netSales;
   final String salesTotal;
+
+  /// Return activity of the hour (by return date).
   final String returnsTotal;
+
+  /// Refunds attributed to the hour's sales (the `netSales` input).
+  final String attributedReturnsTotal;
   final int invoiceCount;
 
   const HourlyReportRow({
@@ -573,6 +613,7 @@ class HourlyReportRow {
     required this.netSales,
     required this.salesTotal,
     required this.returnsTotal,
+    required this.attributedReturnsTotal,
     required this.invoiceCount,
   });
 
@@ -582,6 +623,8 @@ class HourlyReportRow {
       netSales: _str(json['net_sales']) ?? '0',
       salesTotal: _str(json['sales_total']) ?? '0',
       returnsTotal: _str(json['returns_total']) ?? '0',
+      attributedReturnsTotal:
+          _str(json['attributed_returns_total']) ?? '0',
       invoiceCount: (json['invoice_count'] as num?)?.toInt() ?? 0,
     );
   }

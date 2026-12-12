@@ -837,5 +837,26 @@ class BarcodeLookupResponse(StrictBaseModel):
     is_archived: bool = False
 
 
+class ProductAvailableRequest(StrictBaseModel):
+    """Body of a document picker's eligible-catalogue read.
+
+    Why a body and not a query string: the purchase draft exists only in
+    Flutter until the document is saved, so no server-side draft row exists
+    to read the already-added products from. The client therefore sends its
+    own line ids — but a body has no URL length limit, so a draft with
+    thousands of lines still works (the request line of a URL-based list
+    does not). The database performs the exclusion, so the page window and
+    ``total`` are computed after it.
+
+    ``exclude_ids`` is de-duplicated server-side; the list has no cap.
+    """
+
+    search: str | None = Field(default=None, max_length=200)
+    category_id: UUID | None = None
+    exclude_ids: list[UUID] | None = None
+    page: int = Field(default=1, ge=1)
+    page_size: int = Field(default=50, ge=1)
+
+
 # Resolve forward references on ProductCreateRequest (children defined above).
 ProductCreateRequest.model_rebuild()

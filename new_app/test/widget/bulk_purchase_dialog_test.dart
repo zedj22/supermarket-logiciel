@@ -118,6 +118,16 @@ void _stub(MockDio dio, {required List<Map<String, dynamic>> products}) {
   ) async {
     final path = invocation.positionalArguments.first as String? ?? '';
     final data = invocation.namedArguments[#data];
+    if (path.contains('/products/available') ||
+        path.contains('/products/select-all')) {
+      return ok(path, {
+        'items': products,
+        'total': products.length,
+        'page': 1,
+        'page_size': 50,
+        'pages': 1,
+      });
+    }
     if (path.contains('/purchases')) {
       _posted.add(Map<String, dynamic>.from(data as Map));
       return ok(path, {

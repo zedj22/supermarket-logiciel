@@ -220,16 +220,17 @@ class ReportTable extends StatelessWidget {
     for (var c = 0; c < columns.length; c++) {
       final col = columns[c];
       var est = _estimate(AppStrings.t(col.labelKey, loc));
-      if (col.numeric) {
-        // Money and counts must never be ellipsised away, so numeric
-        // columns are sized from their widest figure, not from the label.
-        for (final row in rows) {
-          if (c < row.length) est = math.max(est, _estimate(row[c]));
-        }
-        final totals = totalsRow;
-        if (totals != null && c < totals.length) {
-          est = math.max(est, _estimate(totals[c]));
-        }
+      // Size a column from its widest CELL too, not only from its heading:
+      // an ISO date ("2026-09-01") is longer than its short heading and used
+      // to break in the middle once a table carried more columns. Money and
+      // counts still get at least their widest figure so they can never be
+      // ellipsised away.
+      for (final row in rows) {
+        if (c < row.length) est = math.max(est, _estimate(row[c]));
+      }
+      final totals = totalsRow;
+      if (totals != null && c < totals.length) {
+        est = math.max(est, _estimate(totals[c]));
       }
       mins.add(col.width ?? est);
       weights.add(col.width != null ? 0 : (col.numeric ? 2 : 3));

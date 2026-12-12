@@ -160,6 +160,26 @@ MockDio _dio(
     final data = Map<String, dynamic>.from(
       (invocation.namedArguments[#data] as Map?) ?? const {},
     );
+    if (path.contains('/products/available') ||
+        path.contains('/products/select-all')) {
+      final all = products ?? [_product('prod-1', 'Lait')];
+      final q = ((data['search'] as String?) ?? '').trim().toLowerCase();
+      final items = q.isEmpty
+          ? all
+          : all
+                .where(
+                  (p) =>
+                      (p['name'] as String).toLowerCase().contains(q),
+                )
+                .toList();
+      return ok(path, {
+        'items': items,
+        'total': items.length,
+        'page': 1,
+        'page_size': 50,
+        'pages': 1,
+      });
+    }
     if (path.endsWith('/suppliers')) {
       captures.supplierPosts.add(data);
       // Optional gate: holds the response open so a test can try a second

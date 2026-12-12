@@ -117,12 +117,16 @@ HourlyReportPage _hourly() => HourlyReportPage.fromJson(<String, dynamic>{
           'net_sales': '100.000',
           'sales_total': '105.000',
           'returns_total': '0.000',
+          'attributed_returns_total': '0.000',
+          'return_activity_total': '0.000',
           'invoice_count': 2,
         },
       ],
       'totals': {
         'net_sales': '100.000',
         'returns_total': '0.000',
+        'attributed_returns_total': '0.000',
+        'return_activity_total': '0.000',
         'invoice_count': 2,
         'items_sold': '4',
       },
@@ -377,10 +381,13 @@ void main() {
       expect(lines, hasLength(3));
       final totals = lines[2].split(',');
       expect(totals[0], AppStrings.t('label_total', 'en'));
-      expect(totals[1], '100.000'); // net_sales aggregate exists
-      expect(totals[2], ''); // sales_total: payload has no aggregate
-      expect(totals[3], '0.000');
-      expect(totals[4], '2');
+      // Gross, returns on sales, net, activity — the same four figures as
+      // the XLSX/PDF hourly block.
+      expect(totals[1], ''); // sales_total: payload has no aggregate
+      expect(totals[2], '0.000'); // returns attributed to these hours' sales
+      expect(totals[3], '100.000'); // net_sales aggregate exists
+      expect(totals[4], '0.000'); // return activity (by return date)
+      expect(totals[5], '2');
       // Row values stay raw: ISO hour verbatim.
       expect(lines[1], contains('2026-09-01T09:00:00Z'));
       expect(lines[1], contains('105.000'));
@@ -393,6 +400,7 @@ void main() {
         'items': [
           {
             'date': '2026-09-01',
+            'sales_after_discounts': '100.000',
             'net_sales': '100.000',
             'cogs_net': '60.000',
             'gross_profit': '40.000',
@@ -401,9 +409,12 @@ void main() {
             'invoice_count': 2,
             'items_sold': '5',
             'returns_total': '0.000',
+            'attributed_returns_total': '0.000',
+            'return_activity_total': '0.000',
           },
         ],
         'totals': {
+          'sales_after_discounts': '100.000',
           'net_sales': '100.000',
           'cogs_net': '60.000',
           'gross_profit': '40.000',
@@ -412,13 +423,21 @@ void main() {
           'invoice_count': 2,
           'items_sold': '5',
           'returns_total': '0.000',
+          'return_activity_total': '0.000',
         },
       });
       final lines = _lines(dailyCsv(page, 'en'));
       expect(lines, hasLength(3));
       expect(lines[1].split(',')[0], '2026-09-01');
+      // Gross, returns on sales, net, then the day's activity.
+      expect(lines[1].split(',')[1], '100.000');
+      expect(lines[1].split(',')[2], '0.000');
+      expect(lines[1].split(',')[3], '100.000');
+      expect(lines[1].split(',')[4], '0.000');
       expect(lines[2].split(',')[0], AppStrings.t('label_total', 'en'));
-      expect(lines[2].split(',')[6], '2');
+      // totals row: ..., net profit, invoices, items sold — invoice_count is
+      // column 10 of 11.
+      expect(lines[2].split(',')[9], '2');
     });
 
     test('peak CSV has one row per hour bucket + totals row', () {

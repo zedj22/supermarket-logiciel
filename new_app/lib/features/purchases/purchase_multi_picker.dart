@@ -6,10 +6,26 @@
 // scrolling, loading more rows, searches and category changes. The count on
 // screen is the real selection count, never the loaded-row count.
 //
+// Products already staged on the invoice are excluded SERVER-side through
+// `exclude_ids`: the picker never receives them, so the page window, the `
+// total` it reports and "select all matching" all describe the eligible
+// products only. Filtering them out in Flutter after a page had been cut
+// would leave empty pages and would skip rows whenever an excluded product
+// sat between two pages — that was the reason a second picker session could
+// not reach the remaining products.
+//
+// The staged ids travel in a POST BODY (`/products/available`), not in the
+// query string: the purchase draft lives only in this app until the document
+// is saved, so there is no server-side draft to read the lines from, and a
+// URL cannot carry a draft of several thousand products. The backend has no
+// list limit on the body and chunks the `NOT IN` in SQL.
+//
 // The two select-all actions are deliberately separate:
 //   * the header checkbox adds/removes only the loaded rows;
 //   * "Select all matching" asks the server for the whole filtered set and
 //     adds it, including rows that were never loaded in Flutter.
+// Both are labelled explicitly (with the matching count on the second), so
+// "select all" can never be mistaken for "the 50 rows on screen".
 // Changing filters never clears an explicit selection; the "selected across
 // filters" line and the Clear button make that state visible so a product
 // from a previous filter is never added by surprise.
@@ -31,6 +47,11 @@ const Duration kPurchaseMultiPickerDebounce = Duration(milliseconds: 300);
 /// Rows loaded per page. Small enough to keep the dialog responsive, large
 /// enough that a normal catalogue needs only a few "Load more" taps.
 const int kPurchasePickerPageSize = 50;
+
+/// Eligible-catalogue endpoint. A POST body carries the draft's rejected
+/// ids with no length limit (see the header note).
+const String kPurchasePickerAvailablePath = '/api/v1/products/available';
+const String kPurchasePickerSelectAllPath = '/api/v1/products/select-all';
 
 Future<List<ProductModel>?> showPurchaseProductMultiPicker(
   BuildContext context, {
@@ -108,9 +129,14 @@ class _PurchaseProductMultiPickerState
     _load(reset: true);
   }
 
-  Map<String, dynamic> _filterParams() => {
+  /// Products already on the invoice. No cap: the backend has none either
+  /// on this path, and a silent truncation would re-offer staged products.
+  List<String> get _excludeIds => widget.excludeIds.toList(growable: false);
+
+  Map<String, dynamic> _filterBody() => {
         if (_search.text.trim().isNotEmpty) 'search': _search.text.trim(),
         if (_categoryId != null) 'category_id': _categoryId,
+        'exclude_ids': _excludeIds,
       };
 
   Future<void> _load({required bool reset}) async {
@@ -127,31 +153,18 @@ class _PurchaseProductMultiPickerState
     });
     final dio = ref.read(apiClientProvider).dio;
     try {
-      // First page without a category keeps the picker's existing bounded
-      // search endpoint (barcode/name relevance, exact scan support). Later
-      // pages and category filters use the paginated catalog list, which
-      // shares the same search + category predicates.
-      final useBoundedSearch = _categoryId == null && targetPage == 1;
-      final response = useBoundedSearch
-          ? await dio.get(
-              '/api/v1/products/search',
-              queryParameters: {
-                if (_search.text.trim().isNotEmpty)
-                  'q': _search.text.trim(),
-                'limit': kPurchasePickerPageSize,
-              },
-            )
-          : await dio.get(
-              '/api/v1/products',
-              queryParameters: {
-                'page': targetPage,
-                'page_size': kPurchasePickerPageSize,
-                'status': 'active',
-                'sort_by': 'name',
-                'sort_order': 'asc',
-                ..._filterParams(),
-              },
-            );
+      // ONE endpoint for every page and every filter, so page 1 and page N
+      // are cut from the same (name-ordered) eligible set — mixing a
+      // bounded-search first page with a catalog second page is what made
+      // paging repeat and skip rows.
+      final response = await dio.post(
+        kPurchasePickerAvailablePath,
+        data: {
+          ..._filterBody(),
+          'page': targetPage,
+          'page_size': kPurchasePickerPageSize,
+        },
+      );
       if (requestId != _requestId || !mounted) return;
       final data = response.data as Map<String, dynamic>? ?? const {};
       final rows = (data['items'] as List<dynamic>? ?? const [])
@@ -223,9 +236,9 @@ class _PurchaseProductMultiPickerState
     });
     final dio = ref.read(apiClientProvider).dio;
     try {
-      final response = await dio.get(
-        '/api/v1/products/select-all',
-        queryParameters: _filterParams(),
+      final response = await dio.post(
+        kPurchasePickerSelectAllPath,
+        data: _filterBody(),
       );
       if (!mounted) return;
       final data = response.data as Map<String, dynamic>? ?? const {};
@@ -307,24 +320,38 @@ class _PurchaseProductMultiPickerState
                 ),
                 Expanded(
                   child: Text(
-                    AppStrings.t('bulk_purchase_select_all', loc),
+                    AppStrings.t('bulk_purchase_select_loaded', loc),
                     style: theme.textTheme.bodyMedium,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
-                TextButton(
-                  key: const Key('purchase-product-multi-picker-select-matching'),
-                  onPressed: _loading || _selectingAllMatching
-                      ? null
-                      : _selectAllMatching,
-                  child: _selectingAllMatching
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : Text('($_total)'),
+                // Explicit: every eligible product matching the filter,
+                // including the pages that were never loaded here. Flexible +
+                // ellipsis keeps the long labels of every language inside
+                // the dialog instead of overflowing the row.
+                Flexible(
+                  child: TextButton(
+                    key: const Key(
+                      'purchase-product-multi-picker-select-matching',
+                    ),
+                    onPressed: _loading || _selectingAllMatching
+                        ? null
+                        : _selectAllMatching,
+                    child: _selectingAllMatching
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : Text(
+                            '${AppStrings.t('bulk_purchase_select_all_matching', loc)}'
+                            ' ($_total)',
+                            maxLines: 1,
+                            softWrap: false,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                  ),
                 ),
                 Text(
                   '${_selected.length}',
