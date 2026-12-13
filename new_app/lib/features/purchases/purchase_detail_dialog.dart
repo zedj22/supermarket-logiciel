@@ -13,7 +13,7 @@ import '../../core/strings.dart';
 import '../../l10n/locale_provider.dart';
 import '../auth/permission_helpers.dart';
 import '../pos/pos_toast.dart';
-import '../pos/print_preview_dialog.dart';
+import '../pos/print_flow.dart';
 import 'purchase_form_dialog.dart';
 import 'purchase_models.dart';
 import 'purchase_return_dialog.dart';
@@ -619,14 +619,17 @@ class _PurchaseDetailDialogState extends ConsumerState<PurchaseDetailDialog> {
           onPressed: () => Navigator.pop(context),
           child: Text(AppStrings.t('close', loc)),
         ),
-        // Printing is always an explicit action, and reuses the shared
-        // preview + print services (A4 invoice or 80mm thermal receipt).
+        // Printing is always an explicit action, and reuses the SAME
+        // preview + Windows print flow as the POS sale detail (A4 invoice
+        // or 80mm thermal receipt). The shared helper prints the confirmed
+        // bytes through `printPdf`; before this wiring the preview result
+        // was dropped, so no native print dialog ever opened.
         // A purchase with confirmed returns gets a SECOND, clearly labelled
         // statement; the original invoice print button below is unchanged.
         if (detail.value != null && detail.value!.hasReturns)
           TextButton.icon(
             key: const Key('purchase-detail-print-statement'),
-            onPressed: () => showPrintPreviewDialog(
+            onPressed: () => showDocumentPrintFlow(
               context,
               documentType: 'purchase_statement',
               documentId: detail.value!.id,
@@ -639,7 +642,7 @@ class _PurchaseDetailDialogState extends ConsumerState<PurchaseDetailDialog> {
         if (detail.value != null)
           TextButton.icon(
             key: const Key('purchase-detail-print'),
-            onPressed: () => showPrintPreviewDialog(
+            onPressed: () => showDocumentPrintFlow(
               context,
               documentType: 'purchase',
               documentId: detail.value!.id,

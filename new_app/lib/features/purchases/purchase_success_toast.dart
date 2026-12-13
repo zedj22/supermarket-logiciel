@@ -17,7 +17,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/strings.dart';
 import '../pos/pos_toast.dart';
-import '../pos/print_preview_dialog.dart';
+import '../pos/print_flow.dart';
 
 /// How long the purchase success toast stays visible before dismissing
 /// itself. Manual dismissal (close button / swipe down) stays available the
@@ -52,12 +52,14 @@ void showPurchaseSuccessToast(
     actionKey: printActionKey,
     onAction: purchaseId == null
         ? null
-        : () => showPrintPreviewDialog(
-              context,
-              documentType: 'purchase',
-              documentId: purchaseId,
-              initialPaper: 'A4',
-              papers: const ['A4', '80mm'],
-            ),
+        // Same completed preview → Windows print flow as purchase detail:
+        // confirm prints the SAME bytes, cancel stays neutral.
+        : () => showDocumentPrintFlow(
+            context,
+            documentType: 'purchase',
+            documentId: purchaseId,
+            initialPaper: 'A4',
+            papers: const ['A4', '80mm'],
+          ),
   );
 }
