@@ -19,7 +19,7 @@
 #endif
 
 #define MyAppName "Klick POS"
-#define MyAppVersion "1.0.1"
+#define MyAppVersion "1.0.2"
 #define MyAppPublisher "Klick POS"
 ; F-09 single switch for the WinSW service account.  Change this ONE value
 ; to "LocalSystem" and rebuild to fall back to the account every build before
