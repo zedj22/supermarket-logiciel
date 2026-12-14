@@ -21,6 +21,18 @@ Customer receipts (§15.7) carry NO SKU / barcode / cashier / device row —
 `build_sale_document` strips them from `DocumentData` before this template
 ever runs, so they cannot leak back in here.
 
+PURCHASE invoices on 80mm paper (``data.purchase_invoice``) get the shared
+purchase item block from ``purchase_rows``, because the normalized row above
+is wrong for a supplier document printed at the counter: it printed the SKU /
+barcode and a "base" row (``أساسي``) under every product, it pasted the
+financial-only marker onto the product name, and the name was drawn at
+9pt regular next to 8.5pt money.  A purchase line now prints exactly four
+facts — BOLD product name, then ``qty × unit`` | unit price | line total on
+ONE value row — with a hairline under each product and no label anywhere
+else.  The adjusted purchase statement reuses that same renderer, so both
+purchase documents look alike.  Every other 80mm document (returns, and the
+A4 templates) keeps the normalized row unchanged.
+
 Meta block, in order: invoice number → date → time (when the builder split
 the timestamp) → source invoice → supplier → device → cashier → status.
 """
@@ -35,6 +47,12 @@ from app.printing.document_data import DocumentData, TotalsBlock
 from app.printing.fonts import FONT_REGULAR
 from app.printing.labels import label
 from app.printing.styles import paragraph_style
+from app.printing.templates.purchase_rows import (
+    CONTENT_WIDTH as PURCHASE_CONTENT_WIDTH,
+    line_stats,
+    measured_height,
+    purchase_items_table,
+)
 from app.printing.text import shape_text
 
 CONTENT_WIDTH = 72 * mm
@@ -55,9 +73,8 @@ HAIRLINE = 0.6
 #: until they fit; every other cell keeps the fixed 8.5pt body size.
 _MONEY_SIZE = 8.5
 _MONEY_SIZE_MIN = 7.0
-#: Totals value column: 38% of the content width, reportlab's default 6pt
-#: padding on each side (this table overrides only TOP/BOTTOMPADDING).
-_TOTALS_VALUE_WIDTH = CONTENT_WIDTH * 0.38 - 12.0
+#: The purchase geometry (widths, type scale, spacing) lives in
+#: ``purchase_rows`` so the adjusted statement prints the identical row.
 
 
 def _p(text: str, size: float, rtl: bool, *, bold: bool = False, align: str | None = None) -> Paragraph:
@@ -101,7 +118,12 @@ def _label_value_rows(data: DocumentData, rows: list[tuple[str, str | None]]) ->
     return [(lab, val) for lab, val in rows if val is not None]
 
 
-def _totals_table(data: DocumentData) -> Flowable | None:
+def _totals_table(
+    data: DocumentData,
+    *,
+    width: float = CONTENT_WIDTH,
+    pad: float = 1.2,
+) -> Flowable | None:
     t: TotalsBlock | None = data.totals
     if t is None:
         return None
@@ -127,29 +149,41 @@ def _totals_table(data: DocumentData) -> Flowable | None:
             (label("loyalty_cashback_earned", locale), t.loyalty_cashback_earned),
         ],
     )
+    if data.purchase_invoice:
+        #: Goods summary first: how many product lines this receipt carries
+        #: and, when every line shares one unit, the total quantity.  The
+        #: quantity row is omitted for a mixed-unit purchase rather than
+        #: printing a meaningless sum.
+        count, qty_text = line_stats(data)
+        goods: list[tuple[str, str | None]] = [
+            (label("purchase_line_count", locale), str(count)),
+        ]
+        if qty_text:
+            goods.append((label("purchase_total_qty", locale), qty_text))
+        pairs = goods + pairs
     total_index = next(i for i, (lab, _) in enumerate(pairs) if lab == label("total", locale))
 
     body: list[list[Paragraph]] = []
     for lab, val in pairs:
         bold = lab == label("total", locale)
         label_cell = _p(lab, 8.5, rtl, bold=bold)
-        value_cell = _money_cell(val or "", rtl, _TOTALS_VALUE_WIDTH, bold=bold)
+        value_cell = _money_cell(val or "", rtl, width * 0.38 - 12.0, bold=bold)
         body.append([value_cell, label_cell] if rtl else [label_cell, value_cell])
 
     extra_styles: list[tuple] = []
     if len(data.payments) > 1:
         for payment in data.payments:
             cells = [
-                _money_cell(payment.amount, rtl, _TOTALS_VALUE_WIDTH),
+                _money_cell(payment.amount, rtl, width * 0.38 - 12.0),
                 _p(payment.method_label, 8.5, rtl),
             ]
             body.append(cells if rtl else [cells[1], cells[0]])
 
-    table = Table(body, colWidths=[CONTENT_WIDTH * 0.62, CONTENT_WIDTH * 0.38])
+    table = Table(body, colWidths=[width * 0.62, width * 0.38])
     style = [
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ("TOPPADDING", (0, 0), (-1, -1), 1.2),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 1.2),
+        ("TOPPADDING", (0, 0), (-1, -1), pad),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), pad),
         ("BOX", (0, total_index), (-1, total_index), 1.0, "black"),
     ]
     table.setStyle(TableStyle(style + extra_styles))
@@ -240,6 +274,16 @@ def _items_table(data: DocumentData) -> Flowable | None:
     return table
 
 
+def _purchase_items_table(data: DocumentData) -> Flowable | None:
+    """Purchase items, printed by the shared ``purchase_rows`` renderer.
+
+    Kept as the module's own entry point: the invoice prints the block on
+    its own, the adjusted statement passes ``extra_rows`` for its per-line
+    return facts.  Geometry and typography are identical for both.
+    """
+    return purchase_items_table(data)
+
+
 def _void_banner(data: DocumentData) -> Flowable | None:
     h = data.header
     if not h.is_void:
@@ -319,12 +363,20 @@ def build_flowables(data: DocumentData) -> list[Flowable]:
         )
 
     story.append(Spacer(1, 2 * mm))
-    items = _items_table(data)
+    if data.purchase_invoice:
+        items = _purchase_items_table(data)
+    else:
+        items = _items_table(data)
     if items is not None:
         story.append(items)
 
     story.append(Spacer(1, 2 * mm))
-    totals = _totals_table(data)
+    if data.purchase_invoice:
+        # A little more air around each row: the Arabic subtotal label sits
+        # directly above the ruled total, and its descender needs the room.
+        totals = _totals_table(data, width=PURCHASE_CONTENT_WIDTH, pad=2.4)
+    else:
+        totals = _totals_table(data)
     if totals is not None:
         story.append(totals)
 
@@ -340,8 +392,25 @@ def build_flowables(data: DocumentData) -> list[Flowable]:
     return story
 
 
+def _measured_height(data: DocumentData) -> float:
+    """One continuous roll segment, measured from the real purchase story.
+
+    The purchase block has a bold, wrapping name per product, so a constant
+    per-line budget either clips the last row or leaves a blank tail.  There
+    is deliberately NO maximum height: a 50- or 100-product receipt must not
+    continue onto a second page with a repeated header.
+    """
+    return measured_height(build_flowables(data))
+
+
 def estimate_height(data: DocumentData) -> float:
-    """Content-driven page height: min 140mm, max 400mm segment (7.6)."""
+    """Content-driven page height: min 140mm, max 400mm segment (7.6).
+
+    Purchase documents opt out of the 400mm roll segment: their height is
+    measured from the story and can be as tall as the receipt needs.
+    """
+    if data.purchase_invoice:
+        return _measured_height(data)
     # Receipt identity (17.6): the contact lines sit under the store name
     # and the configured footer sits under the totals — ~4mm each, so they
     # are budgeted rather than left to eat the roll segment.

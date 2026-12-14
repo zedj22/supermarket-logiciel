@@ -122,22 +122,47 @@ def render_invoice(data: DocumentData, paper: Paper, *, compress: bool = True) -
         else:
             story = invoice_80mm.build_flowables(data)
             height = invoice_80mm.estimate_height(data)
-        doc = SimpleDocTemplate(
-            buffer,
-            pagesize=(80 * mm, height),
-            leftMargin=MARGIN_LR_80,
-            rightMargin=MARGIN_LR_80,
-            topMargin=MARGIN_TB_80,
-            bottomMargin=MARGIN_TB_80,
-            title=f"{data.header.document_number} - {data.store.name}",
-            author="Supermarket POS",
-        )
-        doc.pageCompression = 1 if compress else 0
-        doc.build(
-            story,
-            onFirstPage=lambda c, d: None,
-            onLaterPages=lambda c, d: _draw_continuation_header(c, d, data),
-        )
+
+        def _build_roll(page_height: float):
+            doc = SimpleDocTemplate(
+                buffer,
+                pagesize=(80 * mm, page_height),
+                leftMargin=MARGIN_LR_80,
+                rightMargin=MARGIN_LR_80,
+                topMargin=MARGIN_TB_80,
+                bottomMargin=MARGIN_TB_80,
+                title=f"{data.header.document_number} - {data.store.name}",
+                author="Supermarket POS",
+            )
+            doc.pageCompression = 1 if compress else 0
+            doc.build(
+                story,
+                onFirstPage=lambda c, d: None,
+                onLaterPages=lambda c, d: _draw_continuation_header(c, d, data),
+            )
+            return doc
+
+        doc = _build_roll(height)
+        if data.receipt is None:
+            #: PURCHASE documents (original invoice + adjusted statement) are
+            #: ONE continuous roll segment and their totals are the reason the
+            #: document is printed.  The measured height has only a few points
+            #: of slack, so an unusually long name or footer can leave the
+            #: totals below the page end — ReportLab then moves them to page 2
+            #: and the preview (which shows page 1) looks like it ends after
+            #: the last product.  Grow the page until the whole story fits.
+            for _attempt in range(5):
+                if doc.page <= 1:
+                    break
+                height = height * 1.6 + 30 * mm
+                buffer.seek(0)
+                buffer.truncate(0)
+                story = (
+                    purchase_statement.build_thermal_flowables(data)
+                    if data.statement is not None
+                    else invoice_80mm.build_flowables(data)
+                )
+                doc = _build_roll(height)
         return buffer.getvalue()
 
     # A return-adjusted purchase statement is its own document; the

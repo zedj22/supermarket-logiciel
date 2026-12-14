@@ -12,6 +12,16 @@ amount, net line total) → money summary (before and after returns) →
 quantity summary → return documents → note. Column order mirrors for
 ``locale=ar`` and every value is a pre-formatted display string from
 ``build_purchase_statement_document``. Zero business logic here.
+
+80mm layout: the SAME product block the redesigned purchase receipt prints
+(shared ``purchase_rows.purchase_items_table``) — bold name, then
+``qty × unit`` | unit price | line total on one value row and a hairline
+under each product.  This document has no barcode, ``أساسي`` or
+``بدون تأثير على المخزون`` label either.  The per-line return facts
+(returned quantity, remaining quantity, returned amount, net line total)
+are passed in as ``extra_rows``, so the return information is kept while
+the row keeps the purchase look.  The 80mm height is measured from the
+story with no maximum: a long statement stays on ONE continuous roll page.
 """
 
 from __future__ import annotations
@@ -20,10 +30,11 @@ from reportlab.lib.units import mm
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.platypus import Flowable, Paragraph, Spacer, Table, TableStyle
 
-from app.printing.document_data import DocumentData
+from app.printing.document_data import DocumentData, LineItem
 from app.printing.fonts import FONT_REGULAR
 from app.printing.labels import label
 from app.printing.styles import paragraph_style
+from app.printing.templates import purchase_rows
 from app.printing.text import shape_text
 
 CONTENT_WIDTH = 180 * mm
@@ -58,8 +69,9 @@ _HEADER_KEYS = (
 )
 
 # ── thermal geometry (80mm) ─────────────────────────────────────────────
-THERMAL_WIDTH = 72 * mm
-CELL_PAD = 2.0
+#: The real printable width (72mm minus reportlab's 6pt frame padding per
+#: side), shared with the purchase item rows so both blocks line up.
+THERMAL_WIDTH = purchase_rows.CONTENT_WIDTH
 _MONEY_SIZE = 8.0
 _MONEY_SIZE_MIN = 7.0
 
@@ -358,14 +370,66 @@ def build_flowables(data: DocumentData) -> list[Flowable]:
     return story
 
 
+def _has_return(line: LineItem) -> bool:
+    """TRUE when this line's figures were changed by a confirmed return."""
+    returned = (line.returned_qty or "0").strip()
+    amount = (line.returned_amount or "0").strip()
+    return returned not in ("", "0") or amount not in ("", "0", "0.00 DA")
+
+
+def _return_rows(
+    line: LineItem, *, rtl: bool, locale: str
+) -> list[list[Paragraph]]:
+    """Per-line return facts under the purchase value row (80mm).
+
+    Two compact rows keep every adjusted figure the document always printed:
+
+        Ret.: 2 · Rem.: 8                                   (quantities)
+        Ret. value: 200.00 DA · Net: 800.00 DA               (money)
+
+    Each row was measured to fit the printable width on one line in all
+    three languages (the longest is 143pt of 188pt usable at 7.5pt), so the
+    facts never turn into a wrapped, reordered bidi sentence.
+    """
+    if not _has_return(line):
+        return []
+    usable = purchase_rows.CONTENT_WIDTH - 2 * purchase_rows.PAD
+
+    def row(text: str) -> list[Paragraph]:
+        return [
+            purchase_rows.fit(
+                text,
+                usable,
+                purchase_rows.META_SIZE,
+                rtl,
+                align="right" if rtl else "left",
+                floor=purchase_rows.META_SIZE_MIN,
+            )
+        ]
+
+    return [
+        row(
+            f"{label('col_ret_qty_short', locale)}: {line.returned_qty or '0'}"
+            f" · {label('col_rem_qty_short', locale)}: "
+            f"{line.remaining_qty or line.qty}"
+        ),
+        row(
+            f"{label('col_ret_amount_short', locale)}: "
+            f"{line.returned_amount or '0'}"
+            f" · {label('col_net_line', locale)}: "
+            f"{line.net_total or line.line_total}"
+        ),
+    ]
+
+
 def build_thermal_flowables(data: DocumentData) -> list[Flowable]:
-    """80mm statement story — a block per line, never 10 squeezed columns."""
+    """80mm statement story: shared purchase rows → adjusted summaries."""
     rtl = data.rtl
     locale = data.meta.locale
     text_align = "right" if rtl else "left"
-    money_usable = THERMAL_WIDTH / 2 - 2 * CELL_PAD
-    #: Half-width cell usable width for the per-line figures below.
-    pair_usable = THERMAL_WIDTH / 2 - 2 * CELL_PAD
+    #: Money summary value column: 38% of the width, minus reportlab's
+    #: default 6pt cell padding on each side.
+    money_usable = THERMAL_WIDTH * 0.38 - 12.0
 
     story: list[Flowable] = []
     story.append(_p(data.store.name, 14, rtl, bold=True, align="center"))
@@ -398,69 +462,41 @@ def build_thermal_flowables(data: DocumentData) -> list[Flowable]:
     story.append(_p(label("stmt_note", locale), 7, rtl, align=text_align))
     story.append(Spacer(1, 2 * mm))
 
-    for line in data.lines:
-        name = line.name
-        if not line.affects_inventory:
-            name = f"{name} [{label('financial_only', locale)}]"
-        story.append(_p(name, 9, rtl, bold=True, align=text_align))
-        story.append(
-            _p(
-                f"{line.qty} × {line.unit_label} × {line.unit_price}",
-                8,
-                rtl,
-                align=text_align,
-            )
-        )
-        # Short header forms here: the full wording wrapped "DA" onto its
-        # own line inside the 36mm half-column (seen in French).
-        pair = Table(
-            [
-                [
-                    _p(f"{label('col_ret_qty_short', locale)}: {line.returned_qty or '0'}", 7.5, rtl),
-                    _p(f"{label('col_rem_qty_short', locale)}: {line.remaining_qty or line.qty}", 7.5, rtl, align="right" if not rtl else "left"),
-                ],
-                [
-                    _money_cell(
-                        f"{label('col_orig_total_short', locale)}: {line.line_total}",
-                        rtl,
-                        pair_usable,
-                    ),
-                    _money_cell(
-                        f"{label('col_net_line', locale)}: {line.net_total or line.line_total}",
-                        rtl,
-                        pair_usable,
-                    ),
-                ],
-            ],
-            colWidths=[THERMAL_WIDTH / 2, THERMAL_WIDTH / 2],
-        )
-        pair.setStyle(
-            TableStyle(
-                [
-                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                    ("TOPPADDING", (0, 0), (-1, -1), 0.5),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 0.5),
-                    ("LEFTPADDING", (0, 0), (-1, -1), CELL_PAD),
-                    ("RIGHTPADDING", (0, 0), (-1, -1), CELL_PAD),
-                ]
-            )
-        )
-        story.append(pair)
-        if (line.returned_amount or "0") not in ("", "0", "0.00 DA"):
-            story.append(
-                _p(
-                    f"{label('col_ret_amount', locale)}: {line.returned_amount}",
-                    7.5,
-                    rtl,
-                    align=text_align,
-                )
-            )
-        story.append(Spacer(1, 1.2 * mm))
+    #: The SAME product block as the redesigned purchase receipt.  The
+    #: per-line return facts ride along as extra rows so nothing financial
+    #: is lost, and no barcode / `أساسي` / stock-effect label is printed.
+    items = purchase_rows.purchase_items_table(
+        data,
+        extra_rows=lambda line: _return_rows(line, rtl=rtl, locale=locale),
+    )
+    if items is not None:
+        story.append(items)
+    story.append(Spacer(1, 1.5 * mm))
 
     st = data.statement
     if st is not None:
         story.append(Spacer(1, 1.5 * mm))
-        rows = [
+        rows: list[tuple[str, str]] = []
+        #: Purchase goods summary (same rows as the original receipt): the
+        #: line count always, the quantity total only when every line shares
+        #: one unit.  Then the money block below it.
+        count, qty_text = purchase_rows.line_stats(data)
+        rows.append((label("purchase_line_count", locale), str(count)))
+        if qty_text:
+            rows.append((label("purchase_total_qty", locale), qty_text))
+        totals = data.totals
+        #: Subtotal / invoice discount are added ONLY when they differ from
+        #: the figures already printed: a zero discount would repeat the
+        #: same amount twice on a narrow receipt.
+        if totals is not None and totals.subtotal and (
+            totals.subtotal != st.original_total
+        ):
+            rows.append((label("subtotal", locale), totals.subtotal))
+        if totals is not None and totals.invoice_discount:
+            rows.append(
+                (label("col_invoice_discount", locale), totals.invoice_discount)
+            )
+        rows += [
             (label("total", locale), st.original_total),
             (label("amount_paid", locale), st.paid),
             (label("stmt_returned_value", locale), st.returned_total),
@@ -487,6 +523,12 @@ def build_thermal_flowables(data: DocumentData) -> list[Flowable]:
             label_cell = _p(lab, 8, rtl, bold=bold)
             value_cell = _money_cell(val, rtl, money_usable, bold=bold)
             body.append([value_cell, label_cell] if rtl else [label_cell, value_cell])
+        #: The final payable after the returns is the figure the reader
+        #: checks: it gets the same 1pt black box the invoice total has.
+        box_row = next(
+            i for i, (lab, _val) in enumerate(rows)
+            if lab == label("stmt_net_remaining", locale)
+        )
         table = Table(body, colWidths=[THERMAL_WIDTH * 0.62, THERMAL_WIDTH * 0.38])
         table.setStyle(
             TableStyle(
@@ -494,6 +536,9 @@ def build_thermal_flowables(data: DocumentData) -> list[Flowable]:
                     ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
                     ("TOPPADDING", (0, 0), (-1, -1), 1.2),
                     ("BOTTOMPADDING", (0, 0), (-1, -1), 1.2),
+                    ("BOX", (0, box_row), (-1, box_row), 1.0, "black"),
+                    ("TOPPADDING", (0, box_row), (-1, box_row), 2.4),
+                    ("BOTTOMPADDING", (0, box_row), (-1, box_row), 2.4),
                 ]
             )
         )
@@ -523,25 +568,12 @@ def build_thermal_flowables(data: DocumentData) -> list[Flowable]:
 
 
 def estimate_height(data: DocumentData) -> float:
-    """Content-driven 80mm page height (min 140mm, max 400mm segment)."""
-    identity_mm = 4.0 * sum(
-        1 for value in (data.store.phone, data.store.address) if value
-    )
-    header_mm = 52.0 + identity_mm
-    footer_mm = 30.0 + (4.0 if data.store.footer else 0.0)
-    rows_mm = 0.0
-    for line in data.lines:
-        # name (may wrap) + quantity row + returned/remaining row +
-        # original/net row + spacing. The old 19mm estimate pushed the last
-        # footer line onto a nearly empty second page.
-        rows_mm += 24.0
-        if not line.affects_inventory:
-            rows_mm += 4.4
-        if (line.returned_amount or "0") not in ("", "0", "0.00 DA"):
-            rows_mm += 4.4
-    summary_mm = 5.0 * 11
-    returns_mm = 0.0
-    if data.statement is not None:
-        returns_mm = 6.0 + 9.0 * len(data.statement.returns)
-    total = header_mm + rows_mm + summary_mm + returns_mm + footer_mm
-    return max(140.0, min(400.0, total)) * mm
+    """One continuous roll segment, measured from the actual 80mm story.
+
+    The old fixed budget (~24mm per line, capped at 400mm) is what split a
+    long adjusted statement into several page-sized sections with a
+    repeated header.  The height is now measured from every flowable at the
+    printable width and has NO maximum, so all products stay on one page in
+    their original order and the totals always follow the last product.
+    """
+    return purchase_rows.measured_height(build_thermal_flowables(data))

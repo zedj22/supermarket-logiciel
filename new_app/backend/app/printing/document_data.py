@@ -275,6 +275,12 @@ class DocumentData:
     #: `build_purchase_statement_document` only. Its presence routes the
     #: document to the statement templates, exactly like `receipt`.
     statement: PurchaseStatement | None = None
+    #: Internal PURCHASE invoice — set by `build_purchase_document` only.
+    #: `invoice_80mm` reads it to print the redesigned thermal purchase item
+    #: block (bold name, `qty × unit`, unit price, line total, nothing else).
+    #: The A4 purchase invoice ignores it, so the two paper sizes keep their
+    #: own layouts and no other 80mm document changes.
+    purchase_invoice: bool = False
 
     @property
     def rtl(self) -> bool:
@@ -676,6 +682,7 @@ def build_purchase_document(
         totals=totals,
         payments=[],
         meta=_meta(locale, purchase.note, generated_at),
+        purchase_invoice=True,
     )
 
 

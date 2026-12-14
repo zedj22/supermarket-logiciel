@@ -24,6 +24,15 @@ COL_WIDTHS = [6 * mm, 52 * mm, 24 * mm, 16 * mm, 14 * mm, 24 * mm, 20 * mm, 24 *
 #: Customer sale invoice (§15.7 A1) — no SKU column.  The 24mm it used to
 #: occupy is redistributed so the row still spans the full 180mm body.
 CUSTOMER_COL_WIDTHS = [6 * mm, 68 * mm, 18 * mm, 16 * mm, 24 * mm, 22 * mm, 26 * mm]
+#: PURCHASE invoice only: the `#` column was 6mm, i.e. 11pt of usable width
+#: after the 3pt cell padding.  `10` at 9.5pt is ~11.2pt wide, so ReportLab
+#: split it into `1` and `0` on two lines — a number "0" appeared under the
+#: previous row.  10mm keeps three digits (`999` = 15.9pt) on one line with
+#: room to spare; the product name gives the 4mm back, so the row still
+#: spans the 180mm body.  A4 sale/return invoices keep their old widths.
+PURCHASE_COL_WIDTHS = [
+    10 * mm, 48 * mm, 24 * mm, 16 * mm, 14 * mm, 24 * mm, 20 * mm, 24 * mm,
+]
 HAIRLINE = 0.6
 
 _ITEM_HEADERS = ("#", "col_product", "col_sku", "col_unit", "col_qty",
@@ -94,7 +103,10 @@ def _items_table(data: DocumentData) -> Flowable | None:
             body.append([_p("   ".join(meta_bits), 8, rtl)])
             row_spans.append(row_index)
 
-    col_widths = COL_WIDTHS if include_sku else CUSTOMER_COL_WIDTHS
+    if data.purchase_invoice:
+        col_widths = PURCHASE_COL_WIDTHS
+    else:
+        col_widths = COL_WIDTHS if include_sku else CUSTOMER_COL_WIDTHS
     widths = col_widths if not rtl else list(reversed(col_widths))
     table = Table(body, colWidths=widths, repeatRows=1)
     spans = [

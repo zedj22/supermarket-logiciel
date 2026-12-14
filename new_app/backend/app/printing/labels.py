@@ -488,6 +488,19 @@ LABELS: dict[str, tuple[str, str, str]] = {
     ) * 3,
     "receipt_articles": ("مقالات", "Articles", "Articles"),
     "receipt_units_pcs": ("قطعة", "pièces", "pcs"),
+    # ---- 80mm purchase receipt summary (invoice + adjusted statement) ----
+    # Only these two documents print them; every other template ignores
+    # the keys, so their output is unchanged.
+    "purchase_line_count": (
+        "عدد المنتجات",
+        "Nombre de produits",
+        "Product lines",
+    ),
+    "purchase_total_qty": (
+        "إجمالي الكمية",
+        "Quantité totale",
+        "Total quantity",
+    ),
     "receipt_received": ("المستلم", "Reçu", "Received"),
     "receipt_cashier_by": (
         "تم التحصيل بواسطة",
