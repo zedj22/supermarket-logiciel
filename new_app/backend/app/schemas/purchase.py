@@ -126,6 +126,12 @@ class PurchaseUpdateRequest(StrictBaseModel):
     registers_payable: bool | None = None
     note: str | None = Field(default=None, max_length=2000)
     device_id: str | None = Field(default=None, max_length=100)
+    # Optional optimistic concurrency guard (the purchase row carries the
+    # DocumentModel `version` column). When supplied and it no longer
+    # matches the stored draft version, the update is rejected with 409
+    # PURCHASE_VERSION_CONFLICT instead of silently overwriting a newer
+    # edit from another window/user.
+    expected_version: int | None = Field(default=None, ge=1)
 
 
 class PurchaseReturnLineRequest(StrictBaseModel):
@@ -228,6 +234,15 @@ class PurchaseLineResponse(StrictBaseModel):
     net_line_total: Decimal = Decimal("0")
     #: Derived purchase subtotal for this line (stored line_total).
     original_line_total: Decimal = Decimal("0")
+    # ── Expected resale benefit (canonical domain calculation) ──────────
+    #: Base-unit selling price used for the line (snapshot or catalog).
+    expected_selling_price: Decimal | None = None
+    #: Expected benefit for the ORIGINAL purchased quantity (after the
+    #: proportional share of the document discount). None = ineligible
+    #: line (no usable selling price).
+    expected_benefit: Decimal | None = None
+    #: Expected benefit for the REMAINING quantity after confirmed returns.
+    remaining_expected_benefit: Decimal | None = None
 
 
 class PurchaseResponse(StrictBaseModel):
@@ -283,6 +298,29 @@ class PurchaseResponse(StrictBaseModel):
     net_remaining: Decimal = Decimal("0")
     returns: list[PurchaseReturnResponse] = Field(default_factory=list)
     idempotent_replay: bool = False
+    #: DocumentModel optimistic-concurrency version (incremented on every
+    #: draft update / receipt). Clients send it back as `expected_version`.
+    version: int = 1
+    # ── Expected resale benefit (canonical domain calculation) ──────────
+    #: Expected benefit on the original purchased quantities. None when no
+    #: line is evaluable (missing selling prices) — never 0 as a stand-in.
+    expected_benefit_total: Decimal | None = None
+    #: Net purchase cost basis of the eligible lines (discount allocated).
+    expected_benefit_cost: Decimal | None = None
+    #: Markup on cost (app-wide convention): total / cost * 100.
+    expected_benefit_percent: Decimal | None = None
+    #: Gross margin on expected revenue: total / revenue * 100.
+    expected_benefit_gross_margin_percent: Decimal | None = None
+    expected_benefit_eligible_lines: int = 0
+    expected_benefit_excluded_lines: int = 0
+    #: Expected benefit on the REMAINING quantity after purchase returns
+    #: (adjusted statement). Returned products are never part of it.
+    remaining_expected_benefit_total: Decimal | None = None
+    remaining_expected_benefit_cost: Decimal | None = None
+    remaining_expected_benefit_percent: Decimal | None = None
+    remaining_expected_benefit_gross_margin_percent: Decimal | None = None
+    remaining_expected_benefit_eligible_lines: int = 0
+    remaining_expected_benefit_excluded_lines: int = 0
 
 
 class PurchaseListResponse(StrictBaseModel):

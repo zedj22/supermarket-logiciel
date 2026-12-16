@@ -81,6 +81,7 @@ import '../../core/responsive/responsive.dart';
 import '../../core/strings.dart';
 import '../../core/toast/app_toast.dart';
 import '../../l10n/locale_provider.dart';
+import '../auth/auth_provider.dart';
 import '../products/models.dart';
 import '../products/product_form_dialog.dart';
 import '../suppliers/supplier_form_dialog.dart';
@@ -97,6 +98,13 @@ import 'purchases_providers.dart';
 /// a REAL value (an empty shelf), so it renders as `0` rather than an
 /// empty field: the operator sees what autofill used, and the existing
 /// `qty > 0` validation still refuses to post it.
+String _shortDraftDate(DateTime? value) {
+  if (value == null) return '';
+  final m = value.month.toString().padLeft(2, '0');
+  final d = value.day.toString().padLeft(2, '0');
+  return '${value.year}-$m-$d';
+}
+
 String stockQuantityText(String raw) {
   final milli = qtyToMilli(raw.trim());
   if (milli == null) return formatMoneyPlain(raw);
@@ -125,10 +133,13 @@ String formatProfitPercent(double percent) {
   return '$sign$digits%';
 }
 
-Future<void> showBulkPurchaseDialog(BuildContext context) {
+Future<void> showBulkPurchaseDialog(
+  BuildContext context, {
+  PurchaseModel? draft,
+}) {
   return showDialog<void>(
     context: context,
-    builder: (_) => const BulkPurchaseDialog(),
+    builder: (_) => BulkPurchaseDialog(draft: draft),
   );
 }
 
@@ -139,6 +150,13 @@ class _BulkLine {
   final TextEditingController unitCost;
   final TextEditingController sellingPrice;
 
+  /// Restored from a persisted draft line: variant the line targets (if
+  /// any) and the purchase unit selection (id, snapshot name, multiplier).
+  final String? variantId;
+  String? purchaseUnitId;
+  String? purchaseUnitName;
+  String? unitMultiplier;
+
   /// Independent per-line stock switch (default: ON — a staged product
   /// reaches stock unless the operator opts it out).
   bool addsStock = true;
@@ -148,6 +166,10 @@ class _BulkLine {
     required this.quantity,
     required this.unitCost,
     required this.sellingPrice,
+    this.variantId,
+    this.purchaseUnitId,
+    this.purchaseUnitName,
+    this.unitMultiplier,
   });
 
   /// Prefills from the PRODUCT'S OWN values — never from another
@@ -171,6 +193,36 @@ class _BulkLine {
     );
   }
 
+  /// Restores a staged line from a persisted draft: every stored value is
+  /// kept verbatim (quantity in document units, cost per document unit,
+  /// selling-price snapshot, unit/variant selection and stock switch).
+  /// Missing snapshot values stay empty (never invented).
+  factory _BulkLine.fromDraftLine(PurchaseLineModel line) {
+    final product = ProductModel(
+      id: line.productId,
+      name: line.productName,
+      barcode: line.productBarcode,
+      sku: line.productSku,
+      unit: line.productUnit,
+    );
+    final staged = _BulkLine(
+      product: product,
+      quantity: TextEditingController(text: stockQuantityText(line.quantity)),
+      unitCost: TextEditingController(text: formatMoneyPlain(line.unitCost)),
+      sellingPrice: TextEditingController(
+        text: line.sellingPrice == null
+            ? ''
+            : formatMoneyPlain(line.sellingPrice!),
+      ),
+      variantId: line.variantId,
+      purchaseUnitId: line.purchaseUnitId,
+      purchaseUnitName: line.purchaseUnitName,
+      unitMultiplier: line.unitMultiplier,
+    );
+    staged.addsStock = line.affectsInventory;
+    return staged;
+  }
+
   /// Display-only line total (quantity × unit cost), integer milli math.
   int get lineTotalMilli {
     final q = qtyToMilli(quantity.text.trim());
@@ -187,17 +239,32 @@ class _BulkLine {
   /// Parsed selling price, or null while the field is empty.
   int? get priceMilli => moneyToMilli(sellingPrice.text.trim());
 
-  /// Profit per unit (selling − cost) in milli, or null when either figure
-  /// is missing.
+  /// Base-unit cost in milli: a package line's `unitCost` is per document
+  /// unit, so the per-base-unit comparison divides by the multiplier.
+  int? get baseCostMilli => baseUnitCostMilli(costMilli, unitMultiplier);
+
+  /// Profit per BASE unit (selling − base cost) in milli, or null when
+  /// either figure is missing.
   int? get profitMilli {
-    final cost = costMilli;
+    final cost = baseCostMilli;
     final price = priceMilli;
     if (cost == null || price == null) return null;
     return price - cost;
   }
 
-  /// Quantity this line would add to stock, in the product's base unit.
-  int get baseQtyMilli => qtyToMilli(quantity.text.trim()) ?? 0;
+  /// Quantity this line would add to stock, in the product's base unit
+  /// (document quantity × purchase-unit multiplier when one is selected).
+  int get baseQtyMilli {
+    final raw = quantity.text.trim();
+    final q = qtyToMilli(raw);
+    if (q == null) return 0;
+    final multiplier = unitMultiplier;
+    if (purchaseUnitId == null &&
+        (multiplier == null || multiplier.trim().isEmpty)) {
+      return q;
+    }
+    return baseQtyEquivalentMilli(raw, multiplier) ?? q;
+  }
 
   void dispose() {
     quantity.dispose();
@@ -206,11 +273,16 @@ class _BulkLine {
   }
 
   /// One `POST /purchases` line — the same payload shape the single-line
-  /// editor produces, plus the stock switch when it is turned off.
+  /// editor produces, plus the stock switch when it is turned off and the
+  /// restored variant / purchase-unit selections.
   Map<String, dynamic> toPayload() {
     return DraftLine(
       productId: product.id,
       productName: product.name,
+      variantId: variantId,
+      purchaseUnitId: purchaseUnitId,
+      purchaseUnitName: purchaseUnitName,
+      multiplier: unitMultiplier,
       quantity: quantity.text.trim(),
       unitCost: unitCost.text.trim(),
       sellingPrice: sellingPrice.text.trim().isEmpty
@@ -222,7 +294,14 @@ class _BulkLine {
 }
 
 class BulkPurchaseDialog extends ConsumerStatefulWidget {
-  const BulkPurchaseDialog({super.key});
+  const BulkPurchaseDialog({super.key, this.draft});
+
+  /// Existing draft opened for editing. Null = the normal new-purchase
+  /// window. When set, saving updates THIS record (`PUT /purchases/{id}`),
+  /// never creating a second draft.
+  final PurchaseModel? draft;
+
+  bool get isEditingDraft => draft != null;
 
   @override
   ConsumerState<BulkPurchaseDialog> createState() => _BulkPurchaseDialogState();
@@ -231,6 +310,7 @@ class BulkPurchaseDialog extends ConsumerStatefulWidget {
 class _BulkPurchaseDialogState extends ConsumerState<BulkPurchaseDialog> {
   final List<_BulkLine> _lines = [];
   final TextEditingController _note = TextEditingController();
+  final TextEditingController _discount = TextEditingController();
 
   /// Optional amount paid to the supplier, as typed (`''` = not paid yet).
   /// Empty is NEVER read as a full payment: it means "unpaid".
@@ -261,6 +341,11 @@ class _BulkPurchaseDialogState extends ConsumerState<BulkPurchaseDialog> {
   bool _addingSupplier = false;
 
   late final String _clientRequestId;
+
+  /// Version this editor sends as `expected_version`. It advances after our
+  /// own successful PUT so a retry after a failed receive is not rejected as
+  /// a stale edit.
+  int _expectedVersion = 1;
   bool _saving = false;
   String? _error;
   String? _errorDetail;
@@ -270,6 +355,29 @@ class _BulkPurchaseDialogState extends ConsumerState<BulkPurchaseDialog> {
     super.initState();
     _clientRequestId =
         '${DateTime.now().microsecondsSinceEpoch}-${identityHashCode(this)}';
+    final draft = widget.draft;
+    if (draft != null) {
+      // Restore every persisted draft field in the SAME creation window.
+      _expectedVersion = draft.version;
+      _supplierId = draft.supplierId;
+      _supplierName = draft.supplierName ?? draft.supplierId;
+      _note.text = draft.note ?? '';
+      final paidMilli = moneyToMilli(draft.paid);
+      _paid.text = (paidMilli == null || paidMilli == 0)
+          ? ''
+          : formatMoneyPlain(draft.paid);
+      final discountMilli = moneyToMilli(draft.discount);
+      _discount.text = (discountMilli == null || discountMilli == 0)
+          ? ''
+          : formatMoneyPlain(draft.discount);
+      _registersPayable = draft.registersPayable;
+      for (final line in draft.lines) {
+        _lines.add(_BulkLine.fromDraftLine(line));
+      }
+      _stockIntent = _lines.isEmpty
+          ? true
+          : _lines.every((line) => line.addsStock);
+    }
   }
 
   @override
@@ -278,19 +386,33 @@ class _BulkPurchaseDialogState extends ConsumerState<BulkPurchaseDialog> {
       line.dispose();
     }
     _note.dispose();
+    _discount.dispose();
     _paid.dispose();
     super.dispose();
   }
 
   // ── Document totals (display only) ───────────────────────────────────
 
-  int get _invoiceTotalMilli {
+  int get _subtotalMilli {
     var sum = 0;
     for (final line in _lines) {
       sum += line.lineTotalMilli;
     }
     return sum;
   }
+
+  /// Parsed invoice discount, or null while empty/unparsable.
+  int? get _discountMilli {
+    final raw = _discount.text.trim();
+    if (raw.isEmpty) return null;
+    return moneyToMilli(raw);
+  }
+
+  int get _discountEffectiveMilli => _discountMilli ?? 0;
+
+  /// Document total after the invoice discount (never negative).
+  int get _invoiceTotalMilli =>
+      math.max(0, _subtotalMilli - _discountEffectiveMilli);
 
   /// Parsed payment amount, or null when the field is empty/unparsable.
   int? get _paidMilli {
@@ -360,6 +482,23 @@ class _BulkPurchaseDialogState extends ConsumerState<BulkPurchaseDialog> {
       final price = line.sellingPrice.text.trim();
       if (price.isNotEmpty && moneyToMilli(price) == null) {
         errors['line-$i-price'] = AppStrings.t('invalid_amount', loc);
+      }
+      // Purchase-unit (package) lines require a whole document quantity —
+      // the same rule the backend enforces for package lines.
+      if (line.purchaseUnitId != null &&
+          qty != null &&
+          qty > 0 &&
+          !isWholeQty(line.quantity.text.trim())) {
+        errors['line-$i-qty'] = AppStrings.t('purchase_line_invalid', loc);
+      }
+    }
+    final discount = _discount.text.trim();
+    if (discount.isNotEmpty) {
+      final discountMilli = moneyToMilli(discount);
+      if (discountMilli == null) {
+        errors['discount'] = AppStrings.t('invalid_amount', loc);
+      } else if (discountMilli > _subtotalMilli) {
+        errors['discount'] = AppStrings.t('discount_exceeds_subtotal', loc);
       }
     }
     // Payment is optional, but when entered it must be a valid non-negative
@@ -442,7 +581,7 @@ class _BulkPurchaseDialogState extends ConsumerState<BulkPurchaseDialog> {
     return {
       'supplier_id': _supplierId,
       'lines': [for (final line in _lines) line.toPayload()],
-      'discount': '0',
+      'discount': _discountMilli == null ? '0' : _discount.text.trim(),
       // Empty means "nothing paid yet" — the existing contract's unpaid
       // document (paid 0), never an invented full payment.
       'paid': _paidMilli == null ? '0' : _paid.text.trim(),
@@ -453,6 +592,99 @@ class _BulkPurchaseDialogState extends ConsumerState<BulkPurchaseDialog> {
       'receive': receive,
       'client_request_id': _clientRequestId,
     };
+  }
+
+  /// `PUT /purchases/{id}` body — updates the SAME draft record.
+  ///
+  /// Never sends `receive` / `client_request_id` (update-only contract).
+  /// `expected_version` carries the version the draft was opened at so a
+  /// newer edit from another window/user is rejected (409) instead of
+  /// silently overwritten. `note` is always sent (null clears it).
+  Map<String, dynamic> _updatePayload() {
+    final note = _note.text.trim();
+    return {
+      'supplier_id': _supplierId,
+      'lines': [for (final line in _lines) line.toPayload()],
+      'discount': _discountMilli == null ? '0' : _discount.text.trim(),
+      'paid': _paidMilli == null ? '0' : _paid.text.trim(),
+      'registers_payable': _registersPayable,
+      'note': note.isEmpty ? null : note,
+      'expected_version': _expectedVersion,
+    };
+  }
+
+  /// Lets the operator switch a restored/edited line between base unit and
+  /// the product's active purchase units (same endpoint as the single-line
+  /// editor). Changing the unit updates the document unit + multiplier;
+  /// quantity/cost stay as typed and are validated against the new unit.
+  Future<void> _pickLineUnit(_BulkLine line, String loc) async {
+    if (_saving) return;
+    List<PurchaseUnitModel> units = const [];
+    try {
+      final dio = ref.read(apiClientProvider).dio;
+      final response = await dio.get(
+        '/api/v1/products/${line.product.id}/purchase-units',
+        queryParameters: {'include_archived': false},
+      );
+      final data = response.data as Map<String, dynamic>? ?? const {};
+      units = (data['items'] as List<dynamic>? ?? const [])
+          .map((e) => PurchaseUnitModel.fromJson(e as Map<String, dynamic>))
+          .where((u) => !u.isArchived)
+          .toList();
+    } catch (_) {
+      units = const [];
+    }
+    if (!mounted) return;
+    // Keep the restored unit selectable even if it was archived server-side
+    // (the draft still references it and progress must not be lost).
+    if (line.purchaseUnitId != null &&
+        !units.any((u) => u.id == line.purchaseUnitId)) {
+      units = [
+        ...units,
+        PurchaseUnitModel(
+          id: line.purchaseUnitId!,
+          productId: line.product.id,
+          name: line.purchaseUnitName ?? line.purchaseUnitId!,
+          multiplier: line.unitMultiplier ?? '1',
+          isArchived: true,
+        ),
+      ];
+    }
+    final chosen = await showDialog<String?>(
+      context: context,
+      builder: (dialogContext) => SimpleDialog(
+        key: const Key('bulk-purchase-unit-picker'),
+        title: Text(AppStrings.t('purchase_unit', loc)),
+        children: [
+          SimpleDialogOption(
+            key: const Key('bulk-purchase-unit-base'),
+            onPressed: () => Navigator.pop(dialogContext, ''),
+            child: Text(AppStrings.t('base_unit', loc)),
+          ),
+          for (final unit in units)
+            SimpleDialogOption(
+              key: Key('bulk-purchase-unit-option-${unit.id}'),
+              onPressed: () => Navigator.pop(dialogContext, unit.id),
+              child: Text('${unit.name} ×${unit.multiplier}'),
+            ),
+        ],
+      ),
+    );
+    if (chosen == null || !mounted) return; // cancelled
+    setState(() {
+      if (chosen.isEmpty) {
+        line.purchaseUnitId = null;
+        line.purchaseUnitName = null;
+        line.unitMultiplier = null;
+      } else {
+        final unit = units.firstWhere((u) => u.id == chosen);
+        line.purchaseUnitId = unit.id;
+        line.purchaseUnitName = unit.name;
+        line.unitMultiplier = unit.multiplier;
+      }
+      _error = null;
+      _errorDetail = null;
+    });
   }
 
   // ── Selection ────────────────────────────────────────────────────────
@@ -683,9 +915,67 @@ class _BulkPurchaseDialogState extends ConsumerState<BulkPurchaseDialog> {
       _errorDetail = null;
     });
 
-    final (purchase, error) = await ref
-        .read(purchasesProvider.notifier)
-        .create(_payload(receive: receive));
+    final notifier = ref.read(purchasesProvider.notifier);
+    if (widget.isEditingDraft) {
+      final draft = widget.draft!;
+      // Same draft record: PUT /purchases/{id}. No stock, no ledger entry
+      // — the backend keeps every draft update side-effect free.
+      final updateError = await notifier.update(draft.id, _updatePayload());
+      if (!mounted) return;
+      if (updateError != null) {
+        setState(() {
+          _saving = false;
+          _error = updateError.message;
+          _errorDetail = updateError.detail;
+        });
+        AppToast.error(
+          context,
+          updateError.message,
+          detail: sanitizeErrorDetail(updateError.detail),
+        );
+        return;
+      }
+      // The server bumps the version once per successful draft PUT; keep
+      // the local guard in step for a retry if receive then fails.
+      _expectedVersion += 1;
+      if (receive) {
+        // Finalization goes through the existing receive endpoint: atomic,
+        // idempotent state guard, stock + payable posted exactly once.
+        final receiveError = await notifier.receive(draft.id);
+        if (!mounted) return;
+        if (receiveError != null) {
+          setState(() {
+            _saving = false;
+            _error = receiveError.message;
+            _errorDetail = receiveError.detail;
+          });
+          AppToast.error(
+            context,
+            receiveError.message,
+            detail: sanitizeErrorDetail(receiveError.detail),
+          );
+          return;
+        }
+      }
+      if (!context.mounted) return;
+      final rootContext = Navigator.of(context).context;
+      Navigator.pop(context);
+      showPurchaseSuccessToast(
+        rootContext,
+        message: AppStrings.t(
+          receive ? 'purchase_received' : 'purchase_draft_saved',
+          loc,
+        ),
+        invoiceNumber: draft.invoiceNumber,
+        loc: loc,
+        toastKey: const Key('bulk-purchase-success-toast'),
+        printActionKey: const Key('bulk-purchase-print-action'),
+        purchaseId: draft.id,
+      );
+      return;
+    }
+
+    final (purchase, error) = await notifier.create(_payload(receive: receive));
     if (!mounted) return;
     if (error != null) {
       setState(() {
@@ -741,7 +1031,10 @@ class _BulkPurchaseDialogState extends ConsumerState<BulkPurchaseDialog> {
     return AlertDialog(
       key: const Key('bulk-purchase-dialog'),
       title: Text(
-        AppStrings.t('bulk_purchase_title', loc),
+        AppStrings.t(
+          widget.isEditingDraft ? 'edit_purchase_draft' : 'bulk_purchase_title',
+          loc,
+        ),
         key: const Key('bulk-purchase-title'),
       ),
       content: DialogKeyboardScope(
@@ -755,6 +1048,32 @@ class _BulkPurchaseDialogState extends ConsumerState<BulkPurchaseDialog> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if (widget.isEditingDraft) ...[
+                Container(
+                  key: const Key('bulk-purchase-editing-draft'),
+                  margin: const EdgeInsets.only(bottom: 6),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.primaryContainer.withValues(
+                      alpha: 0.45,
+                    ),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    [
+                      AppStrings.t('bulk_purchase_editing_draft', loc),
+                      widget.draft!.invoiceNumber,
+                      _shortDraftDate(widget.draft!.purchaseDate),
+                    ].where((part) => part.isNotEmpty).join(' · '),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
               // Supplier: optional, exactly like the single-line editor.
               Row(
                 children: [
@@ -949,6 +1268,32 @@ class _BulkPurchaseDialogState extends ConsumerState<BulkPurchaseDialog> {
                       runSpacing: 4,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
+                        SizedBox(
+                          width: 150,
+                          child: TextField(
+                            key: const Key('bulk-purchase-discount'),
+                            controller: _discount,
+                            enabled: !_saving,
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
+                            inputFormatters: [
+                              FilteringTextInputFormatter.allow(
+                                RegExp(r'[0-9.]'),
+                              ),
+                              LengthLimitingTextInputFormatter(15),
+                            ],
+                            decoration: _fieldDecoration(
+                              theme,
+                              label: AppStrings.t('discount', loc),
+                              errorText: _fieldErrors['discount'],
+                              errorKey: const Key(
+                                'bulk-purchase-discount-error',
+                              ),
+                            ),
+                            onChanged: (_) => _onFieldChanged(),
+                          ),
+                        ),
                         SizedBox(
                           width: 230,
                           child: TextField(
@@ -1163,7 +1508,8 @@ class _BulkPurchaseDialogState extends ConsumerState<BulkPurchaseDialog> {
   /// visually distinct (border + tint + badge + hint), and every field
   /// belongs to this line only.
   Widget _buildLine(_BulkLine line, int index, String loc, ThemeData theme) {
-    final unit = AppStrings.unitLabel(line.product.unit, loc);
+    final unit =
+        line.purchaseUnitName ?? AppStrings.unitLabel(line.product.unit, loc);
     final sku = line.product.sku;
     final scheme = theme.colorScheme;
     return Container(
@@ -1264,7 +1610,19 @@ class _BulkPurchaseDialogState extends ConsumerState<BulkPurchaseDialog> {
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
+                  OutlinedButton.icon(
+                    key: Key('bulk-purchase-line-unit-$index'),
+                    onPressed: _saving ? null : () => _pickLineUnit(line, loc),
+                    icon: const Icon(Icons.straighten, size: 16),
+                    label: Text(
+                      line.purchaseUnitId == null
+                          ? AppStrings.t('base_unit', loc)
+                          : '${line.purchaseUnitName ?? ''}'
+                                ' ×${line.unitMultiplier ?? ''}',
+                    ),
+                  ),
                   SizedBox(
                     width: 140,
                     child: TextField(
@@ -1429,7 +1787,7 @@ class _ProfitBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final cost = line.costMilli;
+    final cost = baseUnitCostMilli(line.costMilli, line.unitMultiplier);
     final price = line.priceMilli;
     final available = cost != null && cost > 0 && price != null;
     final Color color;

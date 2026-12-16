@@ -67,6 +67,19 @@ class PurchaseLineModel {
   /// The stored original line total (never rewritten by returns).
   final String originalLineTotal;
 
+  /// Base-unit selling price used by the server's expected-benefit
+  /// calculation (line snapshot or effective catalog price).
+  final String? expectedSellingPrice;
+
+  /// Server-computed expected benefit for the ORIGINAL quantity of this
+  /// line (after its share of the invoice discount). Null = line excluded
+  /// (no usable selling price).
+  final String? expectedBenefit;
+
+  /// Server-computed expected benefit for the REMAINING quantity after
+  /// confirmed returns (returns statement only).
+  final String? remainingExpectedBenefit;
+
   const PurchaseLineModel({
     required this.id,
     required this.productId,
@@ -89,6 +102,9 @@ class PurchaseLineModel {
     this.returnedLineAmount = '0',
     this.netLineTotal = '0',
     this.originalLineTotal = '0',
+    this.expectedSellingPrice,
+    this.expectedBenefit,
+    this.remainingExpectedBenefit,
   });
 
   factory PurchaseLineModel.fromJson(Map<String, dynamic> json) {
@@ -117,6 +133,10 @@ class PurchaseLineModel {
       netLineTotal: '${json['net_line_total'] ?? json['line_total'] ?? 0}',
       originalLineTotal:
           '${json['original_line_total'] ?? json['line_total'] ?? 0}',
+      expectedSellingPrice: json['expected_selling_price']?.toString(),
+      expectedBenefit: json['expected_benefit']?.toString(),
+      remainingExpectedBenefit:
+          json['remaining_expected_benefit']?.toString(),
     );
   }
 }
@@ -286,6 +306,28 @@ class PurchaseModel {
   final List<PurchaseReturnModel> returns;
   final bool idempotentReplay;
 
+  /// Optimistic-concurrency version (incremented by every server-side
+  /// draft update / receipt). Sent back as `expected_version` on edit.
+  final int version;
+
+  /// True when the payload carries the server-computed benefit block
+  /// (older payloads omit the keys entirely; the UI then hides the block
+  /// instead of claiming the benefit is unavailable).
+  final bool expectedBenefitKnown;
+  final bool remainingExpectedBenefitKnown;
+  final String? expectedBenefitTotal;
+  final String? expectedBenefitCost;
+  final String? expectedBenefitPercent;
+  final String? expectedBenefitGrossMarginPercent;
+  final int expectedBenefitEligibleLines;
+  final int expectedBenefitExcludedLines;
+  final String? remainingExpectedBenefitTotal;
+  final String? remainingExpectedBenefitCost;
+  final String? remainingExpectedBenefitPercent;
+  final String? remainingExpectedBenefitGrossMarginPercent;
+  final int remainingExpectedBenefitEligibleLines;
+  final int remainingExpectedBenefitExcludedLines;
+
   const PurchaseModel({
     required this.id,
     required this.invoiceNumber,
@@ -317,6 +359,21 @@ class PurchaseModel {
     this.netRemaining = '0',
     this.returns = const [],
     this.idempotentReplay = false,
+    this.version = 1,
+    this.expectedBenefitKnown = false,
+    this.remainingExpectedBenefitKnown = false,
+    this.expectedBenefitTotal,
+    this.expectedBenefitCost,
+    this.expectedBenefitPercent,
+    this.expectedBenefitGrossMarginPercent,
+    this.expectedBenefitEligibleLines = 0,
+    this.expectedBenefitExcludedLines = 0,
+    this.remainingExpectedBenefitTotal,
+    this.remainingExpectedBenefitCost,
+    this.remainingExpectedBenefitPercent,
+    this.remainingExpectedBenefitGrossMarginPercent,
+    this.remainingExpectedBenefitEligibleLines = 0,
+    this.remainingExpectedBenefitExcludedLines = 0,
   });
 
   factory PurchaseModel.fromJson(Map<String, dynamic> json) {
@@ -365,8 +422,37 @@ class PurchaseModel {
           .map((e) => PurchaseReturnModel.fromJson(e as Map<String, dynamic>))
           .toList(),
       idempotentReplay: json['idempotent_replay'] as bool? ?? false,
+      version: json['version'] as int? ?? 1,
+      expectedBenefitKnown: json.containsKey('expected_benefit_total'),
+      remainingExpectedBenefitKnown: json.containsKey(
+        'remaining_expected_benefit_total',
+      ),
+      expectedBenefitTotal: json['expected_benefit_total']?.toString(),
+      expectedBenefitCost: json['expected_benefit_cost']?.toString(),
+      expectedBenefitPercent: json['expected_benefit_percent']?.toString(),
+      expectedBenefitGrossMarginPercent:
+          json['expected_benefit_gross_margin_percent']?.toString(),
+      expectedBenefitEligibleLines:
+          json['expected_benefit_eligible_lines'] as int? ?? 0,
+      expectedBenefitExcludedLines:
+          json['expected_benefit_excluded_lines'] as int? ?? 0,
+      remainingExpectedBenefitTotal:
+          json['remaining_expected_benefit_total']?.toString(),
+      remainingExpectedBenefitCost:
+          json['remaining_expected_benefit_cost']?.toString(),
+      remainingExpectedBenefitPercent:
+          json['remaining_expected_benefit_percent']?.toString(),
+      remainingExpectedBenefitGrossMarginPercent:
+          json['remaining_expected_benefit_gross_margin_percent']?.toString(),
+      remainingExpectedBenefitEligibleLines:
+          json['remaining_expected_benefit_eligible_lines'] as int? ?? 0,
+      remainingExpectedBenefitExcludedLines:
+          json['remaining_expected_benefit_excluded_lines'] as int? ?? 0,
     );
   }
+
+  bool get hasExpectedBenefit => expectedBenefitTotal != null;
+  bool get hasRemainingExpectedBenefit => remainingExpectedBenefitTotal != null;
 
   bool get hasReturns => returns.isNotEmpty;
 
@@ -398,6 +484,15 @@ class PurchaseModel {
   }
 
   String get overpayment => milliToMoney(overpaymentMilli);
+}
+
+/// Display-only percentage from a server decimal string (`50.00` → `50.00%`).
+/// Missing/non-numeric values show an em dash — never an invented 0%.
+String formatBenefitPercent(String? raw) {
+  if (raw == null || raw.trim().isEmpty) return '—';
+  final value = double.tryParse(raw.trim());
+  if (value == null) return '—';
+  return '${value.toStringAsFixed(2)}%';
 }
 
 /// Local draft line staged inside the purchase editor dialog.

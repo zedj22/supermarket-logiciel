@@ -40,6 +40,7 @@ from app.printing.text import (
     format_date,
     format_datetime,
     format_money,
+    format_percent,
     format_qty,
     format_receipt_stamp,
     format_time,
@@ -248,6 +249,24 @@ class PurchaseStatement:
 
 
 @dataclass
+class ExpectedBenefitBlock:
+    """Expected resale benefit block (purchase invoice / statement only).
+
+    Display strings only. ``total``/``percent`` are None when the benefit
+    is not calculable (no usable selling price); ``note`` then carries the
+    unavailable message. ``remaining=True`` marks the adjusted statement
+    block, which covers the remaining stock after returns only.
+    """
+
+    title: str
+    total: str | None
+    percent: str | None
+    note: str
+    unavailable: bool = False
+    remaining: bool = False
+
+
+@dataclass
 class MetaBlock:
     locale: str
     generated_at: str
@@ -281,6 +300,10 @@ class DocumentData:
     #: The A4 purchase invoice ignores it, so the two paper sizes keep their
     #: own layouts and no other 80mm document changes.
     purchase_invoice: bool = False
+    #: Expected resale benefit — purchase invoice / adjusted statement
+    #: only, and only when the print request includes it. None on every
+    #: other document and when the benefit block was disabled.
+    benefit: ExpectedBenefitBlock | None = None
 
     @property
     def rtl(self) -> bool:
@@ -598,12 +621,69 @@ def purchase_paid_status(paid: object, total: object) -> str:
     return "partial"
 
 
+def _benefit_block(
+    purchase: PurchaseResponse, locale: str, *, remaining: bool
+) -> ExpectedBenefitBlock | None:
+    """Build the display block from the server-computed benefit fields.
+
+    Missing fields (legacy payload / hand-built test schema) yield None so
+    documents that never carried a benefit stay byte-identical. A real
+    purchase with ineligible lines carries ``excluded_lines > 0`` and gets
+    an explicit unavailable note rather than a fake 0.
+    """
+    if remaining:
+        prefix = "remaining_expected_benefit"
+        title = label("remaining_expected_benefit_title", locale)
+        note_key = "remaining_expected_benefit_note"
+        total_key = "remaining_expected_benefit_total"
+        percent_key = "remaining_expected_benefit_percent"
+    else:
+        prefix = "expected_benefit"
+        title = label("expected_benefit_title", locale)
+        note_key = "expected_benefit_note"
+        total_key = "expected_benefit_total"
+        percent_key = "expected_benefit_percent"
+    total_raw = getattr(purchase, f"{prefix}_total", None)
+    percent_raw = getattr(purchase, f"{prefix}_percent", None)
+    excluded = int(getattr(purchase, f"{prefix}_excluded_lines", 0) or 0)
+    if total_raw is None and excluded == 0:
+        return None
+    excluded_note = (
+        " " + label("expected_benefit_excluded", locale).replace(
+            "{count}", str(excluded)
+        )
+        if excluded > 0
+        else ""
+    )
+    if total_raw is None:
+        return ExpectedBenefitBlock(
+            title=title,
+            total=None,
+            percent=None,
+            note=label("expected_benefit_unavailable", locale) + excluded_note,
+            unavailable=True,
+            remaining=remaining,
+        )
+    return ExpectedBenefitBlock(
+        title=title,
+        total=format_money(total_raw),
+        percent=(
+            format_percent(percent_raw) if percent_raw is not None else "—"
+        ),
+        note=label(note_key, locale) + excluded_note,
+        unavailable=False,
+        remaining=remaining,
+        # total_key/percent_key are resolved by the templates via labels.
+    )
+
+
 def build_purchase_document(
     purchase: PurchaseResponse,
     *,
     locale: str,
     names: DocumentNames | None = None,
     generated_at: datetime | None = None,
+    include_expected_benefit: bool = True,
 ) -> DocumentData:
     """Internal purchase invoice (A4 or 80mm).
 
@@ -683,6 +763,11 @@ def build_purchase_document(
         payments=[],
         meta=_meta(locale, purchase.note, generated_at),
         purchase_invoice=True,
+        benefit=(
+            _benefit_block(purchase, locale, remaining=False)
+            if include_expected_benefit
+            else None
+        ),
     )
 
 
@@ -692,6 +777,7 @@ def build_purchase_statement_document(
     locale: str,
     names: DocumentNames | None = None,
     generated_at: datetime | None = None,
+    include_expected_benefit: bool = True,
 ) -> DocumentData:
     """Return-adjusted purchase statement (A4 or 80mm).
 
@@ -820,6 +906,11 @@ def build_purchase_statement_document(
         payments=[],
         meta=_meta(locale, purchase.note, generated_at),
         statement=statement,
+        benefit=(
+            _benefit_block(purchase, locale, remaining=True)
+            if include_expected_benefit
+            else None
+        ),
     )
 
 

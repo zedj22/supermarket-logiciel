@@ -206,6 +206,7 @@ class PrintService(BaseService):
                         to_response(purchase),
                         locale=req.locale,
                         names=names,
+                        include_expected_benefit=req.show_expected_benefit,
                     )
                 ),
                 purchase.invoice_number,
@@ -235,6 +236,7 @@ class PrintService(BaseService):
                         detail,
                         locale=req.locale,
                         names=names,
+                        include_expected_benefit=req.show_expected_benefit,
                     )
                 ),
                 purchase.invoice_number,

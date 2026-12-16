@@ -14,7 +14,7 @@ import '../../l10n/locale_provider.dart';
 import '../auth/permission_helpers.dart';
 import '../pos/pos_toast.dart';
 import '../pos/print_flow.dart';
-import 'purchase_form_dialog.dart';
+import 'bulk_purchase_dialog.dart';
 import 'purchase_models.dart';
 import 'purchase_return_dialog.dart';
 import 'purchase_returns_history_dialog.dart';
@@ -71,7 +71,10 @@ class _PurchaseDetailDialogState extends ConsumerState<PurchaseDetailDialog> {
   }
 
   Future<void> _edit(PurchaseModel purchase) async {
-    await showPurchaseFormDialog(context, draft: purchase);
+    // Draft editing reopens the SAME purchase creation window used for a
+    // new purchase (`BulkPurchaseDialog`), in draft-edit mode: it restores
+    // every persisted field and updates THIS draft record in place.
+    await showBulkPurchaseDialog(context, draft: purchase);
     if (!mounted) return;
     await _reload();
   }
@@ -395,6 +398,42 @@ class _PurchaseDetailDialogState extends ConsumerState<PurchaseDetailDialog> {
                               ),
                           ],
                         ),
+                        if (purchase.expectedBenefitKnown) ...[
+                          const Divider(height: 8),
+                          _ExpectedBenefitSummary(
+                            keyPrefix: 'purchase-detail-expected-benefit',
+                            titleKey: 'expected_benefit_title',
+                            percentLabelKey: 'expected_benefit_percent',
+                            totalLabelKey: 'expected_benefit_total',
+                            total: purchase.expectedBenefitTotal,
+                            percent: purchase.expectedBenefitPercent,
+                            noteKey: 'expected_benefit_note',
+                            excludedLines: purchase.expectedBenefitExcludedLines,
+                            unavailableText: AppStrings.t(
+                              'expected_benefit_unavailable',
+                              loc,
+                            ),
+                          ),
+                          if (purchase.hasReturns &&
+                              purchase.remainingExpectedBenefitKnown)
+                            _ExpectedBenefitSummary(
+                              keyPrefix:
+                                  'purchase-detail-remaining-expected-benefit',
+                              titleKey: 'remaining_expected_benefit_title',
+                              percentLabelKey:
+                                  'remaining_expected_benefit_percent',
+                              totalLabelKey: 'remaining_expected_benefit_total',
+                              total: purchase.remainingExpectedBenefitTotal,
+                              percent: purchase.remainingExpectedBenefitPercent,
+                              noteKey: 'remaining_expected_benefit_note',
+                              excludedLines:
+                                  purchase.remainingExpectedBenefitExcludedLines,
+                              unavailableText: AppStrings.t(
+                                'expected_benefit_unavailable',
+                                loc,
+                              ),
+                            ),
+                        ],
                         if (purchase.hasReturns) ...[
                           const Divider(height: 8),
                           // No separate heading row: every figure below is
@@ -690,6 +729,95 @@ class _PurchaseDetailDialogState extends ConsumerState<PurchaseDetailDialog> {
             label: Text(AppStrings.t('cancel_purchase', loc)),
           ),
       ],
+    );
+  }
+}
+
+/// Expected resale benefit block on the purchase detail card.
+///
+/// Values are SERVER-computed (one canonical domain calculation shared
+/// with the PDFs); this widget only formats them. Returns-only rows show
+/// the remaining-stock figures separately, cut down to the non-returned
+/// quantity — returned products are never counted there.
+class _ExpectedBenefitSummary extends StatelessWidget {
+  final String keyPrefix;
+  final String titleKey;
+  final String percentLabelKey;
+  final String totalLabelKey;
+  final String? total;
+  final String? percent;
+  final String noteKey;
+  final int excludedLines;
+  final String unavailableText;
+
+  const _ExpectedBenefitSummary({
+    required this.keyPrefix,
+    required this.titleKey,
+    required this.percentLabelKey,
+    required this.totalLabelKey,
+    required this.total,
+    required this.percent,
+    required this.noteKey,
+    required this.excludedLines,
+    required this.unavailableText,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final loc = Localizations.localeOf(context).languageCode;
+    final theme = Theme.of(context);
+    final hasValue = total != null;
+    return Padding(
+      key: Key('$keyPrefix-summary'),
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            AppStrings.t(titleKey, loc),
+            key: Key('$keyPrefix-title'),
+            style: theme.textTheme.bodySmall?.copyWith(
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          if (hasValue)
+            Wrap(
+              children: [
+                _DetailTotal(
+                  labelKey: percentLabelKey,
+                  value: formatBenefitPercent(percent),
+                  testKey: '$keyPrefix-percent',
+                  fixedWidth: 170,
+                ),
+                _DetailTotal(
+                  labelKey: totalLabelKey,
+                  value: formatMoney(total!),
+                  testKey: '$keyPrefix-total',
+                  emphasized: true,
+                  fixedWidth: 190,
+                ),
+              ],
+            )
+          else
+            Text(
+              excludedLines > 0
+                  ? '$unavailableText ($excludedLines)'
+                  : unavailableText,
+              key: Key('$keyPrefix-unavailable'),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.error,
+              ),
+            ),
+          Text(
+            AppStrings.t(noteKey, loc),
+            key: Key('$keyPrefix-note'),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.hintColor,
+              fontStyle: FontStyle.italic,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

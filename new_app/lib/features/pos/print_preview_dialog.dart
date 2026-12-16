@@ -142,6 +142,16 @@ class _PrintPreviewDialogState extends ConsumerState<PrintPreviewDialog> {
   bool _saving = false;
   int _requestId = 0;
 
+  /// Expected-benefit print option (purchase invoice / adjusted statement
+  /// only). Default ON; changes are for the CURRENT print operation only
+  /// and never touch stored purchase data. The preview is re-fetched on
+  /// toggle so the previewed PDF bytes always match the printed output.
+  bool _showExpectedBenefit = true;
+
+  bool get _supportsExpectedBenefit =>
+      widget.documentType == 'purchase' ||
+      widget.documentType == 'purchase_statement';
+
   @override
   void initState() {
     super.initState();
@@ -183,6 +193,9 @@ class _PrintPreviewDialogState extends ConsumerState<PrintPreviewDialog> {
               paper: paper,
               locale: documentLocale,
               deviceId: widget.deviceId,
+              showExpectedBenefit: _supportsExpectedBenefit
+                  ? _showExpectedBenefit
+                  : null,
             );
       if (!mounted || requestId != _requestId) return;
       setState(() {
@@ -284,6 +297,27 @@ class _PrintPreviewDialogState extends ConsumerState<PrintPreviewDialog> {
                   if (next != _paper) _fetch(next);
                 },
               ),
+            if (_supportsExpectedBenefit)
+              CheckboxListTile(
+                key: const Key('print-show-expected-benefit'),
+                value: _showExpectedBenefit,
+                dense: true,
+                visualDensity: VisualDensity.compact,
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                title: Text(
+                  AppStrings.t('show_expected_benefit', loc),
+                  style: theme.textTheme.bodyMedium,
+                ),
+                onChanged: _loading
+                    ? null
+                    : (value) {
+                        final next = value ?? false;
+                        if (next == _showExpectedBenefit) return;
+                        setState(() => _showExpectedBenefit = next);
+                        _fetch(_paper);
+                      },
+              ),
             const SizedBox(height: 8),
             Expanded(
               child: _loading
@@ -337,7 +371,7 @@ class _PrintPreviewDialogState extends ConsumerState<PrintPreviewDialog> {
         ),
         TextButton(
           key: const Key('print-save-pdf'),
-          onPressed: (doc == null || _saving) ? null : _savePdf,
+          onPressed: (doc == null || _loading || _saving) ? null : _savePdf,
           child: Text(AppStrings.t('save_pdf', loc)),
         ),
         ElevatedButton(

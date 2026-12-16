@@ -161,6 +161,14 @@ def _totals_table(
         if qty_text:
             goods.append((label("purchase_total_qty", locale), qty_text))
         pairs = goods + pairs
+    # Expected resale benefit rows (purchase invoice / statement only, and
+    # only when the print option is enabled). Appended AFTER the total row
+    # so the ruled total box stays on the document total.
+    benefit = data.benefit
+    if benefit is not None and benefit.total is not None:
+        if benefit.percent:
+            pairs.append((label("expected_benefit_percent", locale), benefit.percent))
+        pairs.append((label("expected_benefit_total", locale), benefit.total))
     total_index = next(i for i, (lab, _) in enumerate(pairs) if lab == label("total", locale))
 
     body: list[list[Paragraph]] = []
@@ -379,6 +387,11 @@ def build_flowables(data: DocumentData) -> list[Flowable]:
         totals = _totals_table(data)
     if totals is not None:
         story.append(totals)
+
+    if data.benefit is not None:
+        story.append(Spacer(1, 1.0 * mm))
+        story.append(_p(data.benefit.title, 7.5, rtl, bold=True))
+        story.append(_p(data.benefit.note, 7.0, rtl))
 
     if data.meta.note:
         story.append(Spacer(1, 1.5 * mm))

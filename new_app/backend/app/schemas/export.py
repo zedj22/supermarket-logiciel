@@ -80,6 +80,10 @@ class PrintRequest(StrictBaseModel):
     paper: Literal["80mm", "A4"] = "80mm"
     locale: ExportLocale = "ar"
     device_id: str | None = Field(default=None, max_length=100)
+    #: Purchase documents only: include the expected resale benefit block
+    #: (Total expected benefit + Benefit %). Default ON; sale/return
+    #: documents ignore it. Never alters stored purchase data.
+    show_expected_benefit: bool = True
 
 
 class LabelItem(StrictBaseModel):

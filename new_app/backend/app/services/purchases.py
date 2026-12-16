@@ -33,6 +33,11 @@ from app.core.exceptions import (
     NotFoundError,
     ValidationError,
 )
+from app.domain.purchase_benefit import (
+    BenefitLineInput,
+    BenefitResult,
+    compute_expected_benefit,
+)
 from app.domain.unit_conversions import QTY_QUANTUM, to_decimal
 from app.domain.valuation import quantize_money
 from app.models.audit import AuditLog
@@ -354,6 +359,21 @@ class PurchaseService(BaseService):
         with self.transaction():
             purchase = self._lock(purchase_id)
             self._require_editable(purchase)
+            if (
+                request.expected_version is not None
+                and int(purchase.version or 1) != request.expected_version
+            ):
+                raise ConflictError(
+                    message=(
+                        "Purchase draft was modified by another user"
+                    ),
+                    code="PURCHASE_VERSION_CONFLICT",
+                    details={
+                        "purchase_id": str(purchase.id),
+                        "expected_version": request.expected_version,
+                        "current_version": int(purchase.version or 1),
+                    },
+                )
 
             if "supplier_id" in updates:
                 next_supplier_id = updates["supplier_id"]
@@ -419,6 +439,9 @@ class PurchaseService(BaseService):
                 purchase.note = request.note
             if "device_id" in updates:
                 purchase.device_id = request.device_id
+            # Optimistic concurrency: every successful draft update bumps
+            # the DocumentModel version so a stale editor's PUT is rejected.
+            purchase.version = int(purchase.version or 1) + 1
 
             self._audit(
                 AuditAction.UPDATE,
@@ -603,6 +626,9 @@ class PurchaseService(BaseService):
 
         purchase.status = PurchaseStatus.RECEIVED.value
         purchase.received_at = datetime.now(timezone.utc)
+        # Bump the version on receipt too: a stale editor can no longer
+        # pass the optimistic guard (the status guard also rejects it).
+        purchase.version = int(purchase.version or 1) + 1
         # Catalog selling prices ride the SAME transaction as the receipt:
         # a failed posting rolls the price back with the stock, and a draft
         # (which never reaches this method) leaves the catalog untouched.
@@ -1224,6 +1250,54 @@ def to_response(
     original_qty_total = Decimal("0")
     returned_qty_total = Decimal("0")
     remaining_qty_total = Decimal("0")
+
+    # Expected resale benefit — ONE canonical domain calculation. Selling
+    # price resolution: the line snapshot wins; otherwise the effective
+    # base catalog price (variant price when set, else product price). A
+    # missing / zero catalog price is never invented: the line is excluded.
+    benefit_inputs: list[BenefitLineInput] = []
+    for ln in purchase.lines:
+        returned_qty = to_decimal(
+            returned_quantities.get(ln.id, Decimal("0"))
+        ).quantize(QTY_QUANTUM)
+        product = getattr(ln, "product", None)
+        variant = getattr(ln, "variant", None)
+        catalog_price: Decimal | None = None
+        evaluable = product is not None
+        if product is not None:
+            if variant is not None and variant.price is not None:
+                catalog_price = to_decimal(variant.price)
+            elif product.price is not None:
+                catalog_price = to_decimal(product.price)
+        benefit_inputs.append(
+            BenefitLineInput(
+                line_id=ln.id,
+                quantity=to_decimal(ln.quantity),
+                unit_cost=to_decimal(ln.unit_cost),
+                returned_quantity=returned_qty,
+                multiplier=(
+                    to_decimal(ln.unit_multiplier)
+                    if ln.unit_multiplier is not None
+                    else None
+                ),
+                selling_price=(
+                    to_decimal(ln.selling_price)
+                    if ln.selling_price is not None
+                    else None
+                ),
+                catalog_price=catalog_price,
+                evaluable=evaluable,
+            )
+        )
+    benefit_discount = to_decimal(purchase.discount)
+    original_benefit = compute_expected_benefit(
+        benefit_inputs, discount=benefit_discount, remaining=False
+    )
+    remaining_benefit = compute_expected_benefit(
+        benefit_inputs, discount=benefit_discount, remaining=True
+    )
+    benefit_by_line_id = {b.line_id: b for b in benefit_inputs}
+
     for ln in purchase.lines:
         original_qty = to_decimal(ln.quantity).quantize(QTY_QUANTUM)
         returned_qty = to_decimal(
@@ -1236,6 +1310,21 @@ def to_response(
         original_qty_total += original_qty
         returned_qty_total += returned_qty
         remaining_qty_total += remaining_qty
+        benefit_input = benefit_by_line_id.get(ln.id)
+        selling_used: Decimal | None = None
+        if benefit_input is not None:
+            multiplier = (
+                to_decimal(ln.unit_multiplier)
+                if ln.unit_multiplier is not None
+                else Decimal("1")
+            )
+            if multiplier > 0:
+                if ln.selling_price is not None:
+                    candidate = to_decimal(ln.selling_price)
+                    selling_used = candidate if candidate >= 0 else None
+                elif benefit_input.catalog_price is not None:
+                    candidate = to_decimal(benefit_input.catalog_price)
+                    selling_used = candidate if candidate > 0 else None
         lines.append(
             PurchaseLineResponse(
                 id=ln.id,
@@ -1272,6 +1361,15 @@ def to_response(
                 returned_line_amount=returned_amount,
                 net_line_total=quantize_money(
                     max(line_total - returned_amount, Decimal("0"))
+                ),
+                expected_selling_price=(
+                    quantize_money(selling_used)
+                    if selling_used is not None
+                    else None
+                ),
+                expected_benefit=original_benefit.line_benefits.get(ln.id),
+                remaining_expected_benefit=remaining_benefit.line_benefits.get(
+                    ln.id
                 ),
             )
         )
@@ -1343,6 +1441,27 @@ def to_response(
         net_remaining=net_remaining,
         returns=returns,
         idempotent_replay=idempotent_replay,
+        version=int(getattr(purchase, "version", 1) or 1),
+        expected_benefit_total=original_benefit.total,
+        expected_benefit_cost=original_benefit.cost_basis,
+        expected_benefit_percent=original_benefit.percent,
+        expected_benefit_gross_margin_percent=(
+            original_benefit.gross_margin_percent
+        ),
+        expected_benefit_eligible_lines=original_benefit.eligible_lines,
+        expected_benefit_excluded_lines=original_benefit.excluded_lines,
+        remaining_expected_benefit_total=remaining_benefit.total,
+        remaining_expected_benefit_cost=remaining_benefit.cost_basis,
+        remaining_expected_benefit_percent=remaining_benefit.percent,
+        remaining_expected_benefit_gross_margin_percent=(
+            remaining_benefit.gross_margin_percent
+        ),
+        remaining_expected_benefit_eligible_lines=(
+            remaining_benefit.eligible_lines
+        ),
+        remaining_expected_benefit_excluded_lines=(
+            remaining_benefit.excluded_lines
+        ),
     )
 
 

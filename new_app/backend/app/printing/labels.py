@@ -501,6 +501,60 @@ LABELS: dict[str, tuple[str, str, str]] = {
         "Quantité totale",
         "Total quantity",
     ),
+    # ---- expected resale benefit (purchase invoice + adjusted statement) ----
+    # Markup on cost (profit / purchase cost), the application-wide
+    # user-facing profitability convention. Expected resale figures only:
+    # never labelled as realized profit.
+    "expected_benefit_title": (
+        "الربح المتوقع من إعادة البيع (ليس ربحًا محققًا)",
+        "Bénéfice attendu à la revente (pas un bénéfice réalisé)",
+        "Expected resale benefit (not realized profit)",
+    ),
+    "expected_benefit_percent": (
+        "نسبة الربح المتوقعة",
+        "Taux de bénéfice attendu",
+        "Expected benefit %",
+    ),
+    "expected_benefit_total": (
+        "إجمالي الربح المتوقع",
+        "Bénéfice attendu total",
+        "Total expected benefit",
+    ),
+    "expected_benefit_note": (
+        "قيم متوقعة عند إعادة البيع وفق سعر البيع الحالي بعد توزيع خصم الفاتورة — ليست ربحًا محققًا. النسبة = الربح ÷ تكلفة الشراء الصافية.",
+        "Montants attendus à la revente selon le prix de vente actuel, remise de facture répartie — pas un bénéfice réalisé. Taux = bénéfice ÷ coût d'achat net.",
+        "Expected figures at resale using the current selling price, invoice discount allocated — not realized profit. % = benefit ÷ net purchase cost.",
+    ),
+    "expected_benefit_unavailable": (
+        "الربح المتوقع غير متاح — لا يوجد سعر بيع مسجل.",
+        "Bénéfice attendu indisponible — aucun prix de vente configuré.",
+        "Expected benefit unavailable — no selling price configured.",
+    ),
+    "expected_benefit_excluded": (
+        "بنود مستثناة: {count}",
+        "Lignes exclues : {count}",
+        "Excluded lines: {count}",
+    ),
+    "remaining_expected_benefit_title": (
+        "الربح المتوقع للمخزون المتبقي (ليس ربحًا محققًا)",
+        "Bénéfice attendu du stock restant (pas un bénéfice réalisé)",
+        "Expected benefit on remaining stock (not realized profit)",
+    ),
+    "remaining_expected_benefit_percent": (
+        "نسبة الربح المتوقعة للمتبقي",
+        "Taux de bénéfice attendu restant",
+        "Remaining expected benefit %",
+    ),
+    "remaining_expected_benefit_total": (
+        "إجمالي الربح المتوقع للمتبقي",
+        "Bénéfice attendu total restant",
+        "Remaining total expected benefit",
+    ),
+    "remaining_expected_benefit_note": (
+        "قيم متوقعة على الكمية المتبقية فقط بعد المرتجعات — المنتجات المرتجعة غير محتسبة — ليست ربحًا محققًا.",
+        "Montants attendus sur la quantité restante uniquement après retours — les produits retournés sont exclus — pas un bénéfice réalisé.",
+        "Expected figures for the remaining quantity only after returns — returned products are excluded — not realized profit.",
+    ),
     "receipt_received": ("المستلم", "Reçu", "Received"),
     "receipt_cashier_by": (
         "تم التحصيل بواسطة",

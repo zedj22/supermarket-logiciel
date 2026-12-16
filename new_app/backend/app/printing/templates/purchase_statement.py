@@ -211,6 +211,20 @@ def _money_summary(data: DocumentData) -> Flowable | None:
         (label("stmt_unapplied", locale), st.unapplied_amount),
         (label("stmt_net_remaining", locale), st.net_remaining),
     ]
+    # Remaining-stock expected benefit (separate from the original): only
+    # the non-returned quantity contributes; returned products never do.
+    benefit = data.benefit
+    if benefit is not None and benefit.total is not None:
+        if benefit.percent:
+            pairs.append(
+                (
+                    label("remaining_expected_benefit_percent", locale),
+                    benefit.percent,
+                )
+            )
+        pairs.append(
+            (label("remaining_expected_benefit_total", locale), benefit.total)
+        )
     return _summary_table(
         data,
         pairs,
@@ -333,7 +347,12 @@ def build_flowables(data: DocumentData) -> list[Flowable]:
     money = _money_summary(data)
     if money is not None:
         story.append(money)
-        story.append(Spacer(1, 4 * mm))
+        story.append(Spacer(1, 1.2 * mm))
+        if data.benefit is not None:
+            story.append(_p(data.benefit.title, 9, rtl, bold=True))
+            story.append(Spacer(1, 0.4 * mm))
+            story.append(_p(data.benefit.note, 8.5, rtl))
+        story.append(Spacer(1, 2.5 * mm))
 
     quantities = _quantity_summary(data)
     if quantities is not None:
@@ -358,7 +377,7 @@ def build_flowables(data: DocumentData) -> list[Flowable]:
         story.append(Spacer(1, 4 * mm))
         story.append(_p(data.store.footer, 9.5, rtl, align="center"))
 
-    story.append(Spacer(1, 6 * mm))
+    story.append(Spacer(1, 2 * mm))
     story.append(
         _p(
             f"{label('generated', locale)}: {data.meta.generated_at}",
@@ -505,6 +524,23 @@ def build_thermal_flowables(data: DocumentData) -> list[Flowable]:
             (label("stmt_unapplied", locale), st.unapplied_amount),
             (label("stmt_net_remaining", locale), st.net_remaining),
         ]
+        # Remaining-stock expected benefit rows go AFTER the payable box so
+        # the ruled box stays on the payable figure.
+        benefit = data.benefit
+        if benefit is not None and benefit.total is not None:
+            if benefit.percent:
+                rows.append(
+                    (
+                        label("remaining_expected_benefit_percent", locale),
+                        benefit.percent,
+                    )
+                )
+            rows.append(
+                (
+                    label("remaining_expected_benefit_total", locale),
+                    benefit.total,
+                )
+            )
         story.append(
             _p(label("stmt_qty_units_note", locale), 7.5, rtl, bold=True)
         )
@@ -543,6 +579,10 @@ def build_thermal_flowables(data: DocumentData) -> list[Flowable]:
             )
         )
         story.append(table)
+        if benefit is not None:
+            story.append(Spacer(1, 1.0 * mm))
+            story.append(_p(benefit.title, 7.5, rtl, bold=True, align=text_align))
+            story.append(_p(benefit.note, 7.0, rtl, align=text_align))
 
         if st.returns:
             story.append(Spacer(1, 2 * mm))

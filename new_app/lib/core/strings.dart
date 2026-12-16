@@ -960,6 +960,25 @@ class AppStrings {
     'discount_exceeds_subtotal': 'الخصم يتجاوز المجموع الفرعي',
     'no_purchases': 'لا توجد مشتريات',
     'purchase_detail': 'تفاصيل الشراء',
+    'expected_benefit_title': 'الربح المتوقع من إعادة البيع (ليس ربحًا محققًا)',
+    'expected_benefit_percent': 'نسبة الربح المتوقعة',
+    'expected_benefit_total': 'إجمالي الربح المتوقع',
+    'expected_benefit_note':
+        'قيم متوقعة عند إعادة البيع وفق سعر البيع الحالي بعد توزيع خصم الفاتورة — ليست ربحًا محققًا. النسبة = الربح ÷ تكلفة الشراء الصافية.',
+    'expected_benefit_unavailable':
+        'الربح المتوقع غير متاح — لا يوجد سعر بيع مسجل',
+    'remaining_expected_benefit_title':
+        'الربح المتوقع للمخزون المتبقي (ليس ربحًا محققًا)',
+    'remaining_expected_benefit_percent': 'نسبة الربح المتوقعة للمتبقي',
+    'remaining_expected_benefit_total': 'إجمالي الربح المتوقع للمتبقي',
+    'remaining_expected_benefit_note':
+        'قيم متوقعة على الكمية المتبقية فقط بعد المرتجعات — المنتجات المرتجعة غير محتسبة — ليست ربحًا محققًا.',
+    'show_expected_benefit': 'إظهار معلومات الربح المتوقع',
+    'edit_purchase_draft': 'تعديل مسودة الشراء',
+    'bulk_purchase_editing_draft':
+        'أنت تعدّل مسودة محفوظة — الحفظ يحدّث نفس المسودة',
+    'purchase_version_conflict':
+        'تم تعديل هذه المسودة من مستخدم آخر. أعد فتحها لتحديث البيانات.',
     'add_line': 'إضافة سطر',
     'edit_line': 'تعديل السطر',
     'purchase_lines': 'أسطر الشراء',
@@ -3105,6 +3124,27 @@ class AppStrings {
     'discount_exceeds_subtotal': 'La remise dépasse le sous-total',
     'no_purchases': 'Aucun achat',
     'purchase_detail': "Détail de l'achat",
+    'expected_benefit_title':
+        'Bénéfice attendu à la revente (pas un bénéfice réalisé)',
+    'expected_benefit_percent': 'Taux de bénéfice attendu',
+    'expected_benefit_total': 'Bénéfice attendu total',
+    'expected_benefit_note':
+        "Montants attendus à la revente selon le prix de vente actuel, remise de facture répartie — pas un bénéfice réalisé. Taux = bénéfice ÷ coût d'achat net.",
+    'expected_benefit_unavailable':
+        'Bénéfice attendu indisponible — aucun prix de vente configuré',
+    'remaining_expected_benefit_title':
+        'Bénéfice attendu du stock restant (pas un bénéfice réalisé)',
+    'remaining_expected_benefit_percent': 'Taux de bénéfice attendu restant',
+    'remaining_expected_benefit_total': 'Bénéfice attendu total restant',
+    'remaining_expected_benefit_note':
+        'Montants attendus sur la quantité restante uniquement après retours — les produits retournés sont exclus — pas un bénéfice réalisé.',
+    'show_expected_benefit':
+        'Afficher les informations de bénéfice attendu',
+    'edit_purchase_draft': "Modifier le brouillon d'achat",
+    'bulk_purchase_editing_draft':
+        "Vous modifiez un brouillon enregistré — l'enregistrement met à jour ce même brouillon",
+    'purchase_version_conflict':
+        'Ce brouillon a été modifié par un autre utilisateur. Rouvrez-le pour actualiser les données.',
     'add_line': 'Ajouter une ligne',
     'edit_line': 'Modifier la ligne',
     'purchase_lines': "Lignes d'achat",
@@ -5305,6 +5345,26 @@ class AppStrings {
     'discount_exceeds_subtotal': 'Discount exceeds the subtotal',
     'no_purchases': 'No purchases',
     'purchase_detail': 'Purchase Detail',
+    'expected_benefit_title':
+        'Expected resale benefit (not realized profit)',
+    'expected_benefit_percent': 'Expected benefit %',
+    'expected_benefit_total': 'Total expected benefit',
+    'expected_benefit_note':
+        'Expected figures at resale using the current selling price, invoice discount allocated — not realized profit. % = benefit ÷ net purchase cost.',
+    'expected_benefit_unavailable':
+        'Expected benefit unavailable — no selling price configured',
+    'remaining_expected_benefit_title':
+        'Expected benefit on remaining stock (not realized profit)',
+    'remaining_expected_benefit_percent': 'Remaining expected benefit %',
+    'remaining_expected_benefit_total': 'Remaining total expected benefit',
+    'remaining_expected_benefit_note':
+        'Expected figures for the remaining quantity only after returns — returned products are excluded — not realized profit.',
+    'show_expected_benefit': 'Show expected benefit information',
+    'edit_purchase_draft': 'Edit purchase draft',
+    'bulk_purchase_editing_draft':
+        'Editing a saved draft — saving updates the same draft',
+    'purchase_version_conflict':
+        'This draft was modified by another user. Reopen it to refresh the data.',
     'add_line': 'Add Line',
     'edit_line': 'Edit Line',
     'purchase_lines': 'Purchase Lines',

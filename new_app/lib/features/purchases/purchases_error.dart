@@ -33,6 +33,9 @@ PosApiError purchasesApiError(
   }
   final String key;
   switch (code) {
+    case 'PURCHASE_VERSION_CONFLICT':
+      key = 'purchase_version_conflict';
+      break;
     case 'PURCHASE_ALREADY_RECEIVED':
       key = 'purchase_already_received';
       break;

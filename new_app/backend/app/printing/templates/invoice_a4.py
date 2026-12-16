@@ -223,6 +223,13 @@ def _totals_block(data: DocumentData) -> Flowable | None:
         (label("loyalty_cashback_earned", locale), t.loyalty_cashback_earned),
     ]
     pairs = [(lab, val) for lab, val in pairs if val is not None]
+    # Expected resale benefit (purchase invoice only, when enabled): rows
+    # appended after the document total; the bold box stays on `total`.
+    benefit = data.benefit
+    if benefit is not None and benefit.total is not None:
+        if benefit.percent:
+            pairs.append((label("expected_benefit_percent", locale), benefit.percent))
+        pairs.append((label("expected_benefit_total", locale), benefit.total))
     total_index = next(i for i, (lab, _) in enumerate(pairs) if lab == label("total", locale))
 
     body: list[list[Paragraph]] = []
@@ -283,6 +290,12 @@ def build_flowables(data: DocumentData) -> list[Flowable]:
     totals = _totals_block(data)
     if totals is not None:
         story.append(totals)
+
+    if data.benefit is not None:
+        story.append(Spacer(1, 3 * mm))
+        story.append(_p(data.benefit.title, 10.5, rtl, bold=True))
+        story.append(Spacer(1, 1 * mm))
+        story.append(_p(data.benefit.note, 9, rtl))
 
     if data.meta.note:
         story.append(Spacer(1, 3 * mm))

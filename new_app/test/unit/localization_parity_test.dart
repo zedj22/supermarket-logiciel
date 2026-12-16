@@ -341,7 +341,13 @@ void main() {
       // meant the loaded rows or every matching product. The two return
       // perspectives then added 3 keys (returns on sales, return activity,
       // the attributed-returns column) in ar/fr/en — 1935.
-      expect(_map('en').keys.length, 1935);
+      // The purchase expected-benefit + draft-edit pass added 13 keys in
+      // ar/fr/en: the expected/remaining benefit title, percent, total,
+      // note and unavailable messages (9), the print option
+      // `show_expected_benefit`, `edit_purchase_draft`,
+      // `bulk_purchase_editing_draft` and `purchase_version_conflict` (4)
+      // — 1935 → 1948.
+      expect(_map('en').keys.length, 1948);
       expect(_map('ar').keys.length, _map('en').keys.length);
       expect(_map('fr').keys.length, _map('en').keys.length);
     });

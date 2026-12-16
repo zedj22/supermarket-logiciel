@@ -40,6 +40,7 @@ Future<PrintDocument> fetchPrintDocument(
   required String paper,
   required String locale,
   String? deviceId,
+  bool? showExpectedBenefit,
 }) async {
   final Response<Uint8List> response;
   try {
@@ -51,6 +52,9 @@ Future<PrintDocument> fetchPrintDocument(
         'paper': paper,
         'locale': locale,
         if (deviceId != null && deviceId.isNotEmpty) 'device_id': deviceId,
+        // Purchase documents only: omitted for every other document type
+        // so their print payload stays byte-identical.
+        'show_expected_benefit': ?showExpectedBenefit,
       },
       options: Options(
         responseType: ResponseType.bytes,
