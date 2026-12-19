@@ -19,6 +19,7 @@ import '../auth/permission_helpers.dart';
 import '../pos/pos_providers.dart';
 import 'report_csv.dart';
 import 'report_export.dart';
+import 'receipts_tab.dart';
 import 'report_export_dialog.dart';
 import 'report_tabs.dart';
 import 'reports_providers.dart';
@@ -47,6 +48,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen>
     ('sales', 'report_sales'),
     ('suppliers', 'report_suppliers'),
     ('loyalty', 'report_loyalty'),
+    ('receipts', 'report_receipts'),
   ];
 
   /// Report slug per tab index (§14 names, `peak-hours` / `slow-moving`).
@@ -62,6 +64,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen>
     'sales',
     'suppliers',
     'loyalty',
+    'receipts',
   ];
 
   bool _exporting = false;
@@ -344,6 +347,9 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen>
         return ref.read(suppliersReportProvider).data != null;
       case 10:
         return ref.read(loyaltyProvider).data != null;
+      case 11:
+        // Sales Receipts has its own customer print; no report export.
+        return false;
       default:
         // Row-level reports page fresh during export (§12.2).
         return true;
@@ -435,6 +441,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen>
                 SalesTab(),
                 SuppliersTab(),
                 LoyaltyTab(),
+                ReceiptsTab(),
               ],
             ),
           ),

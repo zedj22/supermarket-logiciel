@@ -2,7 +2,7 @@ class AppConstants {
   /// Product name for surfaces Flutter owns outside `AppStrings` (the
   /// `MaterialApp` title). The localized wordmark is `app_name`.
   static const String appName = 'Klick POS';
-  static const String appVersion = '1.0.0';
+  static const String appVersion = '1.0.3';
 
   static const int minPinLength = 4;
   static const int maxPinLength = 6;

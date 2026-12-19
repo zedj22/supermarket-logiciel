@@ -492,3 +492,173 @@ class DashboardResponse(StrictBaseModel):
     total_debt: Decimal
     recent_sales: list[DashboardRecentSale]
     top_products: list[DashboardTopProduct]
+
+
+# ---------------------------------------------------------------------------
+# Sales receipts history (Reports → Sales Receipts)
+# ---------------------------------------------------------------------------
+
+
+class ReceiptRow(StrictBaseModel):
+    """One sales receipt row for the Reports → Sales Receipts list.
+
+    Profit fields are internal and only served behind ``report_financial``
+    (the same scope that guards every report surface). They are ``None``
+    for a voided receipt, because a voided sale contributes nothing to the
+    financial report's revenue or COGS.
+
+    ``margin_pct`` follows the existing report-row convention
+    (``ProductReportRow.margin_pct``): it is the markup ON COST,
+    ``gross_profit / (cogs - returns_cost) * 100``, truncated toward zero
+    to 2 decimals (``None`` when net cost is not positive). It is NOT the
+    accounting net margin on revenue (``profit_margin_pct`` on the
+    financial report = profit / net sales). The UI labels it with
+    ``col_margin`` ("Markup on cost").
+    """
+
+    sale_id: UUID
+    invoice_number: str
+    sale_date: datetime
+    status: str
+    customer_id: UUID | None = None
+    customer_name: str | None = None
+    customer_phone: str | None = None
+    user_name: str | None = None
+    payment_method: str
+    payment_status: str
+    device_id: str | None = None
+    product_count: int = 0
+    total_quantity: Decimal = Decimal("0.000")
+    subtotal: Decimal
+    discounts: Decimal
+    total: Decimal
+    paid: Decimal
+    change: Decimal
+    debt: Decimal
+    has_returns: bool = False
+    returns_count: int = 0
+    returns_total: Decimal = Decimal("0.000")
+    voided_at: datetime | None = None
+    void_reason: str | None = None
+    unit_summary: str | None = None
+    # Internal profit / cost (admin-only, report_financial).
+    cogs: Decimal | None = None
+    returns_cost: Decimal | None = None
+    net_revenue: Decimal | None = None
+    gross_profit: Decimal | None = None
+    margin_pct: Decimal | None = None
+    profit_available: bool = True
+    profit_partial: bool = False
+
+
+class ReceiptListResponse(StrictBaseModel):
+    date_from: date
+    date_to: date
+    query: str | None = None
+    status: str = "all"
+    items: list[ReceiptRow]
+    total: int
+    page: int
+    page_size: int
+    pages: int
+
+
+class ReceiptLineResponse(StrictBaseModel):
+    """Historical sale line plus internal cost/profit and return impact.
+
+    ``line_margin_pct`` is markup on net line cost (same helper and meaning
+    as ``ReceiptRow.margin_pct``), never profit / revenue.
+    """
+
+    id: UUID
+    product_id: UUID | None = None
+    pack_id: UUID | None = None
+    variant_id: UUID | None = None
+    kind: str
+    product_name: str
+    product_sku: str | None = None
+    product_barcode: str | None = None
+    product_unit: str
+    variant_name: str | None = None
+    selling_unit_name: str | None = None
+    selling_unit_multiplier: Decimal | None = None
+    quantity: Decimal
+    base_quantity: Decimal
+    unit_price: Decimal
+    unit_cost: Decimal
+    line_discount: Decimal
+    line_total: Decimal
+    invoice_discount_share: Decimal = Decimal("0.000")
+    returned_quantity: Decimal = Decimal("0.000")
+    returned_amount: Decimal = Decimal("0.000")
+    returned_cost: Decimal = Decimal("0.000")
+    net_line_total: Decimal = Decimal("0.000")
+    line_cost: Decimal = Decimal("0.000")
+    line_gross_profit: Decimal | None = None
+    line_margin_pct: Decimal | None = None
+
+
+class ReceiptReturnResponse(StrictBaseModel):
+    return_id: UUID
+    return_number: str
+    return_date: datetime
+    total: Decimal
+    discount: Decimal = Decimal("0.000")
+    reason: str | None = None
+
+
+class ReceiptTotalsResponse(StrictBaseModel):
+    """Receipt money totals and internal profit.
+
+    ``margin_pct`` is markup on net cost (``gross_profit / cogs_net``),
+    matching the existing report-row convention, not gross margin on
+    revenue. Voided receipts set the profit fields to ``None``.
+    """
+
+    subtotal: Decimal
+    discount: Decimal
+    discounts_total: Decimal
+    total: Decimal
+    paid: Decimal
+    change: Decimal
+    debt: Decimal
+    amount_due: Decimal | None = None
+    payment_status: str
+    returns_count: int = 0
+    returns_total: Decimal = Decimal("0.000")
+    returns_cost: Decimal | None = None
+    cogs: Decimal | None = None
+    cogs_net: Decimal | None = None
+    net_revenue: Decimal | None = None
+    gross_profit: Decimal | None = None
+    margin_pct: Decimal | None = None
+    profit_available: bool = True
+    profit_partial: bool = False
+
+
+class ReceiptPaymentResponse(StrictBaseModel):
+    id: UUID
+    method: str
+    amount: Decimal
+
+
+class ReceiptDetailResponse(StrictBaseModel):
+    sale_id: UUID
+    invoice_number: str
+    sale_date: datetime
+    status: str
+    payment_method: str
+    payment_status: str
+    note: str | None = None
+    customer_id: UUID | None = None
+    customer_name: str | None = None
+    customer_phone: str | None = None
+    cashier_name: str | None = None
+    device_id: str | None = None
+    voided_at: datetime | None = None
+    voided_by_name: str | None = None
+    void_reason: str | None = None
+    lines: list[ReceiptLineResponse]
+    payments: list[ReceiptPaymentResponse]
+    returns: list[ReceiptReturnResponse]
+    totals: ReceiptTotalsResponse

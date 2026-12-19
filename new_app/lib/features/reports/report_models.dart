@@ -1259,3 +1259,446 @@ String reportDeviceLabel(String? deviceId, String loc) {
   }
   return deviceId;
 }
+
+// ---------------------------------------------------------------------------
+// Sales Receipts history (Reports → Sales Receipts)
+// ---------------------------------------------------------------------------
+
+/// One row of `GET /reports/receipts`.
+class ReceiptRow {
+  final String saleId;
+  final String invoiceNumber;
+  final String saleDate;
+  final String status;
+  final String? customerId;
+  final String? customerName;
+  final String? customerPhone;
+  final String? userName;
+  final String paymentMethod;
+  final String paymentStatus;
+  final String? deviceId;
+  final int productCount;
+  final String totalQuantity;
+  final String subtotal;
+  final String discounts;
+  final String total;
+  final String paid;
+  final String changeAmount;
+  final String debt;
+  final bool hasReturns;
+  final int returnsCount;
+  final String returnsTotal;
+  final String? voidedAt;
+  final String? voidReason;
+  final String? unitSummary;
+
+  // Internal profit/cost (admin-only — report_financial).
+  final String? cogs;
+  final String? returnsCost;
+  final String? netRevenue;
+  final String? grossProfit;
+  final String? marginPct;
+  final bool profitAvailable;
+  final bool profitPartial;
+
+  const ReceiptRow({
+    required this.saleId,
+    required this.invoiceNumber,
+    required this.saleDate,
+    required this.status,
+    this.customerId,
+    this.customerName,
+    this.customerPhone,
+    this.userName,
+    required this.paymentMethod,
+    required this.paymentStatus,
+    this.deviceId,
+    required this.productCount,
+    required this.totalQuantity,
+    required this.subtotal,
+    required this.discounts,
+    required this.total,
+    required this.paid,
+    required this.changeAmount,
+    required this.debt,
+    required this.hasReturns,
+    required this.returnsCount,
+    required this.returnsTotal,
+    this.voidedAt,
+    this.voidReason,
+    this.unitSummary,
+    this.cogs,
+    this.returnsCost,
+    this.netRevenue,
+    this.grossProfit,
+    this.marginPct,
+    required this.profitAvailable,
+    required this.profitPartial,
+  });
+
+  factory ReceiptRow.fromJson(Map<String, dynamic> json) {
+    return ReceiptRow(
+      saleId: _str(json['sale_id']) ?? '',
+      invoiceNumber: _str(json['invoice_number']) ?? '',
+      saleDate: _str(json['sale_date']) ?? '',
+      status: _str(json['status']) ?? '',
+      customerId: _str(json['customer_id']),
+      customerName: _str(json['customer_name']),
+      customerPhone: _str(json['customer_phone']),
+      userName: _str(json['user_name']),
+      paymentMethod: _str(json['payment_method']) ?? '',
+      paymentStatus: _str(json['payment_status']) ?? 'paid',
+      deviceId: _str(json['device_id']),
+      productCount: (json['product_count'] as num?)?.toInt() ?? 0,
+      totalQuantity: _str(json['total_quantity']) ?? '0',
+      subtotal: _str(json['subtotal']) ?? '0',
+      discounts: _str(json['discounts']) ?? '0',
+      total: _str(json['total']) ?? '0',
+      paid: _str(json['paid']) ?? '0',
+      changeAmount: _str(json['change']) ?? '0',
+      debt: _str(json['debt']) ?? '0',
+      hasReturns: json['has_returns'] == true,
+      returnsCount: (json['returns_count'] as num?)?.toInt() ?? 0,
+      returnsTotal: _str(json['returns_total']) ?? '0',
+      voidedAt: _str(json['voided_at']),
+      voidReason: _str(json['void_reason']),
+      unitSummary: _str(json['unit_summary']),
+      cogs: _str(json['cogs']),
+      returnsCost: _str(json['returns_cost']),
+      netRevenue: _str(json['net_revenue']),
+      grossProfit: _str(json['gross_profit']),
+      marginPct: _str(json['margin_pct']),
+      profitAvailable: json['profit_available'] != false,
+      profitPartial: json['profit_partial'] == true,
+    );
+  }
+}
+
+/// One page of `GET /reports/receipts`.
+class ReceiptListPage {
+  final String dateFrom;
+  final String dateTo;
+  final String? query;
+  final String status;
+  final List<ReceiptRow> items;
+  final int total;
+  final int page;
+  final int pageSize;
+  final int pages;
+
+  const ReceiptListPage({
+    required this.dateFrom,
+    required this.dateTo,
+    this.query,
+    required this.status,
+    required this.items,
+    required this.total,
+    required this.page,
+    required this.pageSize,
+    required this.pages,
+  });
+
+  factory ReceiptListPage.fromJson(Map<String, dynamic> json) {
+    return ReceiptListPage(
+      dateFrom: _str(json['date_from']) ?? '',
+      dateTo: _str(json['date_to']) ?? '',
+      query: _str(json['query']),
+      status: _str(json['status']) ?? 'all',
+      items: [
+        for (final row in (json['items'] as List? ?? const []))
+          ReceiptRow.fromJson(row as Map<String, dynamic>),
+      ],
+      total: (json['total'] as num?)?.toInt() ?? 0,
+      page: (json['page'] as num?)?.toInt() ?? 1,
+      pageSize: (json['page_size'] as num?)?.toInt() ?? 0,
+      pages: (json['pages'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+/// One historical line of a receipt detail.
+class ReceiptLine {
+  final String id;
+  final String? productId;
+  final String? packId;
+  final String? variantId;
+  final String kind;
+  final String productName;
+  final String? productSku;
+  final String? productBarcode;
+  final String productUnit;
+  final String? variantName;
+  final String? sellingUnitName;
+  final String? sellingUnitMultiplier;
+  final String quantity;
+  final String baseQuantity;
+  final String unitPrice;
+  final String unitCost;
+  final String lineDiscount;
+  final String lineTotal;
+  final String invoiceDiscountShare;
+  final String returnedQuantity;
+  final String returnedAmount;
+  final String returnedCost;
+  final String netLineTotal;
+  final String lineCost;
+  final String? lineGrossProfit;
+  final String? lineMarginPct;
+
+  const ReceiptLine({
+    required this.id,
+    this.productId,
+    this.packId,
+    this.variantId,
+    required this.kind,
+    required this.productName,
+    this.productSku,
+    this.productBarcode,
+    required this.productUnit,
+    this.variantName,
+    this.sellingUnitName,
+    this.sellingUnitMultiplier,
+    required this.quantity,
+    required this.baseQuantity,
+    required this.unitPrice,
+    required this.unitCost,
+    required this.lineDiscount,
+    required this.lineTotal,
+    required this.invoiceDiscountShare,
+    required this.returnedQuantity,
+    required this.returnedAmount,
+    required this.returnedCost,
+    required this.netLineTotal,
+    required this.lineCost,
+    this.lineGrossProfit,
+    this.lineMarginPct,
+  });
+
+  factory ReceiptLine.fromJson(Map<String, dynamic> json) {
+    return ReceiptLine(
+      id: _str(json['id']) ?? '',
+      productId: _str(json['product_id']),
+      packId: _str(json['pack_id']),
+      variantId: _str(json['variant_id']),
+      kind: _str(json['kind']) ?? 'product',
+      productName: _str(json['product_name']) ?? '',
+      productSku: _str(json['product_sku']),
+      productBarcode: _str(json['product_barcode']),
+      productUnit: _str(json['product_unit']) ?? 'piece',
+      variantName: _str(json['variant_name']),
+      sellingUnitName: _str(json['selling_unit_name']),
+      sellingUnitMultiplier: _str(json['selling_unit_multiplier']),
+      quantity: _str(json['quantity']) ?? '0',
+      baseQuantity: _str(json['base_quantity']) ?? '0',
+      unitPrice: _str(json['unit_price']) ?? '0',
+      unitCost: _str(json['unit_cost']) ?? '0',
+      lineDiscount: _str(json['line_discount']) ?? '0',
+      lineTotal: _str(json['line_total']) ?? '0',
+      invoiceDiscountShare: _str(json['invoice_discount_share']) ?? '0',
+      returnedQuantity: _str(json['returned_quantity']) ?? '0',
+      returnedAmount: _str(json['returned_amount']) ?? '0',
+      returnedCost: _str(json['returned_cost']) ?? '0',
+      netLineTotal: _str(json['net_line_total']) ?? '0',
+      lineCost: _str(json['line_cost']) ?? '0',
+      lineGrossProfit: _str(json['line_gross_profit']),
+      lineMarginPct: _str(json['line_margin_pct']),
+    );
+  }
+}
+
+class ReceiptReturn {
+  final String returnId;
+  final String returnNumber;
+  final String returnDate;
+  final String total;
+  final String discount;
+  final String? reason;
+
+  const ReceiptReturn({
+    required this.returnId,
+    required this.returnNumber,
+    required this.returnDate,
+    required this.total,
+    required this.discount,
+    this.reason,
+  });
+
+  factory ReceiptReturn.fromJson(Map<String, dynamic> json) {
+    return ReceiptReturn(
+      returnId: _str(json['return_id']) ?? '',
+      returnNumber: _str(json['return_number']) ?? '',
+      returnDate: _str(json['return_date']) ?? '',
+      total: _str(json['total']) ?? '0',
+      discount: _str(json['discount']) ?? '0',
+      reason: _str(json['reason']),
+    );
+  }
+}
+
+class ReceiptPayment {
+  final String id;
+  final String method;
+  final String amount;
+
+  const ReceiptPayment({
+    required this.id,
+    required this.method,
+    required this.amount,
+  });
+
+  factory ReceiptPayment.fromJson(Map<String, dynamic> json) {
+    return ReceiptPayment(
+      id: _str(json['id']) ?? '',
+      method: _str(json['method']) ?? '',
+      amount: _str(json['amount']) ?? '0',
+    );
+  }
+}
+
+class ReceiptTotals {
+  final String subtotal;
+  final String discount;
+  final String discountsTotal;
+  final String total;
+  final String paid;
+  final String changeAmount;
+  final String debt;
+  final String? amountDue;
+  final String paymentStatus;
+  final int returnsCount;
+  final String returnsTotal;
+  final String? returnsCost;
+  final String? cogs;
+  final String? cogsNet;
+  final String? netRevenue;
+  final String? grossProfit;
+  final String? marginPct;
+  final bool profitAvailable;
+  final bool profitPartial;
+
+  const ReceiptTotals({
+    required this.subtotal,
+    required this.discount,
+    required this.discountsTotal,
+    required this.total,
+    required this.paid,
+    required this.changeAmount,
+    required this.debt,
+    this.amountDue,
+    required this.paymentStatus,
+    required this.returnsCount,
+    required this.returnsTotal,
+    this.returnsCost,
+    this.cogs,
+    this.cogsNet,
+    this.netRevenue,
+    this.grossProfit,
+    this.marginPct,
+    required this.profitAvailable,
+    required this.profitPartial,
+  });
+
+  factory ReceiptTotals.fromJson(Map<String, dynamic> json) {
+    return ReceiptTotals(
+      subtotal: _str(json['subtotal']) ?? '0',
+      discount: _str(json['discount']) ?? '0',
+      discountsTotal: _str(json['discounts_total']) ?? '0',
+      total: _str(json['total']) ?? '0',
+      paid: _str(json['paid']) ?? '0',
+      changeAmount: _str(json['change']) ?? '0',
+      debt: _str(json['debt']) ?? '0',
+      amountDue: _str(json['amount_due']),
+      paymentStatus: _str(json['payment_status']) ?? 'paid',
+      returnsCount: (json['returns_count'] as num?)?.toInt() ?? 0,
+      returnsTotal: _str(json['returns_total']) ?? '0',
+      returnsCost: _str(json['returns_cost']),
+      cogs: _str(json['cogs']),
+      cogsNet: _str(json['cogs_net']),
+      netRevenue: _str(json['net_revenue']),
+      grossProfit: _str(json['gross_profit']),
+      marginPct: _str(json['margin_pct']),
+      profitAvailable: json['profit_available'] != false,
+      profitPartial: json['profit_partial'] == true,
+    );
+  }
+}
+
+/// `GET /reports/receipts/{sale_id}` — historical receipt + internal profit.
+class ReceiptDetail {
+  final String saleId;
+  final String invoiceNumber;
+  final String saleDate;
+  final String status;
+  final String paymentMethod;
+  final String paymentStatus;
+  final String? note;
+  final String? customerId;
+  final String? customerName;
+  final String? customerPhone;
+  final String? cashierName;
+  final String? deviceId;
+  final String? voidedAt;
+  final String? voidedByName;
+  final String? voidReason;
+  final List<ReceiptLine> lines;
+  final List<ReceiptPayment> payments;
+  final List<ReceiptReturn> returns;
+  final ReceiptTotals totals;
+
+  const ReceiptDetail({
+    required this.saleId,
+    required this.invoiceNumber,
+    required this.saleDate,
+    required this.status,
+    required this.paymentMethod,
+    required this.paymentStatus,
+    this.note,
+    this.customerId,
+    this.customerName,
+    this.customerPhone,
+    this.cashierName,
+    this.deviceId,
+    this.voidedAt,
+    this.voidedByName,
+    this.voidReason,
+    required this.lines,
+    required this.payments,
+    required this.returns,
+    required this.totals,
+  });
+
+  factory ReceiptDetail.fromJson(Map<String, dynamic> json) {
+    return ReceiptDetail(
+      saleId: _str(json['sale_id']) ?? '',
+      invoiceNumber: _str(json['invoice_number']) ?? '',
+      saleDate: _str(json['sale_date']) ?? '',
+      status: _str(json['status']) ?? '',
+      paymentMethod: _str(json['payment_method']) ?? '',
+      paymentStatus: _str(json['payment_status']) ?? 'paid',
+      note: _str(json['note']),
+      customerId: _str(json['customer_id']),
+      customerName: _str(json['customer_name']),
+      customerPhone: _str(json['customer_phone']),
+      cashierName: _str(json['cashier_name']),
+      deviceId: _str(json['device_id']),
+      voidedAt: _str(json['voided_at']),
+      voidedByName: _str(json['voided_by_name']),
+      voidReason: _str(json['void_reason']),
+      lines: [
+        for (final row in (json['lines'] as List? ?? const []))
+          ReceiptLine.fromJson(row as Map<String, dynamic>),
+      ],
+      payments: [
+        for (final row in (json['payments'] as List? ?? const []))
+          ReceiptPayment.fromJson(row as Map<String, dynamic>),
+      ],
+      returns: [
+        for (final row in (json['returns'] as List? ?? const []))
+          ReceiptReturn.fromJson(row as Map<String, dynamic>),
+      ],
+      totals: ReceiptTotals.fromJson(
+        json['totals'] as Map<String, dynamic>? ?? const {},
+      ),
+    );
+  }
+}

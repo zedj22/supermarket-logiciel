@@ -40,6 +40,13 @@ from app.schemas.report import (
     PeakHoursReportResponse,
     ProductReportResponse,
     ProductReportRow,
+    ReceiptDetailResponse,
+    ReceiptLineResponse,
+    ReceiptListResponse,
+    ReceiptPaymentResponse,
+    ReceiptReturnResponse,
+    ReceiptRow,
+    ReceiptTotalsResponse,
     ReportTotals,
     SalesDetailResponse,
     SalesDetailRow,
@@ -944,6 +951,345 @@ class ReportService:
             page=page,
             page_size=page_size,
             pages=self._pages(total, page_size),
+        )
+
+    # ------------------------------------------------------------------
+    # Sales receipts history (Reports → Sales Receipts)
+    # ------------------------------------------------------------------
+
+    RECEIPT_SORTS = ("date_desc", "date_asc")
+
+    @staticmethod
+    def _payment_status(
+        *, status: str, payment_method: str, total: Decimal,
+        paid: Decimal, debt: Decimal,
+    ) -> str:
+        """Derived payment state (never stored): paid / partial / credit.
+
+        Uses the same payable/debt rule as the checkout response: a credit
+        sale carries its full payable as debt, a partially paid sale keeps
+        the remainder as debt, and a fully paid sale has no debt.
+        """
+        if payment_method == "credit" and paid <= 0:
+            return "credit"
+        if debt > 0:
+            return "partial"
+        return "paid"
+
+    @staticmethod
+    def _receipt_debt(sale) -> Decimal:  # noqa: ANN001 - Sale model
+        payable = (
+            to_decimal(sale.amount_due)
+            if sale.amount_due is not None
+            else to_decimal(sale.total)
+        )
+        paid = to_decimal(sale.paid)
+        method = sale.payment_method
+        if method == "credit":
+            return _money(payable)
+        if method in ("cash", "card"):
+            return _money(Decimal("0"))
+        return _money(max(Decimal("0"), payable - paid))
+
+    def receipts(
+        self,
+        *,
+        date_from: date,
+        date_to: date,
+        q: str | None = None,
+        status: str = "all",
+        payment_method: str | None = None,
+        device_id: str | None = None,
+        sort: str = "date_desc",
+        page: int = 1,
+        page_size: int = 50,
+    ) -> ReceiptListResponse:
+        """Every receipt matching the date range + search, paginated.
+
+        Reads the frozen sale header snapshots and the existing §5.1/§5.2
+        profit formulas: net revenue = sale total − linked returns;
+        COGS = Σ(unit_cost × base quantity); gross profit = net revenue −
+        (COGS − returns cost); margin = the app-wide markup on cost
+        (``ReportService._markup_percent``). Voided sales contribute
+        nothing (profit fields are null), matching the financial report.
+        """
+        self._validate_range(date_from, date_to)
+        if sort not in self.RECEIPT_SORTS:
+            raise ValidationError(
+                message="Unsupported receipt sort field",
+                details={"sort": sort, "allowed": list(self.RECEIPT_SORTS)},
+                code="REPORT_SORT_INVALID",
+                message_key="reports.sortInvalid",
+            )
+        page = max(1, page)
+        page_size = max(1, min(page_size, 100))
+        rows, total, aggregates = self.repo.receipt_rows(
+            date_from=date_from,
+            date_to=date_to,
+            q=q,
+            status=status,
+            payment_method=payment_method,
+            device_id=device_id,
+            sort=sort,
+            page=page,
+            page_size=page_size,
+        )
+        items: list[ReceiptRow] = []
+        for row in rows:
+            sale = row["sale"]
+            agg = aggregates.get(sale.id, {})
+            is_void = sale.status == SaleStatus.VOID.value
+            cogs = _money(agg.get("cogs", Decimal("0")))
+            returns_cost = _money(agg.get("returns_cost", Decimal("0")))
+            returns_total = _money(agg.get("returns_total", Decimal("0")))
+            returns_count = int(agg.get("returns_count", 0))
+            cogs_net = _money(cogs - returns_cost)
+            net_revenue = _money(to_decimal(sale.total) - returns_total)
+            gross_profit = _money(net_revenue - cogs_net)
+            margin = (
+                None if is_void else _markup_percent(gross_profit, cogs_net)
+            )
+            debt = self._receipt_debt(sale)
+            items.append(
+                ReceiptRow(
+                    sale_id=sale.id,
+                    invoice_number=sale.invoice_number,
+                    sale_date=sale.sale_date,
+                    status=sale.status,
+                    customer_id=sale.customer_id,
+                    customer_name=row["customer_name"],
+                    customer_phone=row["customer_phone"],
+                    user_name=row["user_name"],
+                    payment_method=sale.payment_method,
+                    payment_status=self._payment_status(
+                        status=sale.status,
+                        payment_method=sale.payment_method,
+                        total=to_decimal(sale.total),
+                        paid=to_decimal(sale.paid),
+                        debt=debt,
+                    ),
+                    device_id=sale.device_id,
+                    product_count=int(agg.get("product_count", 0)),
+                    total_quantity=_money(agg.get("total_quantity", Decimal("0"))),
+                    subtotal=_money(sale.subtotal),
+                    discounts=_money(
+                        to_decimal(sale.subtotal) - to_decimal(sale.total)
+                    ),
+                    total=_money(sale.total),
+                    paid=_money(sale.paid),
+                    change=_money(sale.change),
+                    debt=debt,
+                    has_returns=returns_count > 0,
+                    returns_count=returns_count,
+                    returns_total=returns_total,
+                    voided_at=sale.voided_at,
+                    void_reason=sale.void_reason,
+                    unit_summary=None,
+                    cogs=None if is_void else cogs,
+                    returns_cost=None if is_void else returns_cost,
+                    net_revenue=None if is_void else net_revenue,
+                    gross_profit=None if is_void else gross_profit,
+                    margin_pct=margin,
+                    profit_available=not is_void,
+                    profit_partial=(not is_void)
+                    and int(agg.get("custom_lines", 0)) > 0,
+                )
+            )
+        return ReceiptListResponse(
+            date_from=date_from,
+            date_to=date_to,
+            query=(q or "").strip() or None,
+            status=status,
+            items=items,
+            total=total,
+            page=page,
+            page_size=page_size,
+            pages=self._pages(total, page_size),
+        )
+
+    def receipt_detail(self, sale_id: uuid.UUID) -> ReceiptDetailResponse:
+        """Full historical receipt + internal profit for authorized admins.
+
+        Reuses ``SaleService.get_sale`` for the frozen header/line/payment
+        snapshots (never the live catalog), then adds the same §5.1/§5.2
+        profit calculation as ``receipts``. Read-only: no stock, cash,
+        ledger or sale row is modified.
+        """
+        from app.models.party import Customer as CustomerModel
+        from app.models.user import User as UserModel
+        from app.services.sale import SaleService
+
+        sale = SaleService(self.db).get_sale(sale_id)
+        voided_by_name = None
+        if sale.voided_by is not None:
+            voider = self.db.get(UserModel, sale.voided_by)
+            voided_by_name = voider.full_name if voider is not None else None
+        customer = (
+            self.db.get(CustomerModel, sale.customer_id)
+            if sale.customer_id is not None
+            else None
+        )
+        returns_data = self.repo.receipt_returns(sale_id)
+        per_line = returns_data["per_line"]
+        return_docs = returns_data["returns"]
+        is_void = sale.status == SaleStatus.VOID.value
+
+        subtotal_dec = to_decimal(sale.subtotal)
+        discount_dec = to_decimal(sale.discount)
+        returns_total = _money(
+            sum((to_decimal(r.total) for r in return_docs), Decimal("0"))
+        )
+        returns_cost = _money(
+            sum((per_line.get(ln.id, {}).get("cost", Decimal("0")) for ln in sale.lines), Decimal("0"))
+        )
+
+        lines_out: list[ReceiptLineResponse] = []
+        cogs = Decimal("0")
+        for ln in sale.lines:
+            qty = to_decimal(ln.quantity)
+            multiplier = (
+                to_decimal(ln.selling_unit_multiplier)
+                if ln.selling_unit_multiplier is not None
+                else Decimal("1")
+            )
+            base_qty = qty * multiplier
+            unit_cost = to_decimal(ln.unit_cost)
+            line_cost = _money(unit_cost * base_qty)
+            cogs += line_cost
+            line_total = to_decimal(ln.line_total)
+            gross_line = line_total + to_decimal(ln.line_discount)
+            invoice_share = _money(
+                discount_dec * gross_line / subtotal_dec
+                if subtotal_dec != 0
+                else Decimal("0")
+            )
+            ret = per_line.get(ln.id, {})
+            returned_amount = _money(ret.get("amount", Decimal("0")))
+            returned_cost = _money(ret.get("cost", Decimal("0")))
+            net_line = _money(line_total - invoice_share - returned_amount)
+            net_cost = _money(line_cost - returned_cost)
+            line_profit = _money(net_line - net_cost)
+            kind = (
+                "custom"
+                if ln.product_id is None and ln.pack_id is None
+                else "pack"
+                if ln.product_id is None
+                else "component"
+                if ln.pack_id is not None
+                else "product"
+            )
+            lines_out.append(
+                ReceiptLineResponse(
+                    id=ln.id,
+                    product_id=ln.product_id,
+                    pack_id=ln.pack_id,
+                    variant_id=ln.variant_id,
+                    kind=kind,
+                    product_name=ln.product_name,
+                    product_sku=ln.product_sku,
+                    product_barcode=ln.product_barcode,
+                    product_unit=ln.product_unit,
+                    variant_name=ln.variant_name,
+                    selling_unit_name=ln.selling_unit_name,
+                    selling_unit_multiplier=ln.selling_unit_multiplier,
+                    quantity=qty,
+                    base_quantity=_money(base_qty),
+                    unit_price=_money(ln.unit_price),
+                    unit_cost=_money(unit_cost),
+                    line_discount=_money(ln.line_discount),
+                    line_total=_money(line_total),
+                    invoice_discount_share=invoice_share,
+                    returned_quantity=_money(
+                        ret.get("quantity", Decimal("0"))
+                    ),
+                    returned_amount=returned_amount,
+                    returned_cost=returned_cost,
+                    net_line_total=net_line,
+                    line_cost=line_cost,
+                    line_gross_profit=None if is_void else line_profit,
+                    line_margin_pct=None
+                    if is_void
+                    else _markup_percent(line_profit, net_cost),
+                )
+            )
+
+        cogs = _money(cogs)
+        cogs_net = _money(cogs - returns_cost)
+        net_revenue = _money(to_decimal(sale.total) - returns_total)
+        gross_profit = _money(net_revenue - cogs_net)
+        margin = None if is_void else _markup_percent(gross_profit, cogs_net)
+        debt = to_decimal(sale.debt)
+        payment_status = self._payment_status(
+            status=sale.status,
+            payment_method=sale.payment_method,
+            total=to_decimal(sale.total),
+            paid=to_decimal(sale.paid),
+            debt=debt,
+        )
+        partial = any(
+            ln.kind == "custom" for ln in lines_out
+        )
+
+        totals = ReceiptTotalsResponse(
+            subtotal=_money(sale.subtotal),
+            discount=_money(sale.discount),
+            discounts_total=_money(subtotal_dec - to_decimal(sale.total)),
+            total=_money(sale.total),
+            paid=_money(sale.paid),
+            change=_money(sale.change),
+            debt=_money(debt),
+            amount_due=(
+                _money(sale.amount_due)
+                if sale.amount_due is not None
+                else None
+            ),
+            payment_status=payment_status,
+            returns_count=len(return_docs),
+            returns_total=returns_total,
+            returns_cost=None if is_void else returns_cost,
+            cogs=None if is_void else cogs,
+            cogs_net=None if is_void else cogs_net,
+            net_revenue=None if is_void else net_revenue,
+            gross_profit=None if is_void else gross_profit,
+            margin_pct=margin,
+            profit_available=not is_void,
+            profit_partial=(not is_void) and partial,
+        )
+        return ReceiptDetailResponse(
+            sale_id=sale.id,
+            invoice_number=sale.invoice_number,
+            sale_date=sale.sale_date,
+            status=sale.status,
+            payment_method=sale.payment_method,
+            payment_status=payment_status,
+            note=sale.note,
+            customer_id=sale.customer_id,
+            customer_name=sale.customer_name,
+            customer_phone=(
+                customer.phone if customer is not None else None
+            ),
+            cashier_name=sale.cashier_name,
+            device_id=sale.device_id,
+            voided_at=sale.voided_at,
+            voided_by_name=voided_by_name,
+            void_reason=sale.void_reason,
+            lines=lines_out,
+            payments=[
+                ReceiptPaymentResponse(id=p.id, method=p.method, amount=_money(p.amount))
+                for p in sale.payments
+            ],
+            returns=[
+                ReceiptReturnResponse(
+                    return_id=r.id,
+                    return_number=r.return_number,
+                    return_date=r.return_date,
+                    total=_money(r.total),
+                    discount=_money(r.discount),
+                    reason=r.reason,
+                )
+                for r in return_docs
+            ],
+            totals=totals,
         )
 
     # ------------------------------------------------------------------

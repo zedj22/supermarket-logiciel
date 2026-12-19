@@ -1,7 +1,7 @@
 name: supermarket_pos
 description: "Supermarket POS - Desktop Point of Sale System"
 publish_to: 'none'
-version: 1.0.2+3
+version: 1.0.3+4
 
 environment:
   sdk: ^3.12.2

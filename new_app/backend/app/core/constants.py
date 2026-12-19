@@ -3,7 +3,7 @@
 Centralized constants that do not change at runtime.
 """
 
-APP_VERSION = "0.1.0"
+APP_VERSION = "1.0.3"
 
 # Database
 MAX_VARCHAR_LENGTH = 255

@@ -22,7 +22,18 @@ from datetime import date, datetime, time, timedelta, timezone
 from decimal import ROUND_FLOOR, Decimal
 from typing import Any
 
-from sqlalchemy import and_, case, exists, extract, func, literal, or_, select, union_all
+from sqlalchemy import (
+    String,
+    and_,
+    case,
+    exists,
+    extract,
+    func,
+    literal,
+    or_,
+    select,
+    union_all,
+)
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.functions import FunctionElement
@@ -1435,6 +1446,238 @@ class ReportRepository:
             for row in self.db.execute(stmt).all()
         ]
         return rows, totals
+
+    # ------------------------------------------------------------------
+    # Sales receipts history (Reports → Sales Receipts)
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _escape_like(term: str) -> str:
+        """Escape LIKE wildcards so a search term never acts as a pattern."""
+        return (
+            term.replace("\\", "\\\\")
+            .replace("%", "\\%")
+            .replace("_", "\\_")
+        )
+
+    def receipt_rows(
+        self,
+        *,
+        date_from: date,
+        date_to: date,
+        q: str | None = None,
+        status: str = "all",
+        payment_method: str | None = None,
+        device_id: str | None = None,
+        sort: str = "date_desc",
+        page: int = 1,
+        page_size: int = 50,
+    ) -> tuple[list[dict[str, Any]], int, dict[uuid.UUID, dict[str, Any]]]:
+        """One server-side page of receipts + total count + page aggregates.
+
+        Search and date filtering run in SQL before pagination. The page's
+        line/return aggregates are fetched in two grouped queries keyed by
+        the page's sale ids (no per-row query / no N+1). Ordering is stable:
+        ``(sale_date, id)`` with a unique tie-breaker.
+        """
+        where: list = list(_window(Sale.sale_date, date_from, date_to))
+        if status and status != "all":
+            where.append(Sale.status == status)
+        if payment_method:
+            where.append(Sale.payment_method == payment_method)
+        if device_id:
+            where.append(Sale.device_id == device_id)
+        term = (q or "").strip()
+        if term:
+            pattern = f"%{self._escape_like(term)}%"
+            product_match = exists().where(
+                SaleLine.sale_id == Sale.id,
+                or_(
+                    SaleLine.product_name.ilike(pattern, escape="\\"),
+                    SaleLine.product_sku.ilike(pattern, escape="\\"),
+                    SaleLine.product_barcode.ilike(pattern, escape="\\"),
+                ),
+            )
+            where.append(
+                or_(
+                    Sale.invoice_number.ilike(pattern, escape="\\"),
+                    Customer.name.ilike(pattern, escape="\\"),
+                    Customer.phone.ilike(pattern, escape="\\"),
+                    product_match,
+                )
+            )
+
+        total = int(
+            self.db.scalar(
+                select(func.count(Sale.id))
+                .select_from(Sale)
+                .outerjoin(Customer, Customer.id == Sale.customer_id)
+                .where(*where)
+            )
+            or 0
+        )
+
+        if sort == "date_asc":
+            order = (Sale.sale_date.asc(), Sale.id.asc())
+        else:
+            order = (Sale.sale_date.desc(), Sale.id.desc())
+
+        stmt = (
+            select(Sale, Customer.name, Customer.phone, User.full_name)
+            .outerjoin(Customer, Customer.id == Sale.customer_id)
+            .outerjoin(User, User.id == Sale.user_id)
+            .where(*where)
+            .order_by(*order)
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        )
+        db_rows = self.db.execute(stmt).all()
+        rows = [
+            {
+                "sale": row[0],
+                "customer_name": row[1],
+                "customer_phone": row[2],
+                "user_name": row[3],
+            }
+            for row in db_rows
+        ]
+        sale_ids = [row["sale"].id for row in rows]
+        aggregates = self._receipt_page_aggregates(sale_ids)
+        return rows, total, aggregates
+
+    def _receipt_page_aggregates(
+        self, sale_ids: list[uuid.UUID]
+    ) -> dict[uuid.UUID, dict[str, Any]]:
+        """Line + return aggregates for the page's sales (bounded id list)."""
+        out: dict[uuid.UUID, dict[str, Any]] = {}
+        if not sale_ids:
+            return out
+        for sale_id in sale_ids:
+            out[sale_id] = {
+                "product_count": 0,
+                "total_quantity": Decimal("0"),
+                "cogs": Decimal("0"),
+                "custom_lines": 0,
+                "returns_count": 0,
+                "returns_total": Decimal("0"),
+                "returns_cost": Decimal("0"),
+            }
+
+        product_key = func.coalesce(
+            func.cast(SaleLine.product_id, String),
+            func.cast(SaleLine.pack_id, String),
+            SaleLine.product_name,
+        )
+        for row in self.db.execute(
+            select(
+                SaleLine.sale_id,
+                # Distinct CHARGED products only: pack component lines are
+                # not charged (their COGS still rolls into total COGS below),
+                # so one pack counts as one product, like §5.1 items_sold.
+                func.count(
+                    func.distinct(case((_charged(), product_key), else_=None))
+                ),
+                func.coalesce(
+                    func.sum(case((_charged(), SaleLine.quantity), else_=0)), 0
+                ),
+                func.coalesce(func.sum(SaleLine.unit_cost * _sale_base_qty()), 0),
+                func.coalesce(
+                    func.sum(case((_is_custom_sale_line(), 1), else_=0)), 0
+                ),
+            )
+            .where(SaleLine.sale_id.in_(sale_ids))
+            .group_by(SaleLine.sale_id)
+        ).all():
+            entry = out[row[0]]
+            entry["product_count"] = int(row[1] or 0)
+            entry["total_quantity"] = to_decimal(row[2] or 0)
+            entry["cogs"] = to_decimal(row[3] or 0)
+            entry["custom_lines"] = int(row[4] or 0)
+
+        for row in self.db.execute(
+            select(
+                Return.sale_id,
+                func.count(Return.id),
+                func.coalesce(func.sum(Return.total), 0),
+            )
+            .where(Return.sale_id.in_(sale_ids))
+            .group_by(Return.sale_id)
+        ).all():
+            entry = out[row[0]]
+            entry["returns_count"] = int(row[1] or 0)
+            entry["returns_total"] = to_decimal(row[2] or 0)
+
+        return_base_qty = func.coalesce(
+            ReturnLine.quantity_base,
+            ReturnLine.quantity
+            * func.coalesce(ReturnLine.selling_unit_multiplier, 1),
+        )
+        for row in self.db.execute(
+            select(
+                Return.sale_id,
+                func.coalesce(
+                    func.sum(ReturnLine.unit_cost * return_base_qty), 0
+                ),
+            )
+            .select_from(ReturnLine)
+            .join(Return, Return.id == ReturnLine.return_id)
+            .where(Return.sale_id.in_(sale_ids))
+            .group_by(Return.sale_id)
+        ).all():
+            out[row[0]]["returns_cost"] = to_decimal(row[1] or 0)
+
+        return out
+
+    def receipt_returns(self, sale_id: uuid.UUID) -> dict[str, Any]:
+        """Returns linked to one sale + per-sale-line return aggregates."""
+        returns = list(
+            self.db.scalars(
+                select(Return)
+                .where(Return.sale_id == sale_id)
+                .order_by(Return.return_date.desc(), Return.id.desc())
+            ).all()
+        )
+        per_line: dict[uuid.UUID, dict[str, Decimal]] = {}
+        return_base_qty = func.coalesce(
+            ReturnLine.quantity_base,
+            ReturnLine.quantity
+            * func.coalesce(ReturnLine.selling_unit_multiplier, 1),
+        )
+        refund_expr = (
+            ReturnLine.line_total
+            - Return.discount
+            * ReturnLine.line_total
+            / func.nullif(Return.subtotal, 0)
+        )
+        for row in self.db.execute(
+            select(
+                ReturnLine.sale_line_id,
+                func.coalesce(func.sum(ReturnLine.quantity), 0),
+                func.coalesce(func.sum(refund_expr), 0),
+                func.coalesce(func.sum(ReturnLine.unit_cost * return_base_qty), 0),
+                func.coalesce(
+                    func.sum(
+                        ReturnLine.quantity
+                        * func.coalesce(ReturnLine.selling_unit_multiplier, 1)
+                    ),
+                    0,
+                ),
+            )
+            .select_from(ReturnLine)
+            .join(Return, Return.id == ReturnLine.return_id)
+            .where(
+                Return.sale_id == sale_id,
+                ReturnLine.sale_line_id.isnot(None),
+            )
+            .group_by(ReturnLine.sale_line_id)
+        ).all():
+            per_line[row[0]] = {
+                "quantity": to_decimal(row[1] or 0),
+                "amount": to_decimal(row[2] or 0),
+                "cost": to_decimal(row[3] or 0),
+                "base_quantity": to_decimal(row[4] or 0),
+            }
+        return {"returns": returns, "per_line": per_line}
 
     def voided_rows(
         self,

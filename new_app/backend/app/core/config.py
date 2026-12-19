@@ -108,7 +108,7 @@ class Settings(BaseSettings):
     # Application
     APP_ENV: Literal["development", "testing", "production"] = "development"
     APP_SECRET_KEY: str = "change-me-in-production"
-    VERSION: str = "0.1.0"
+    VERSION: str = "1.0.3"
 
     # Database
     DATABASE_URL: str

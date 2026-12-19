@@ -10,10 +10,13 @@
 //
 // Money stays in decimal strings end to end: the server owns every figure
 // (§5) and no screen recomputes anything (§8).
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
+import '../../core/strings.dart';
 import '../../l10n/locale_provider.dart';
 import '../auth/auth_provider.dart';
 import 'report_models.dart';
@@ -803,6 +806,263 @@ final loyaltyProvider =
   );
   ref.listen(reportFilterProvider, (previous, next) {
     if (previous != next && controller.initialized) controller.load();
+  });
+  return controller;
+});
+
+// ---------------------------------------------------------------------------
+// Sales Receipts history (Reports → Sales Receipts)
+// ---------------------------------------------------------------------------
+
+/// Page size for the receipts list (configurable, server accepts 1..100).
+const int kReceiptsPageSize = 50;
+
+/// Debounce window for the receipts search box.
+const Duration kReceiptsSearchDebounce = Duration(milliseconds: 300);
+
+/// Supported receipts list sort options.
+const List<String> kReceiptsSorts = <String>['date_desc', 'date_asc'];
+
+String receiptSortKey(String sort) =>
+    sort == 'date_asc' ? 'receipt_sort_oldest' : 'receipt_sort_newest';
+
+/// State of the complete, server-paginated receipts list.
+class ReceiptsState {
+  final List<ReceiptRow> items;
+  final int total;
+  final int page;
+  final int pages;
+  final int pageSize;
+  final String query;
+  final String sort;
+  final bool loading;
+  final bool loadingMore;
+  final String? error;
+
+  const ReceiptsState({
+    this.items = const <ReceiptRow>[],
+    this.total = 0,
+    this.page = 1,
+    this.pages = 0,
+    this.pageSize = kReceiptsPageSize,
+    this.query = '',
+    this.sort = 'date_desc',
+    this.loading = false,
+    this.loadingMore = false,
+    this.error,
+  });
+
+  bool get hasMore => pages > 0 && page < pages;
+
+  ReceiptsState copyWith({
+    List<ReceiptRow>? items,
+    int? total,
+    int? page,
+    int? pages,
+    int? pageSize,
+    String? query,
+    String? sort,
+    bool? loading,
+    bool? loadingMore,
+    String? error,
+    bool clearError = false,
+  }) {
+    return ReceiptsState(
+      items: items ?? this.items,
+      total: total ?? this.total,
+      page: page ?? this.page,
+      pages: pages ?? this.pages,
+      pageSize: pageSize ?? this.pageSize,
+      query: query ?? this.query,
+      sort: sort ?? this.sort,
+      loading: loading ?? this.loading,
+      loadingMore: loadingMore ?? this.loadingMore,
+      error: clearError ? null : (error ?? this.error),
+    );
+  }
+}
+
+/// Server-driven receipts controller: date/search filters run server-side
+/// before pagination; changing a filter or the query resets the list and
+/// discards stale responses; loading more appends the next page without
+/// duplicates.
+class ReceiptsController extends StateNotifier<ReceiptsState> {
+  ReceiptsController(this._dio, this._localeCode, this._readFilter)
+      : super(const ReceiptsState());
+
+  final Dio _dio;
+  final String Function() _localeCode;
+  final ReportFilter Function() _readFilter;
+
+  Timer? _debounce;
+  int _generation = 0;
+  bool initialized = false;
+  String _query = '';
+  String _pendingQuery = '';
+  String _sort = 'date_desc';
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    super.dispose();
+  }
+
+  Map<String, dynamic> _params(int page) => <String, dynamic>{
+        ..._readFilter().rangeParams(),
+        if (_query.trim().isNotEmpty) 'q': _query.trim(),
+        'sort': _sort,
+        'page': page,
+        'page_size': kReceiptsPageSize,
+      };
+
+  Future<void> load() => _loadReset();
+
+  /// Refresh keeps the current rows visible while page 1 reloads.
+  Future<void> refresh() => _loadReset(keepItems: true);
+
+  /// Apply the pending query immediately, e.g. when the shared date range
+  /// changes while a debounced search is still waiting.
+  Future<void> onFilterChanged() {
+    _debounce?.cancel();
+    _query = _pendingQuery.trim();
+    return _loadReset();
+  }
+
+  Future<void> _loadReset({bool keepItems = false}) async {
+    initialized = true;
+    _debounce?.cancel();
+    final generation = ++_generation;
+    state = state.copyWith(
+      items: keepItems ? state.items : const <ReceiptRow>[],
+      total: keepItems ? state.total : 0,
+      pages: keepItems ? state.pages : 0,
+      page: 1,
+      query: _query,
+      sort: _sort,
+      loading: true,
+      loadingMore: false,
+      clearError: true,
+    );
+    try {
+      final response = await _dio.get(
+        '$kReportsPath/receipts',
+        queryParameters: _params(1),
+      );
+      if (generation != _generation || !mounted) return;
+      final json = response.data as Map<String, dynamic>? ?? const {};
+      final page = ReceiptListPage.fromJson(json);
+      state = state.copyWith(
+        items: page.items,
+        total: page.total,
+        page: page.page,
+        pages: page.pages,
+        pageSize: page.pageSize,
+        query: _query,
+        sort: _sort,
+        loading: false,
+        loadingMore: false,
+        clearError: true,
+      );
+    } on DioException catch (e) {
+      if (generation != _generation || !mounted) return;
+      state = state.copyWith(
+        loading: false,
+        loadingMore: false,
+        error: reportsApiMessage(e, _localeCode()),
+      );
+    } catch (_) {
+      if (generation != _generation || !mounted) return;
+      state = state.copyWith(
+        loading: false,
+        loadingMore: false,
+        error: AppStrings.t('api_error_retry', _localeCode()),
+      );
+    }
+  }
+
+  /// Append the next server page (no duplicates, stale generation ignored).
+  Future<void> loadMore() async {
+    if (state.loading || state.loadingMore || !state.hasMore) return;
+    final generation = _generation;
+    final nextPage = state.page + 1;
+    state = state.copyWith(loadingMore: true, clearError: true);
+    try {
+      final response = await _dio.get(
+        '$kReportsPath/receipts',
+        queryParameters: _params(nextPage),
+      );
+      if (generation != _generation || !mounted) return;
+      final json = response.data as Map<String, dynamic>? ?? const {};
+      final page = ReceiptListPage.fromJson(json);
+      final seen = state.items.map((row) => row.saleId).toSet();
+      final merged = <ReceiptRow>[
+        ...state.items,
+        ...page.items.where((row) => seen.add(row.saleId)),
+      ];
+      state = state.copyWith(
+        items: merged,
+        total: page.total,
+        page: page.page,
+        pages: page.pages,
+        pageSize: page.pageSize,
+        loadingMore: false,
+        clearError: true,
+      );
+    } on DioException catch (e) {
+      if (generation != _generation || !mounted) return;
+      state = state.copyWith(
+        loadingMore: false,
+        error: reportsApiMessage(e, _localeCode()),
+      );
+    } catch (_) {
+      if (generation != _generation || !mounted) return;
+      state = state.copyWith(
+        loadingMore: false,
+        error: AppStrings.t('api_error_retry', _localeCode()),
+      );
+    }
+  }
+
+  /// Debounced search; resets pagination after the debounce window.
+  void setQuery(String value) {
+    _pendingQuery = value.trim();
+    _debounce?.cancel();
+    if (_pendingQuery == _query) return;
+    _debounce = Timer(kReceiptsSearchDebounce, () {
+      if (!mounted) return;
+      _query = _pendingQuery;
+      _loadReset();
+    });
+  }
+
+  /// Immediate clear from the search box clear button.
+  Future<void> clearQuery() {
+    _debounce?.cancel();
+    _pendingQuery = '';
+    if (_query.isEmpty) return Future<void>.value();
+    _query = '';
+    return _loadReset();
+  }
+
+  Future<void> setSort(String value) {
+    if (value == _sort) return Future<void>.value();
+    _sort = value == 'date_asc' ? 'date_asc' : 'date_desc';
+    return _loadReset();
+  }
+}
+
+final receiptsProvider =
+    StateNotifierProvider<ReceiptsController, ReceiptsState>((ref) {
+  final dio = ref.watch(apiClientProvider).dio;
+  final controller = ReceiptsController(
+    dio,
+    () => ref.read(localeProvider).flutterLocale.languageCode,
+    () => ref.read(reportFilterProvider),
+  );
+  ref.listen(reportFilterProvider, (previous, next) {
+    if (previous != next && controller.initialized) {
+      controller.onFilterChanged();
+    }
   });
   return controller;
 });

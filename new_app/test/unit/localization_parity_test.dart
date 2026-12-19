@@ -347,7 +347,9 @@ void main() {
       // `show_expected_benefit`, `edit_purchase_draft`,
       // `bulk_purchase_editing_draft` and `purchase_version_conflict` (4)
       // — 1935 → 1948.
-      expect(_map('en').keys.length, 1948);
+      // The Reports → Sales Receipts pass added 33 keys in ar/fr/en —
+      // 1948 → 1981.
+      expect(_map('en').keys.length, 1981);
       expect(_map('ar').keys.length, _map('en').keys.length);
       expect(_map('fr').keys.length, _map('en').keys.length);
     });

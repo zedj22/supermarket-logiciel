@@ -32,6 +32,8 @@ from app.schemas.report import (
     LoyaltyReportResponse,
     PeakHoursReportResponse,
     ProductReportResponse,
+    ReceiptDetailResponse,
+    ReceiptListResponse,
     SalesDetailResponse,
     SlowMovingResponse,
     SupplierReportResponse,
@@ -92,6 +94,62 @@ def sales_report(
         page=page,
         page_size=page_size,
     )
+
+
+@reports_router.get(
+    "/receipts",
+    response_model=ReceiptListResponse,
+    summary="Sales receipts history (complete, searchable, paginated)",
+    tags=["reports"],
+)
+def receipts_report(
+    date_from: date,
+    date_to: date,
+    q: str | None = Query(None, max_length=200),
+    status: str = Query("all", pattern="^(completed|void|all)$"),
+    payment_method: str | None = Query(None, pattern="^(cash|card|credit|partial)$"),
+    device_id: str | None = Query(None, max_length=100),
+    sort: str = Query("date_desc"),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=100),
+    user: User = Depends(require_permission(PermissionScope.REPORT_FINANCIAL)),
+    service: ReportService = Depends(_get_service),
+) -> ReceiptListResponse:
+    """Every receipt in the date range, searchable by receipt number,
+    customer (name/phone) or product (name/SKU/barcode), server-paginated.
+
+    Guarded by ``report_financial`` (the existing report scope); internal
+    cost/profit fields are only served here, never on the customer print
+    document."""
+    return service.receipts(
+        date_from=date_from,
+        date_to=date_to,
+        q=q,
+        status=status,
+        payment_method=payment_method,
+        device_id=device_id,
+        sort=sort,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@reports_router.get(
+    "/receipts/{sale_id}",
+    response_model=ReceiptDetailResponse,
+    summary="Sales receipt detail with internal profit (admin)",
+    tags=["reports"],
+)
+def receipt_detail(
+    sale_id: uuid.UUID,
+    user: User = Depends(require_permission(PermissionScope.REPORT_FINANCIAL)),
+    service: ReportService = Depends(_get_service),
+) -> ReceiptDetailResponse:
+    """Historical receipt detail + internal profit/cost (report_financial).
+
+    Read-only: viewing a receipt never changes stock, cash, ledger,
+    payments or the original sale."""
+    return service.receipt_detail(sale_id)
 
 
 @reports_router.get(
