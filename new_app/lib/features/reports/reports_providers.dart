@@ -169,6 +169,21 @@ class ReportFilter {
     }
   }
 
+  /// True when the range is a valid inclusive calendar interval.
+  ///
+  /// The filter may temporarily hold an invalid range while the user edits
+  /// one boundary first; controllers must not send it to the API until the
+  /// range is valid again.
+  bool get isValid => !dateFrom.isAfter(dateTo);
+
+  /// Guard for controllers that build query maps directly.
+  static bool isValidParams(Map<String, dynamic> params) {
+    final from = params['date_from'];
+    final to = params['date_to'];
+    if (from is String && to is String) return from.compareTo(to) <= 0;
+    return true;
+  }
+
   /// §11 query params shared by the ranged reports + the device filter.
   Map<String, dynamic> rangeParams() => <String, dynamic>{
         'date_from': reportDateParam(dateFrom),
@@ -195,22 +210,18 @@ class ReportFilterNotifier extends StateNotifier<ReportFilter> {
     state = ReportFilter.fromPreset(preset, deviceId: state.deviceId);
   }
 
+  /// Set the start date only.  The end date is never overwritten; if the
+  /// edited range is temporarily invalid, [ReportFilter.isValid] is false
+  /// until the user fixes the other boundary.
   void setDateFrom(DateTime value) {
     final day = DateTime(value.year, value.month, value.day);
-    state = state.copyWith(
-      preset: 'custom',
-      dateFrom: day,
-      dateTo: day.isAfter(state.dateTo) ? day : state.dateTo,
-    );
+    state = state.copyWith(preset: 'custom', dateFrom: day);
   }
 
+  /// Set the end date only.  The start date is never overwritten.
   void setDateTo(DateTime value) {
     final day = DateTime(value.year, value.month, value.day);
-    state = state.copyWith(
-      preset: 'custom',
-      dateTo: day,
-      dateFrom: day.isBefore(state.dateFrom) ? day : state.dateFrom,
-    );
+    state = state.copyWith(preset: 'custom', dateTo: day);
   }
 
   void setDevice(String? value) {
@@ -276,13 +287,15 @@ abstract class ReportTabController<T> extends StateNotifier<ReportTabState<T>> {
   T parse(Map<String, dynamic> json);
 
   Future<void> load() async {
+    final query = params();
+    if (!ReportFilter.isValidParams(query)) return;
     _initialized = true;
     final requestId = ++_requestId;
     state = ReportTabState<T>(data: state.data, loading: true);
     try {
       final response = await _dio.get(
         '$kReportsPath/$endpoint',
-        queryParameters: params(),
+        queryParameters: query,
       );
       if (requestId != _requestId) return;
       final json = response.data as Map<String, dynamic>? ?? const {};
@@ -925,10 +938,12 @@ class ReceiptsController extends StateNotifier<ReceiptsState> {
   Future<void> onFilterChanged() {
     _debounce?.cancel();
     _query = _pendingQuery.trim();
+    if (!_readFilter().isValid) return Future<void>.value();
     return _loadReset();
   }
 
   Future<void> _loadReset({bool keepItems = false}) async {
+    if (!_readFilter().isValid) return;
     initialized = true;
     _debounce?.cancel();
     final generation = ++_generation;
@@ -982,6 +997,7 @@ class ReceiptsController extends StateNotifier<ReceiptsState> {
 
   /// Append the next server page (no duplicates, stale generation ignored).
   Future<void> loadMore() async {
+    if (!_readFilter().isValid) return;
     if (state.loading || state.loadingMore || !state.hasMore) return;
     final generation = _generation;
     final nextPage = state.page + 1;

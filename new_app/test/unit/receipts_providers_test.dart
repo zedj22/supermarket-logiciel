@@ -402,6 +402,361 @@ void main() {
       expect(calls.last['page'], 1);
     });
 
+    test('custom same-day range sends local calendar dates', () async {
+      final dio = MockDio();
+      final calls = <Map<String, dynamic>>[];
+      when(() => dio.get(any(), queryParameters: any(named: 'queryParameters')))
+          .thenAnswer((invocation) async {
+        calls.add(Map<String, dynamic>.from(
+          invocation.namedArguments[#queryParameters] as Map,
+        ));
+        return okResponse('/api/v1/reports/receipts', _pageJson([]));
+      });
+      final container = makeContainer(dio);
+      addTearDown(container.dispose);
+      final controller = container.read(receiptsProvider.notifier);
+      await controller.load();
+
+      final filterNotifier = container.read(reportFilterProvider.notifier);
+      filterNotifier.setDateFrom(DateTime(2025, 12, 31));
+      filterNotifier.setDateTo(DateTime(2025, 12, 31));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(calls.last['date_from'], '2025-12-31');
+      expect(calls.last['date_to'], '2025-12-31');
+      expect(calls.last['page'], 1);
+      expect(container.read(reportFilterProvider).preset, 'custom');
+    });
+
+    test('range crossing month and year boundaries sends both dates', () async {
+      final dio = MockDio();
+      final calls = <Map<String, dynamic>>[];
+      when(() => dio.get(any(), queryParameters: any(named: 'queryParameters')))
+          .thenAnswer((invocation) async {
+        calls.add(Map<String, dynamic>.from(
+          invocation.namedArguments[#queryParameters] as Map,
+        ));
+        return okResponse('/api/v1/reports/receipts', _pageJson([]));
+      });
+      final container = makeContainer(dio);
+      addTearDown(container.dispose);
+      final controller = container.read(receiptsProvider.notifier);
+      await controller.load();
+
+      final filterNotifier = container.read(reportFilterProvider.notifier);
+      filterNotifier.setDateFrom(DateTime(2025, 12, 15));
+      filterNotifier.setDateTo(DateTime(2026, 1, 15));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(calls.last['date_from'], '2025-12-15');
+      expect(calls.last['date_to'], '2026-01-15');
+      expect(calls.last['page'], 1);
+    });
+
+    test('last_month preset crosses a year boundary correctly', () {
+      final filter = ReportFilter.fromPreset(
+        'last_month',
+        now: DateTime(2026, 1, 15),
+      );
+      expect(filter.dateFrom, DateTime(2025, 12, 1));
+      expect(filter.dateTo, DateTime(2025, 12, 31));
+      expect(filter.rangeParams()['date_from'], '2025-12-01');
+      expect(filter.rangeParams()['date_to'], '2025-12-31');
+    });
+
+    test('changing the date range resets pagination and totals', () async {
+      final dio = MockDio();
+      final calls = <Map<String, dynamic>>[];
+      when(() => dio.get(any(), queryParameters: any(named: 'queryParameters')))
+          .thenAnswer((invocation) async {
+        final params = Map<String, dynamic>.from(
+          invocation.namedArguments[#queryParameters] as Map,
+        );
+        calls.add(params);
+        if (params['date_from'] == reportDateParam(DateTime.now())) {
+          final page = params['page'] as int;
+          if (page == 1) {
+            return okResponse(
+              '/api/v1/reports/receipts',
+              _pageJson(
+                [_rowJson('s1'), _rowJson('s2')],
+                total: 3,
+                page: 1,
+                pages: 2,
+              ),
+            );
+          }
+          return okResponse(
+            '/api/v1/reports/receipts',
+            _pageJson([_rowJson('s3')], total: 3, page: 2, pages: 2),
+          );
+        }
+        return okResponse(
+          '/api/v1/reports/receipts',
+          _pageJson([_rowJson('new')], total: 1),
+        );
+      });
+      final container = makeContainer(dio);
+      addTearDown(container.dispose);
+      final controller = container.read(receiptsProvider.notifier);
+      await controller.load();
+      await controller.loadMore();
+      expect(container.read(receiptsProvider).items, hasLength(3));
+      expect(container.read(receiptsProvider).page, 2);
+
+      container.read(reportFilterProvider.notifier).setPreset('yesterday');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      final state = container.read(receiptsProvider);
+      expect(calls.last['page'], 1);
+      expect(
+        calls.last['date_from'],
+        reportDateParam(DateTime.now().subtract(const Duration(days: 1))),
+      );
+      expect(state.items.map((r) => r.saleId).toList(), ['new']);
+      expect(state.total, 1);
+      expect(state.pages, 1);
+      expect(state.hasMore, isFalse);
+    });
+
+    test('search and date filter combine, and filter reset restores today',
+        () async {
+      final dio = MockDio();
+      final calls = <Map<String, dynamic>>[];
+      when(() => dio.get(any(), queryParameters: any(named: 'queryParameters')))
+          .thenAnswer((invocation) async {
+        calls.add(Map<String, dynamic>.from(
+          invocation.namedArguments[#queryParameters] as Map,
+        ));
+        return okResponse('/api/v1/reports/receipts', _pageJson([]));
+      });
+      final container = makeContainer(dio);
+      addTearDown(container.dispose);
+      final controller = container.read(receiptsProvider.notifier);
+      await controller.load();
+
+      final filterNotifier = container.read(reportFilterProvider.notifier);
+      filterNotifier.setPreset('yesterday');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      controller.setQuery('widget');
+      await Future<void>.delayed(kReceiptsSearchDebounce + const Duration(milliseconds: 20));
+
+      expect(calls.last['q'], 'widget');
+      expect(
+        calls.last['date_from'],
+        reportDateParam(DateTime.now().subtract(const Duration(days: 1))),
+      );
+      expect(calls.last['page'], 1);
+
+      await controller.clearQuery();
+      expect(calls.last.containsKey('q'), isFalse);
+      expect(
+        calls.last['date_from'],
+        reportDateParam(DateTime.now().subtract(const Duration(days: 1))),
+      );
+
+      filterNotifier.reset();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(calls.last['date_from'], reportDateParam(DateTime.now()));
+      expect(calls.last['date_to'], reportDateParam(DateTime.now()));
+      expect(calls.last.containsKey('q'), isFalse);
+    });
+
+    test('start date changes preserve the end date across multiple edits',
+        () async {
+      final dio = MockDio();
+      final calls = <Map<String, dynamic>>[];
+      when(() => dio.get(any(), queryParameters: any(named: 'queryParameters')))
+          .thenAnswer((invocation) async {
+        calls.add(Map<String, dynamic>.from(
+          invocation.namedArguments[#queryParameters] as Map,
+        ));
+        return okResponse('/api/v1/reports/receipts', _pageJson([]));
+      });
+      final container = makeContainer(dio);
+      addTearDown(container.dispose);
+      final controller = container.read(receiptsProvider.notifier);
+      await controller.load();
+
+      final filterNotifier = container.read(reportFilterProvider.notifier);
+      filterNotifier.setDateFrom(DateTime(2026, 12, 1));
+      filterNotifier.setDateTo(DateTime(2026, 12, 20));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(container.read(reportFilterProvider).dateFrom, DateTime(2026, 12, 1));
+      expect(container.read(reportFilterProvider).dateTo, DateTime(2026, 12, 20));
+
+      // Changing the start again must never move the end date.
+      filterNotifier.setDateFrom(DateTime(2026, 12, 5));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(container.read(reportFilterProvider).dateFrom, DateTime(2026, 12, 5));
+      expect(container.read(reportFilterProvider).dateTo, DateTime(2026, 12, 20));
+      expect(calls.last['date_from'], '2026-12-05');
+      expect(calls.last['date_to'], '2026-12-20');
+      expect(calls.last['page'], 1);
+
+      filterNotifier.setDateFrom(DateTime(2026, 12, 10));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(container.read(reportFilterProvider).dateFrom, DateTime(2026, 12, 10));
+      expect(container.read(reportFilterProvider).dateTo, DateTime(2026, 12, 20));
+      expect(calls.last['date_from'], '2026-12-10');
+      expect(calls.last['date_to'], '2026-12-20');
+    });
+
+    test('end date changes preserve the start date across multiple edits',
+        () async {
+      final dio = MockDio();
+      final calls = <Map<String, dynamic>>[];
+      when(() => dio.get(any(), queryParameters: any(named: 'queryParameters')))
+          .thenAnswer((invocation) async {
+        calls.add(Map<String, dynamic>.from(
+          invocation.namedArguments[#queryParameters] as Map,
+        ));
+        return okResponse('/api/v1/reports/receipts', _pageJson([]));
+      });
+      final container = makeContainer(dio);
+      addTearDown(container.dispose);
+      final controller = container.read(receiptsProvider.notifier);
+      await controller.load();
+
+      final filterNotifier = container.read(reportFilterProvider.notifier);
+      filterNotifier.setDateFrom(DateTime(2026, 12, 1));
+      filterNotifier.setDateTo(DateTime(2026, 12, 20));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      filterNotifier.setDateTo(DateTime(2026, 12, 25));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(container.read(reportFilterProvider).dateFrom, DateTime(2026, 12, 1));
+      expect(container.read(reportFilterProvider).dateTo, DateTime(2026, 12, 25));
+      expect(calls.last['date_from'], '2026-12-01');
+      expect(calls.last['date_to'], '2026-12-25');
+
+      filterNotifier.setDateTo(DateTime(2026, 12, 30));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(container.read(reportFilterProvider).dateFrom, DateTime(2026, 12, 1));
+      expect(container.read(reportFilterProvider).dateTo, DateTime(2026, 12, 30));
+      expect(calls.last['date_from'], '2026-12-01');
+      expect(calls.last['date_to'], '2026-12-30');
+      expect(container.read(reportFilterProvider).preset, 'custom');
+    });
+
+    test('invalid range sends no request and recovers when corrected', () async {
+      final dio = MockDio();
+      final calls = <Map<String, dynamic>>[];
+      when(() => dio.get(any(), queryParameters: any(named: 'queryParameters')))
+          .thenAnswer((invocation) async {
+        calls.add(Map<String, dynamic>.from(
+          invocation.namedArguments[#queryParameters] as Map,
+        ));
+        return okResponse('/api/v1/reports/receipts', _pageJson([_rowJson('keep')]));
+      });
+      final container = makeContainer(dio);
+      addTearDown(container.dispose);
+      final controller = container.read(receiptsProvider.notifier);
+      await controller.load();
+      expect(calls, hasLength(1));
+
+      final filterNotifier = container.read(reportFilterProvider.notifier);
+      // Start is today; moving the end to an earlier date makes the range invalid.
+      filterNotifier.setDateTo(DateTime(2026, 12, 1));
+      filterNotifier.setDateFrom(DateTime(2026, 12, 10));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(container.read(reportFilterProvider).isValid, isFalse);
+      expect(calls, hasLength(1),
+          reason: 'invalid range must not reach the API');
+      // Existing rows stay visible while the user fixes the range.
+      expect(container.read(receiptsProvider).items.single.saleId, 'keep');
+
+      // A refresh/load while invalid also sends nothing.
+      await controller.refresh();
+      expect(calls, hasLength(1));
+
+      // Correcting the end date produces a valid range and a fresh request.
+      filterNotifier.setDateTo(DateTime(2026, 12, 20));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(container.read(reportFilterProvider).isValid, isTrue);
+      expect(calls, hasLength(2));
+      expect(calls.last['date_from'], '2026-12-10');
+      expect(calls.last['date_to'], '2026-12-20');
+      expect(calls.last['page'], 1);
+    });
+
+    test('valid custom range change resets pagination after page 2', () async {
+      final dio = MockDio();
+      final calls = <Map<String, dynamic>>[];
+      when(() => dio.get(any(), queryParameters: any(named: 'queryParameters')))
+          .thenAnswer((invocation) async {
+        final params = Map<String, dynamic>.from(
+          invocation.namedArguments[#queryParameters] as Map,
+        );
+        calls.add(params);
+        if (params['date_from'] != '2026-12-01') {
+          final page = params['page'] as int;
+          if (page == 1) {
+            return okResponse(
+              '/api/v1/reports/receipts',
+              _pageJson([_rowJson('a'), _rowJson('b')],
+                  total: 3, page: 1, pages: 2),
+            );
+          }
+          return okResponse(
+            '/api/v1/reports/receipts',
+            _pageJson([_rowJson('c')], total: 3, page: 2, pages: 2),
+          );
+        }
+        return okResponse(
+          '/api/v1/reports/receipts',
+          _pageJson([_rowJson('new')], total: 1),
+        );
+      });
+      final container = makeContainer(dio);
+      addTearDown(container.dispose);
+      final controller = container.read(receiptsProvider.notifier);
+      await controller.load();
+      await controller.loadMore();
+      expect(container.read(receiptsProvider).page, 2);
+
+      final filterNotifier = container.read(reportFilterProvider.notifier);
+      filterNotifier.setDateFrom(DateTime(2026, 12, 1));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(calls.last['date_from'], '2026-12-01');
+      expect(calls.last['date_to'], '2026-12-20');
+      expect(calls.last['page'], 1);
+      final state = container.read(receiptsProvider);
+      expect(state.items.map((r) => r.saleId).toList(), ['new']);
+      expect(state.total, 1);
+      expect(state.hasMore, isFalse);
+    });
+
+    test('preset still resolves both bounds after a custom range', () async {
+      final dio = MockDio();
+      final calls = <Map<String, dynamic>>[];
+      when(() => dio.get(any(), queryParameters: any(named: 'queryParameters')))
+          .thenAnswer((invocation) async {
+        calls.add(Map<String, dynamic>.from(
+          invocation.namedArguments[#queryParameters] as Map,
+        ));
+        return okResponse('/api/v1/reports/receipts', _pageJson([]));
+      });
+      final container = makeContainer(dio);
+      addTearDown(container.dispose);
+      final controller = container.read(receiptsProvider.notifier);
+      await controller.load();
+
+      final filterNotifier = container.read(reportFilterProvider.notifier);
+      filterNotifier.setDateFrom(DateTime(2026, 12, 1));
+      filterNotifier.setDateTo(DateTime(2026, 12, 20));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(container.read(reportFilterProvider).preset, 'custom');
+
+      filterNotifier.setPreset('yesterday');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      final yesterday = DateTime.now().subtract(const Duration(days: 1));
+      expect(container.read(reportFilterProvider).preset, 'yesterday');
+      expect(calls.last['date_from'], reportDateParam(yesterday));
+      expect(calls.last['date_to'], reportDateParam(yesterday));
+      expect(calls.last['page'], 1);
+    });
+
     test('error mapping: 403 → localized permission_denied', () async {
       final dio = MockDio();
       when(() => dio.get(any(), queryParameters: any(named: 'queryParameters')))

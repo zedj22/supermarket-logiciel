@@ -97,7 +97,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen>
       context: context,
       initialDate: from ? current.dateFrom : current.dateTo,
       firstDate: DateTime(2020, 1, 1),
-      lastDate: DateTime.now(),
+      lastDate: DateTime(2100, 12, 31),
     );
     if (picked == null || !mounted) return;
     if (from) {
@@ -474,7 +474,10 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen>
       ),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        child: Wrap(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
           spacing: 8,
           runSpacing: 8,
           crossAxisAlignment: WrapCrossAlignment.center,
@@ -557,6 +560,20 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen>
                 onPressed: notifier.reset,
                 color: theme.colorScheme.error,
                 icon: const Icon(Icons.filter_alt_off_outlined, size: 20),
+              ),
+          ],
+            ),
+            if (!filter.isValid)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  AppStrings.t('report_invalid_range', loc),
+                  key: const Key('reports-date-range-error'),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.error,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
               ),
           ],
         ),

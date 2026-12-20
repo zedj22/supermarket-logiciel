@@ -179,7 +179,8 @@ void main() {
           reportDateParam(DateTime.now()));
     });
 
-    test('notifier: presets preserve device, custom range clamps bounds', () {
+    test('notifier: presets preserve device, custom dates stay independent',
+        () {
       final notifier = ReportFilterNotifier();
       notifier.setDevice(' POS-1 ');
       expect(notifier.state.deviceId, 'POS-1');
@@ -188,11 +189,26 @@ void main() {
       expect(notifier.state.preset, 'yesterday');
       expect(notifier.state.deviceId, 'POS-1', reason: 'device survives preset');
 
-      // Picking a start after the current end drags the end along.
-      final far = notifier.state.dateTo.add(const Duration(days: 3));
+      // Picking a start after the current end must NOT drag the end along.
+      final oldEnd = notifier.state.dateTo;
+      final far = oldEnd.add(const Duration(days: 3));
       notifier.setDateFrom(far);
       expect(notifier.state.preset, 'custom');
-      expect(notifier.state.dateTo, far);
+      expect(notifier.state.dateFrom, far);
+      expect(notifier.state.dateTo, oldEnd);
+      expect(notifier.state.isValid, isFalse);
+
+      // Picking an end before the current start must NOT drag the start along.
+      final farEnd = DateTime(2020, 1, 1);
+      notifier.setDateTo(farEnd);
+      expect(notifier.state.dateFrom, far);
+      expect(notifier.state.dateTo, farEnd);
+      expect(notifier.state.isValid, isFalse);
+
+      // Fixing the end date makes the range valid without touching the start.
+      notifier.setDateTo(far.add(const Duration(days: 2)));
+      expect(notifier.state.dateFrom, far);
+      expect(notifier.state.isValid, isTrue);
 
       notifier.setDevice('');
       expect(notifier.state.deviceId, isNull);
