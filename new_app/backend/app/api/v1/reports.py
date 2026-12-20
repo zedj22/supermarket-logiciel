@@ -109,6 +109,7 @@ def receipts_report(
     status: str = Query("all", pattern="^(completed|void|all)$"),
     payment_method: str | None = Query(None, pattern="^(cash|card|credit|partial)$"),
     device_id: str | None = Query(None, max_length=100),
+    tz: str | None = Query(None, max_length=64),
     sort: str = Query("date_desc"),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
@@ -117,6 +118,10 @@ def receipts_report(
 ) -> ReceiptListResponse:
     """Every receipt in the date range, searchable by receipt number,
     customer (name/phone) or product (name/SKU/barcode), server-paginated.
+
+    ``date_from``/``date_to`` are inclusive local calendar dates in ``tz``
+    (an IANA zone name; defaults to ``STORE_TIMEZONE``).  They are converted
+    once to a half-open UTC interval before the SQL comparison.
 
     Guarded by ``report_financial`` (the existing report scope); internal
     cost/profit fields are only served here, never on the customer print
@@ -128,6 +133,7 @@ def receipts_report(
         status=status,
         payment_method=payment_method,
         device_id=device_id,
+        tz=tz,
         sort=sort,
         page=page,
         page_size=page_size,

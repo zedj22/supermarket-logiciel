@@ -12,7 +12,8 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime, timedelta, timezone
-from decimal import ROUND_DOWN, Decimal
+from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.testclient import TestClient
@@ -101,8 +102,12 @@ def cashier(client):
 _seq = {"n": 0}
 
 
+ALGIERS = ZoneInfo("Africa/Algiers")
+
+
 def _today() -> date:
-    return datetime.now(timezone.utc).date()
+    """Today's calendar date in the store timezone (default Africa/Algiers)."""
+    return datetime.now(ALGIERS).date()
 
 
 def _product(client, headers, **overrides) -> dict:
@@ -292,10 +297,11 @@ def test_date_range_boundaries_across_year(client, admin, db):
     product = _product(client, admin)
     dec_sale = _sale(client, admin, [_line(product["id"])], paid="100.000")
     jan_sale = _sale(client, admin, [_line(product["id"])], paid="100.000")
+    # Algiers is UTC+1: 23:59:59 local Dec 31 = 22:59:59Z; local Jan 1 00:00 = 23:00Z Dec 31.
     row = db.get(Sale, uuid.UUID(dec_sale["id"]))
-    row.sale_date = datetime(2025, 12, 31, 23, 59, 59, tzinfo=timezone.utc)
+    row.sale_date = datetime(2025, 12, 31, 22, 59, 59, tzinfo=timezone.utc)
     row2 = db.get(Sale, uuid.UUID(jan_sale["id"]))
-    row2.sale_date = datetime(2026, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
+    row2.sale_date = datetime(2025, 12, 31, 23, 0, 0, tzinfo=timezone.utc)
     db.commit()
 
     dec = _receipts(
@@ -717,3 +723,194 @@ def test_viewing_and_printing_do_not_mutate_data(client, admin, db):
     assert print_resp.status_code == 200
     after = snapshot()
     assert after == before
+
+
+# ── Store-timezone (Africa/Algiers) date filtering ────────────────────────
+
+
+def _set_sale_date(db, sale_id: str, moment: datetime) -> None:
+    row = db.get(Sale, uuid.UUID(sale_id))
+    row.sale_date = moment
+    db.commit()
+
+
+def _ids(body: dict) -> set[str]:
+    return {r["sale_id"] for r in body["items"]}
+
+
+def test_local_day_half_open_window_includes_start_and_excludes_next_midnight(
+    client, admin, db
+):
+    product = _product(client, admin)
+    ids = {}
+    for name in (
+        "before",
+        "start",
+        "mid1",
+        "mid2",
+        "end",
+        "after",
+    ):
+        ids[name] = _sale(client, admin, [_line(product["id"])], paid="100.000")["id"]
+    # Algiers = UTC+1. Local day 2026-06-10 = [2026-06-09 23:00Z, 2026-06-10 23:00Z).
+    _set_sale_date(db, ids["before"], datetime(2026, 6, 9, 22, 59, 59, tzinfo=timezone.utc))
+    _set_sale_date(db, ids["start"], datetime(2026, 6, 9, 23, 0, 0, tzinfo=timezone.utc))
+    _set_sale_date(db, ids["mid1"], datetime(2026, 6, 10, 9, 30, 0, tzinfo=timezone.utc))
+    _set_sale_date(db, ids["mid2"], datetime(2026, 6, 10, 22, 59, 59, tzinfo=timezone.utc))
+    _set_sale_date(db, ids["end"], datetime(2026, 6, 10, 23, 0, 0, tzinfo=timezone.utc))
+    _set_sale_date(db, ids["after"], datetime(2026, 6, 11, 5, 0, 0, tzinfo=timezone.utc))
+
+    body = _receipts(client, admin, day=date(2026, 6, 10))
+    assert body["total"] == 3
+    assert _ids(body) == {ids["start"], ids["mid1"], ids["mid2"]}
+
+    # The exact next-local-midnight receipt belongs to the next day, not this one.
+    next_day = _receipts(client, admin, day=date(2026, 6, 11))
+    assert ids["end"] in _ids(next_day)
+    assert ids["after"] in _ids(next_day)
+    assert ids["start"] not in _ids(next_day)
+
+    # Custom range includes the end day in full and excludes the day after it.
+    custom = _receipts(
+        client, admin, date_from="2026-06-10", date_to="2026-06-11"
+    )
+    assert _ids(custom) == {
+        ids["start"],
+        ids["mid1"],
+        ids["mid2"],
+        ids["end"],
+        ids["after"],
+    }
+
+
+def test_multiple_receipts_same_local_day_all_returned(client, admin, db):
+    product = _product(client, admin)
+    created = []
+    for minute in (0, 15, 30, 45):
+        sid = _sale(client, admin, [_line(product["id"])], paid="100.000")["id"]
+        _set_sale_date(
+            db, sid, datetime(2026, 7, 4, 10, minute, 0, tzinfo=timezone.utc)
+        )
+        created.append(sid)
+    body = _receipts(client, admin, day=date(2026, 7, 4), sort="date_asc")
+    assert body["total"] == 4
+    assert len(body["items"]) == 4
+    assert _ids(body) == set(created)
+
+
+def test_midnight_month_and_year_transitions_use_local_day(client, admin, db):
+    product = _product(client, admin)
+    # Local Jun 30 23:30 = 22:30Z Jun 30; local Jul 1 00:30 = 23:30Z Jun 30.
+    june = _sale(client, admin, [_line(product["id"])], paid="100.000")["id"]
+    july = _sale(client, admin, [_line(product["id"])], paid="100.000")["id"]
+    _set_sale_date(db, june, datetime(2026, 6, 30, 22, 30, 0, tzinfo=timezone.utc))
+    _set_sale_date(db, july, datetime(2026, 6, 30, 23, 30, 0, tzinfo=timezone.utc))
+    # Local Dec 31 23:30 = 22:30Z Dec 31; local Jan 1 00:30 = 23:30Z Dec 31.
+    dec = _sale(client, admin, [_line(product["id"])], paid="100.000")["id"]
+    jan = _sale(client, admin, [_line(product["id"])], paid="100.000")["id"]
+    _set_sale_date(db, dec, datetime(2025, 12, 31, 22, 30, 0, tzinfo=timezone.utc))
+    _set_sale_date(db, jan, datetime(2025, 12, 31, 23, 30, 0, tzinfo=timezone.utc))
+
+    june_body = _receipts(client, admin, date_from="2026-06-01", date_to="2026-06-30")
+    july_body = _receipts(client, admin, date_from="2026-07-01", date_to="2026-07-31")
+    assert _ids(june_body) == {june}
+    assert _ids(july_body) == {july}
+
+    dec_body = _receipts(client, admin, date_from="2025-12-01", date_to="2025-12-31")
+    jan_body = _receipts(client, admin, date_from="2026-01-01", date_to="2026-01-31")
+    assert _ids(dec_body) == {dec}
+    assert _ids(jan_body) == {jan}
+
+
+def test_africa_algiers_conversion_and_explicit_tz_override(client, admin, db):
+    product = _product(client, admin)
+    sale = _sale(client, admin, [_line(product["id"])], paid="100.000")["id"]
+    # Real-world case: 00:02 local Oct 18 in Algiers is 23:02Z Oct 17.
+    _set_sale_date(db, sale, datetime(2026, 10, 17, 23, 2, 41, tzinfo=timezone.utc))
+
+    algiers_day = _receipts(client, admin, day=date(2026, 10, 18), tz="Africa/Algiers")
+    assert algiers_day["total"] == 1
+    assert _ids(algiers_day) == {sale}
+    # Default timezone is the store timezone (Africa/Algiers).
+    assert _ids(_receipts(client, admin, day=date(2026, 10, 18))) == {sale}
+    assert _receipts(client, admin, day=date(2026, 10, 17))["total"] == 0
+
+    # Explicit UTC interpretation resolves the same instant to Oct 17 instead.
+    utc_prev = _receipts(client, admin, day=date(2026, 10, 17), tz="UTC")
+    utc_next = _receipts(client, admin, day=date(2026, 10, 18), tz="UTC")
+    assert _ids(utc_prev) == {sale}
+    assert utc_next["total"] == 0
+
+    bad = client.get(
+        "/api/v1/reports/receipts",
+        params={"date_from": "2026-10-18", "date_to": "2026-10-18", "tz": "Not/AZone"},
+        headers=admin,
+    )
+    assert bad.status_code == 422
+    assert bad.json()["error"]["code"] == "REPORT_INVALID_TIMEZONE"
+
+
+def test_empty_local_day_returns_no_receipts(client, admin, db):
+    product = _product(client, admin)
+    sale = _sale(client, admin, [_line(product["id"])], paid="100.000")["id"]
+    _set_sale_date(db, sale, datetime(2026, 8, 5, 12, 0, 0, tzinfo=timezone.utc))
+    body = _receipts(client, admin, day=date(2026, 8, 6))
+    assert body["items"] == []
+    assert body["total"] == 0
+    assert body["pages"] == 0
+
+
+def test_search_and_local_date_filter_work_together(client, admin, db):
+    product = _product(client, admin, name="Boundary Widget")
+    customer = _customer(client, admin, "Boundary Buyer")
+    in_range = _sale(
+        client,
+        admin,
+        [_line(product["id"])],
+        paid="100.000",
+        customer_id=customer["id"],
+    )["id"]
+    out_range = _sale(
+        client,
+        admin,
+        [_line(product["id"])],
+        paid="100.000",
+        customer_id=customer["id"],
+    )["id"]
+    _set_sale_date(db, in_range, datetime(2026, 9, 1, 23, 30, 0, tzinfo=timezone.utc))
+    _set_sale_date(db, out_range, datetime(2026, 9, 1, 22, 30, 0, tzinfo=timezone.utc))
+
+    body = _receipts(client, admin, day=date(2026, 9, 2), q="boundary")
+    assert body["total"] == 1
+    assert _ids(body) == {in_range}
+    assert _receipts(client, admin, day=date(2026, 9, 2), q="nomatch")["total"] == 0
+
+
+def test_pagination_counts_follow_changed_local_date_range(client, admin, db):
+    product = _product(client, admin)
+    first_day = []
+    for hour in (8, 9, 10, 11, 12):
+        sid = _sale(client, admin, [_line(product["id"])], paid="100.000")["id"]
+        _set_sale_date(db, sid, datetime(2026, 5, 3, hour, 0, 0, tzinfo=timezone.utc))
+        first_day.append(sid)
+    second_day = []
+    for hour in (8, 9):
+        sid = _sale(client, admin, [_line(product["id"])], paid="100.000")["id"]
+        _set_sale_date(db, sid, datetime(2026, 5, 4, hour, 0, 0, tzinfo=timezone.utc))
+        second_day.append(sid)
+
+    page1 = _receipts(
+        client, admin, day=date(2026, 5, 3), page=1, page_size=2
+    )
+    assert page1["total"] == 5
+    assert page1["pages"] == 3
+    assert page1["page"] == 1
+
+    # Changing the range resets totals/pages for page 1 of the new range.
+    changed = _receipts(
+        client, admin, day=date(2026, 5, 4), page=1, page_size=2
+    )
+    assert changed["total"] == 2
+    assert changed["pages"] == 1
+    assert _ids(changed) == set(second_day)
+    assert set(first_day).isdisjoint(_ids(changed))

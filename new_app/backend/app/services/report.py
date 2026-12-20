@@ -13,7 +13,9 @@ from datetime import date, datetime, time, timedelta, timezone
 from decimal import ROUND_DOWN, Decimal
 from typing import Any
 
+from app.core.config import settings
 from app.core.exceptions import ValidationError
+from app.domain.timezone import InvalidTimezoneError, local_date_window_utc
 from app.domain.unit_conversions import to_decimal
 from app.domain.valuation import quantize_money
 from app.models.enums import SaleStatus
@@ -1000,6 +1002,7 @@ class ReportService:
         status: str = "all",
         payment_method: str | None = None,
         device_id: str | None = None,
+        tz: str | None = None,
         sort: str = "date_desc",
         page: int = 1,
         page_size: int = 50,
@@ -1014,6 +1017,17 @@ class ReportService:
         nothing (profit fields are null), matching the financial report.
         """
         self._validate_range(date_from, date_to)
+        try:
+            start_utc, end_utc = local_date_window_utc(
+                date_from, date_to, tz or settings.STORE_TIMEZONE
+            )
+        except InvalidTimezoneError:
+            raise ValidationError(
+                message="Unsupported timezone",
+                details={"tz": tz or settings.STORE_TIMEZONE},
+                code="REPORT_INVALID_TIMEZONE",
+                message_key="reports.invalidRange",
+            ) from None
         if sort not in self.RECEIPT_SORTS:
             raise ValidationError(
                 message="Unsupported receipt sort field",
@@ -1024,8 +1038,8 @@ class ReportService:
         page = max(1, page)
         page_size = max(1, min(page_size, 100))
         rows, total, aggregates = self.repo.receipt_rows(
-            date_from=date_from,
-            date_to=date_to,
+            start_utc=start_utc,
+            end_utc=end_utc,
             q=q,
             status=status,
             payment_method=payment_method,

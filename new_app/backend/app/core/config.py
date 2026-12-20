@@ -213,6 +213,10 @@ class Settings(BaseSettings):
 
     # Store defaults (Phase 2+ will expand these)
     STORE_NAME: str = "Klick POS"
+    # IANA timezone of the business day.  Calendar-date filters are resolved
+    # to local midnight boundaries in this zone, then converted once to UTC
+    # for comparison against ``timestamptz`` columns.
+    STORE_TIMEZONE: str = "Africa/Algiers"
 
     # Phase 16 — LAN / multi-PC.
     #

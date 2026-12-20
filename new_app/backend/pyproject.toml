@@ -29,6 +29,8 @@ dependencies = [
     "python-bidi>=0.4.2",
     # Phase 15 XLSX exports (approved after the G7 gate).
     "openpyxl>=3.1.0",
+    # IANA timezone database for zoneinfo on Windows (store-local calendar days).
+    "tzdata>=2024.1",
 ]
 
 [project.optional-dependencies]

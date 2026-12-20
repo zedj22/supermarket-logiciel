@@ -1463,8 +1463,8 @@ class ReportRepository:
     def receipt_rows(
         self,
         *,
-        date_from: date,
-        date_to: date,
+        start_utc: datetime,
+        end_utc: datetime,
         q: str | None = None,
         status: str = "all",
         payment_method: str | None = None,
@@ -1480,7 +1480,11 @@ class ReportRepository:
         the page's sale ids (no per-row query / no N+1). Ordering is stable:
         ``(sale_date, id)`` with a unique tie-breaker.
         """
-        where: list = list(_window(Sale.sale_date, date_from, date_to))
+        # Half-open UTC interval already resolved from local calendar days.
+        where: list = [
+            Sale.sale_date >= start_utc,
+            Sale.sale_date < end_utc,
+        ]
         if status and status != "all":
             where.append(Sale.status == status)
         if payment_method:
