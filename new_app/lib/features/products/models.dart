@@ -122,6 +122,10 @@ class ProductModel {
   final String? categoryName;
   final bool isArchived;
 
+  /// Authoritative creation timestamp from the server
+  /// (`products.created_at`), null when the payload has none.
+  final DateTime? createdAt;
+
   /// Authoritative last-modification timestamp from the server
   /// (`products.updated_at`), null when the payload has none.
   final DateTime? updatedAt;
@@ -148,8 +152,23 @@ class ProductModel {
     this.categoryId,
     this.categoryName,
     this.isArchived = false,
+    this.createdAt,
     this.updatedAt,
   });
+
+  /// The most relevant activity time for display only.
+  ///
+  /// A newly created product has `updated_at == created_at` (or no
+  /// `updated_at` in legacy payloads): show creation time. Once edited,
+  /// `updated_at` is later: show the modification time. Invalid timestamps
+  /// parse to null and fall back safely without touching the source data.
+  DateTime? get lastActivityAt {
+    final created = createdAt;
+    final updated = updatedAt;
+    if (updated == null) return created;
+    if (created == null) return updated;
+    return updated.isAfter(created) ? updated : created;
+  }
 
   factory ProductModel.fromJson(Map<String, dynamic> json) {
     return ProductModel(
@@ -178,6 +197,7 @@ class ProductModel {
       categoryId: json['category_id'] as String?,
       categoryName: json['category_name'] as String?,
       isArchived: json['is_archived'] as bool? ?? false,
+      createdAt: DateTime.tryParse('${json['created_at'] ?? ''}'),
       updatedAt: DateTime.tryParse('${json['updated_at'] ?? ''}'),
     );
   }

@@ -13,6 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supermarket_pos/core/strings.dart';
 import 'package:supermarket_pos/features/auth/auth_provider.dart';
 import 'package:supermarket_pos/features/auth/credential_storage.dart';
+import 'package:supermarket_pos/features/products/product_last_activity.dart';
 import 'package:supermarket_pos/features/products/product_table_config.dart';
 import 'package:supermarket_pos/features/products/products_screen.dart';
 import 'package:supermarket_pos/main.dart';
@@ -102,6 +103,8 @@ Map<String, dynamic> _productJson({
   String quantity = '10.0',
   String? categoryId,
   String? categoryName,
+  String createdAt = '2026-01-01T00:00:00Z',
+  String? updatedAt = '2026-01-01T00:00:00Z',
 }) =>
     {
       'id': id,
@@ -122,11 +125,16 @@ Map<String, dynamic> _productJson({
       'category_name': categoryName,
       'is_archived': false,
       'archived_at': null,
-      'created_at': '2026-01-01T00:00:00Z',
-      'updated_at': '2026-01-01T00:00:00Z',
+      'created_at': createdAt,
+      'updated_at': updatedAt,
     };
 
-Map<String, dynamic> _productsListBody() => {
+Map<String, dynamic> _productsListBody({
+  String p1CreatedAt = '2026-01-01T00:00:00Z',
+  String? p1UpdatedAt = '2026-01-01T00:00:00Z',
+  String p2CreatedAt = '2026-01-01T00:00:00Z',
+  String? p2UpdatedAt = '2026-01-01T00:00:00Z',
+}) => {
       'items': [
         _productJson(
           id: _p1,
@@ -134,6 +142,8 @@ Map<String, dynamic> _productsListBody() => {
           barcode: '111222333',
           categoryId: '00000000-0000-0000-0000-0000000000c1',
           categoryName: 'Drinks',
+          createdAt: p1CreatedAt,
+          updatedAt: p1UpdatedAt,
         ),
         _productJson(
           id: _p2,
@@ -142,6 +152,8 @@ Map<String, dynamic> _productsListBody() => {
           price: '50.0',
           cost: '30.0',
           quantity: '20.0',
+          createdAt: p2CreatedAt,
+          updatedAt: p2UpdatedAt,
         ),
       ],
       'total': 2,
@@ -203,6 +215,7 @@ void main() {
     MockDio dio, {
     List<Map<String, dynamic>>? productQueries,
     Map<String, dynamic>? bulkResponse,
+    Map<String, dynamic>? productsBody,
     List<String>? scopes,
   }) {
     when(() => dio.interceptors).thenReturn(Interceptors());
@@ -245,7 +258,7 @@ void main() {
           productQueries.add(Map<String, dynamic>.from(params));
         }
       }
-      return ok(_productsPath, _productsListBody());
+      return ok(_productsPath, productsBody ?? _productsListBody());
     });
     when(
       () => dio.get(
@@ -772,6 +785,227 @@ void main() {
       expect(stored, isNotNull);
       expect(stored, isNot(contains(ProductColumn.unit.name)));
       expect(stored, contains(ProductColumn.actions.name));
+    });
+  });
+
+  group('Last Activity column', () {
+    testWidgets(
+        'is hidden by default; enabling shows creation date for new '
+        'products and modification date for edited products', (tester) async {
+      final dio = MockDio();
+      final queries = <Map<String, dynamic>>[];
+      stub(
+        dio,
+        productQueries: queries,
+        productsBody: _productsListBody(
+          p1CreatedAt: '2026-01-01T00:00:00Z',
+          p1UpdatedAt: '2026-01-01T00:00:00Z',
+          p2CreatedAt: '2026-01-02T09:15:00Z',
+          p2UpdatedAt: '2026-06-15T10:30:00Z',
+        ),
+      );
+      await pumpProducts(tester, dio);
+
+      // Default: the optional column is not rendered.
+      expect(
+        find.byKey(const Key('product-last-activity-$_p1')),
+        findsNothing,
+      );
+
+      await tester.tap(find.byKey(const Key('products-columns-button')));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(
+        find.byKey(const Key('products-column-toggle-markup')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const Key('products-column-toggle-markup')),
+      );
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(
+        find.byKey(const Key('products-column-toggle-lastActivity')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const Key('products-column-toggle-lastActivity')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('products-columns-close')));
+      await tester.pumpAndSettle();
+
+      expect(find.text(AppStrings.t('last_activity', 'ar')), findsOneWidget);
+      final newText = tester.widget<Text>(
+        find.byKey(const Key('product-last-activity-$_p1')),
+      );
+      expect(
+        newText.data,
+        formatProductLastActivity(
+          DateTime.parse('2026-01-01T00:00:00Z'),
+          'ar',
+        ),
+      );
+      final editedText = tester.widget<Text>(
+        find.byKey(const Key('product-last-activity-$_p2')),
+      );
+      expect(
+        editedText.data,
+        formatProductLastActivity(
+          DateTime.parse('2026-06-15T10:30:00Z'),
+          'ar',
+        ),
+      );
+      final tooltip = tester.widget<Tooltip>(
+        find.ancestor(
+          of: find.byKey(const Key('product-last-activity-$_p2')),
+          matching: find.byType(Tooltip),
+        ),
+      );
+      expect(
+        tooltip.message,
+        formatProductLastActivityTooltip(
+          DateTime.parse('2026-06-15T10:30:00Z'),
+          'ar',
+        ),
+      );
+
+      // Existing Last Edited sorting still works with the column enabled.
+      await tester.tap(find.byKey(const Key('products-sort-filter')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.text('${AppStrings.t('last_edited', 'ar')} ↓').last,
+      );
+      await tester.pumpAndSettle();
+      expect(queries.last['sort_by'], 'updated_at');
+      expect(queries.last['sort_order'], 'desc');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('falls back to creation date when updated_at is null',
+        (tester) async {
+      final dio = MockDio();
+      stub(
+        dio,
+        productsBody: _productsListBody(
+          p1CreatedAt: '2026-02-03T07:05:00Z',
+          p1UpdatedAt: null,
+          p2CreatedAt: '2026-02-03T07:05:00Z',
+          p2UpdatedAt: null,
+        ),
+      );
+      await pumpProducts(tester, dio);
+      await tester.tap(find.byKey(const Key('products-columns-button')));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(
+        find.byKey(const Key('products-column-toggle-markup')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const Key('products-column-toggle-markup')),
+      );
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(
+        find.byKey(const Key('products-column-toggle-lastActivity')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const Key('products-column-toggle-lastActivity')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('products-columns-close')));
+      await tester.pumpAndSettle();
+
+      final text = tester.widget<Text>(
+        find.byKey(const Key('product-last-activity-$_p1')),
+      );
+      expect(
+        text.data,
+        formatProductLastActivity(
+          DateTime.parse('2026-02-03T07:05:00Z'),
+          'ar',
+        ),
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('column disappears again when disabled', (tester) async {
+      final dio = MockDio();
+      stub(dio);
+      await pumpProducts(tester, dio);
+
+      Future<void> toggleColumn(String name) async {
+        await tester.tap(find.byKey(const Key('products-columns-button')));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(
+          find.byKey(Key('products-column-toggle-$name')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(Key('products-column-toggle-$name')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('products-columns-close')));
+        await tester.pumpAndSettle();
+      }
+
+      await toggleColumn('markup');
+      await toggleColumn('lastActivity');
+      expect(
+        find.byKey(const Key('product-last-activity-$_p1')),
+        findsOneWidget,
+      );
+
+      await toggleColumn('lastActivity');
+      expect(
+        find.byKey(const Key('product-last-activity-$_p1')),
+        findsNothing,
+      );
+      expect(find.text(AppStrings.t('last_activity', 'ar')), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('existing saved column preferences remain intact',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({
+        kProductTableColumnsPrefsKey: <String>[
+          'name',
+          'sku',
+          'barcode',
+          'category',
+          'price',
+          'cost',
+          'profit',
+          'wholesale',
+          'quantity',
+          'status',
+          'actions',
+        ],
+      });
+      final dio = MockDio();
+      stub(dio);
+      await pumpProducts(tester, dio);
+
+      // Saved custom layout: sku shown, markup hidden, Last Activity hidden.
+      expect(find.text(AppStrings.t('sku', 'ar')), findsOneWidget);
+      expect(find.text(AppStrings.t('markup', 'ar')), findsNothing);
+      expect(find.text(AppStrings.t('last_activity', 'ar')), findsNothing);
+
+      // The saved layout has one free slot: enable Last Activity.
+      await tester.tap(find.byKey(const Key('products-columns-button')));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(
+        find.byKey(const Key('products-column-toggle-lastActivity')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const Key('products-column-toggle-lastActivity')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('products-columns-close')));
+      await tester.pumpAndSettle();
+
+      expect(find.text(AppStrings.t('sku', 'ar')), findsOneWidget);
+      expect(find.text(AppStrings.t('markup', 'ar')), findsNothing);
+      expect(find.text(AppStrings.t('last_activity', 'ar')), findsOneWidget);
+      expect(find.text(AppStrings.t('unit', 'ar')), findsNothing);
+      expect(tester.takeException(), isNull);
     });
   });
 

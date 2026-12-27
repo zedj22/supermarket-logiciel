@@ -23,6 +23,7 @@ void main() {
     ProductColumn.unit,
     ProductColumn.status,
     ProductColumn.avgCost,
+    ProductColumn.lastActivity,
     ProductColumn.actions,
   ];
 

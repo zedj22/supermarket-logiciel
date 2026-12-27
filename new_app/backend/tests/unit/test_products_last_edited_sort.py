@@ -214,3 +214,34 @@ def test_update_advances_updated_at(db):
     assert refreshed.name == "After"
     assert refreshed.updated_at is not None
     assert refreshed.updated_at.year > 2020
+
+
+def test_read_list_does_not_modify_created_or_updated_at(db):
+    """Displaying/sorting the catalog must never touch stored timestamps."""
+    created = _ts(2020, 3, 4, 5)
+    updated = _ts(2025, 6, 1, 12)
+    product = Product(
+        name="ReadOnly",
+        barcode="READONLY-1",
+        price=10,
+        cost=1,
+        quantity=5,
+        unit="piece",
+        created_at=created,
+        updated_at=updated,
+    )
+    db.add(product)
+    db.commit()
+    product_id = product.id
+
+    service = ProductService(db)
+    for _ in range(2):
+        service.list(
+            page=1, page_size=10, sort_by="updated_at", sort_order="desc"
+        )
+    db.expire_all()
+    refreshed = db.get(Product, product_id)
+    assert refreshed.created_at is not None
+    assert refreshed.updated_at is not None
+    assert refreshed.created_at.replace(tzinfo=timezone.utc) == created
+    assert refreshed.updated_at.replace(tzinfo=timezone.utc) == updated

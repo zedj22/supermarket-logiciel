@@ -448,6 +448,7 @@ class AppStrings {
     'sort_quantity': 'الكمية',
     'sort_newest': 'الأحدث',
     'last_edited': 'آخر تعديل',
+    'last_activity': 'آخر نشاط',
     // Phase 6 — variants, units, selling units, weighted
     'variants': 'الأنواع',
     'add_variant': 'إضافة نوع',
@@ -2639,6 +2640,7 @@ class AppStrings {
     'sort_quantity': 'Quantité',
     'sort_newest': 'Plus récent',
     'last_edited': 'Dernière modification',
+    'last_activity': 'Dernière activité',
     // Phase 6 — variants, units, selling units, weighted
     'variants': 'Variants',
     'add_variant': 'Ajouter un variant',
@@ -4905,6 +4907,7 @@ class AppStrings {
     'sort_quantity': 'Quantity',
     'sort_newest': 'Newest',
     'last_edited': 'Last Edited',
+    'last_activity': 'Last Activity',
     // Phase 6 — variants, units, selling units, weighted
     'variants': 'Variants',
     'add_variant': 'Add variant',

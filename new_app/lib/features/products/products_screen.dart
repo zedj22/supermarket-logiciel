@@ -35,6 +35,7 @@ import 'bulk_delete_dialog.dart';
 import 'models.dart';
 import 'product_columns_dialog.dart';
 import 'product_form_dialog.dart';
+import 'product_last_activity.dart';
 import 'product_pdf_export_dialog.dart';
 import 'product_table_config.dart';
 import 'product_transfer_dialog.dart';
@@ -1740,6 +1741,26 @@ class _ProductsScreenState extends ConsumerState<ProductsScreen> {
             color: cs.onSurface.withValues(alpha: 0.7),
           ),
         ));
+      case ProductColumn.lastActivity:
+        final stamp = productLastActivityAt(product);
+        final text = formatProductLastActivity(stamp, loc);
+        final label = numericText(
+          text,
+          key: Key('product-last-activity-${product.id}'),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.bodyMedium?.copyWith(
+            fontSize: 13,
+            color: cs.onSurface.withValues(
+              alpha: stamp == null ? 0.6 : 0.78,
+            ),
+          ),
+        );
+        if (stamp == null) return label;
+        return Tooltip(
+          message: formatProductLastActivityTooltip(stamp, loc),
+          child: label,
+        );
       case ProductColumn.quantity:
         return _fitEnd(numericText(
           formatGrouped(product.quantity),

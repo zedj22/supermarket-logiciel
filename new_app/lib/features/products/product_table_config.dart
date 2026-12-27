@@ -37,6 +37,7 @@ enum ProductColumn {
   unit,
   status,
   avgCost,
+  lastActivity,
   actions,
 }
 
@@ -186,6 +187,12 @@ const List<ProductColumnSpec> kProductColumnSpecs = <ProductColumnSpec>[
     numeric: true,
     wideOnly: true,
     requiresProductUpdate: true,
+    defaultVisible: false,
+  ),
+  ProductColumnSpec(
+    column: ProductColumn.lastActivity,
+    labelKey: 'last_activity',
+    flex: 16,
     defaultVisible: false,
   ),
   ProductColumnSpec(
