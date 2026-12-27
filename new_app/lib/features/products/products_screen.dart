@@ -918,6 +918,7 @@ class _ProductsScreenState extends ConsumerState<ProductsScreen> {
         'profit:desc',
         'quantity:asc',
         'quantity:desc',
+        'updated_at:desc',
       ].contains(sortValue)
           ? sortValue
           : 'name:asc',
@@ -992,6 +993,14 @@ class _ProductsScreenState extends ConsumerState<ProductsScreen> {
           value: 'profit:desc',
           child: Text(
             '${AppStrings.t('profit', loc)} ↓',
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        // Last Edited — most recently modified products first (updated_at).
+        DropdownMenuItem(
+          value: 'updated_at:desc',
+          child: Text(
+            '${AppStrings.t('last_edited', loc)} ↓',
             overflow: TextOverflow.ellipsis,
           ),
         ),

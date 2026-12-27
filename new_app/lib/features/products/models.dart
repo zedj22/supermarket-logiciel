@@ -122,6 +122,10 @@ class ProductModel {
   final String? categoryName;
   final bool isArchived;
 
+  /// Authoritative last-modification timestamp from the server
+  /// (`products.updated_at`), null when the payload has none.
+  final DateTime? updatedAt;
+
   const ProductModel({
     required this.id,
     required this.name,
@@ -144,6 +148,7 @@ class ProductModel {
     this.categoryId,
     this.categoryName,
     this.isArchived = false,
+    this.updatedAt,
   });
 
   factory ProductModel.fromJson(Map<String, dynamic> json) {
@@ -173,6 +178,7 @@ class ProductModel {
       categoryId: json['category_id'] as String?,
       categoryName: json['category_name'] as String?,
       isArchived: json['is_archived'] as bool? ?? false,
+      updatedAt: DateTime.tryParse('${json['updated_at'] ?? ''}'),
     );
   }
 }

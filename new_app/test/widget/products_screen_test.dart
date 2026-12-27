@@ -1029,4 +1029,38 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   });
+
+  group('Last Edited sort (updated_at desc)', () {
+    testWidgets('dropdown offers Last Edited and requests updated_at desc',
+        (tester) async {
+      final dio = MockDio();
+      final queryLog = <Map<String, dynamic>>[];
+      stubRequests(dio, productQueryLog: queryLog);
+      await pumpApp(
+        tester,
+        dio,
+        userName: 'Admin',
+        pin: '1234',
+        navLabel: AppStrings.t('products', 'ar'),
+      );
+
+      // Default ordering request is unchanged.
+      expect(queryLog.first['sort_by'], 'name');
+      expect(queryLog.first['sort_order'], 'asc');
+
+      final dropdown = find.byKey(const Key('products-sort-filter'));
+      await tester.ensureVisible(dropdown);
+      await tester.tap(dropdown);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.text('${AppStrings.t('last_edited', 'ar')} ↓').last,
+      );
+      await tester.pumpAndSettle();
+
+      expect(queryLog.last['sort_by'], 'updated_at');
+      expect(queryLog.last['sort_order'], 'desc');
+      expect(queryLog.last['page'], 1);
+      expect(tester.takeException(), isNull);
+    });
+  });
 }

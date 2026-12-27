@@ -349,7 +349,10 @@ void main() {
       // — 1935 → 1948.
       // The Reports → Sales Receipts pass added 33 keys in ar/fr/en —
       // 1948 → 1981.
-      expect(_map('en').keys.length, 1981);
+      // The Last Edited product sort and the POS shortcut remap (Tab select
+      // product, Ctrl+N last receipt) added four keys in ar/fr/en —
+      // 1981 → 1985.
+      expect(_map('en').keys.length, 1985);
       expect(_map('ar').keys.length, _map('en').keys.length);
       expect(_map('fr').keys.length, _map('en').keys.length);
     });

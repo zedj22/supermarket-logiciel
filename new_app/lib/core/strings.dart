@@ -348,6 +348,10 @@ class AppStrings {
     'cash_change_no_receipt': 'لا توجد فاتورة مكتملة بعد في هذه الجلسة',
     'sc_d_cash_change':
         'يفتح حاسبة الباقي لإرجاع المبلغ المتبقي من آخر فاتورة مكتملة (حساب فقط، دون تسجيل أي عملية)',
+    'sc_d_select_product':
+        'يفتح نافذة اختيار المنتج للبحث بالاسم أو الباركود وإضافة المنتج إلى السلة',
+    'sc_a_last_receipt': 'فتح آخر فاتورة',
+    'sc_d_last_receipt': 'يعرض آخر فاتورة محفوظة في عارض الإيصالات',
     // وضع تسعير وحدة البيع (الطريقة 1 / الطريقة 2)
     'settings_sell_unit_pricing_mode': 'وضع تسعير وحدة البيع',
     'settings_sell_unit_pricing_mode_desc':
@@ -443,6 +447,7 @@ class AppStrings {
     'sort_price': 'السعر',
     'sort_quantity': 'الكمية',
     'sort_newest': 'الأحدث',
+    'last_edited': 'آخر تعديل',
     // Phase 6 — variants, units, selling units, weighted
     'variants': 'الأنواع',
     'add_variant': 'إضافة نوع',
@@ -2529,6 +2534,11 @@ class AppStrings {
     'cash_change_no_receipt': 'Aucun reçu terminé dans cette session',
     'sc_d_cash_change':
         'Ouvre la calculatrice de rendu de monnaie du dernier reçu terminé (calcul seul, sans enregistrer d’opération)',
+    'sc_d_select_product':
+        "Ouvre la fenêtre de sélection de produit pour chercher par nom ou code-barres et l'ajouter au panier",
+    'sc_a_last_receipt': 'Ouvrir le dernier reçu',
+    'sc_d_last_receipt':
+        'Affiche le dernier reçu enregistré dans le visionneur de reçus',
     // Mode de tarification de l'unité de vente (méthode 1 / méthode 2)
     'settings_sell_unit_pricing_mode':
         "Mode de tarification de l'unité de vente",
@@ -2628,6 +2638,7 @@ class AppStrings {
     'sort_price': 'Prix',
     'sort_quantity': 'Quantité',
     'sort_newest': 'Plus récent',
+    'last_edited': 'Dernière modification',
     // Phase 6 — variants, units, selling units, weighted
     'variants': 'Variants',
     'add_variant': 'Ajouter un variant',
@@ -4792,6 +4803,10 @@ class AppStrings {
     'cash_change_no_receipt': 'No completed receipt in this session yet',
     'sc_d_cash_change':
         'Opens the change calculator for the last completed receipt (calculation only — registers nothing)',
+    'sc_d_select_product':
+        'Opens the product picker to search by name or barcode and add the item to the cart',
+    'sc_a_last_receipt': 'Open last receipt',
+    'sc_d_last_receipt': 'Shows the latest saved receipt in the receipt viewer',
     // Sell unit pricing mode (Method 1 / Method 2)
     'settings_sell_unit_pricing_mode': 'Sell unit pricing mode',
     'settings_sell_unit_pricing_mode_desc':
@@ -4889,6 +4904,7 @@ class AppStrings {
     'sort_price': 'Price',
     'sort_quantity': 'Quantity',
     'sort_newest': 'Newest',
+    'last_edited': 'Last Edited',
     // Phase 6 — variants, units, selling units, weighted
     'variants': 'Variants',
     'add_variant': 'Add variant',
