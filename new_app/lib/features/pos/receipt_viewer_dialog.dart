@@ -1,8 +1,8 @@
 // Receipt viewer — one saved receipt at a time, walked with Left/Right.
 //
 // TWO entry points, ONE implementation:
-//  * POS Tab shortcut → `showReceiptViewerDialog` (no position: the newest
-//    saved receipt);
+//  * POS Ctrl+N shortcut → `showReceiptViewerDialog` (no position: the
+//    newest saved receipt);
 //  * Sale History list → `showReceiptBrowserDialog` (the page the list shows
 //    and the row the cashier tapped).
 //
@@ -16,18 +16,15 @@
 //
 // Read-only by construction: nothing here posts, creates or edits a sale.
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/barcode_scanner.dart';
-import '../../core/keyboard.dart';
 import '../../core/strings.dart';
 import '../../l10n/locale_provider.dart';
 import 'pos_models.dart';
 import 'pos_providers.dart';
 import 'sale_detail_dialog.dart';
 
-/// Opens the receipt viewer on the newest saved receipt (POS Tab shortcut).
+/// Opens the receipt viewer on the newest saved receipt (POS Ctrl+N shortcut).
 Future<void> showReceiptViewerDialog(BuildContext context) {
   return showDialog<void>(
     context: context,
@@ -50,46 +47,9 @@ Future<void> showReceiptBrowserDialog(
   );
 }
 
-/// Tab — open the latest receipt from the SAFE (non-editing) POS context.
-///
-/// The key declines (and therefore keeps its ordinary meaning) when:
-///  * any editable control holds primary focus — the search / barcode
-///    field, a cart quantity or discount field, a dialog input: Tab stays
-///    the framework's field traversal;
-///  * a modifier is held — Shift+Tab is reverse traversal, Ctrl/Alt/Meta
-///    combinations belong to the OS or another layer;
-///  * the event is not a fresh key-down (one viewer per press, no repeat);
-///  * a keyboard-wedge scan currently owns the event.
-class PosReceiptTabActivator extends ShortcutActivator {
-  const PosReceiptTabActivator();
-
-  @override
-  Iterable<LogicalKeyboardKey>? get triggers =>
-      const <LogicalKeyboardKey>[LogicalKeyboardKey.tab];
-
-  @override
-  bool accepts(KeyEvent event, HardwareKeyboard state) {
-    if (event is! KeyDownEvent) return false;
-    if (event.logicalKey != LogicalKeyboardKey.tab) return false;
-    if (state.isShiftPressed ||
-        state.isControlPressed ||
-        state.isAltPressed ||
-        state.isMetaPressed) {
-      return false;
-    }
-    if (BarcodeScannerGateway.instance.isScannerOwnedShortcutEvent(event)) {
-      return false;
-    }
-    return !editableTextHasFocus();
-  }
-
-  @override
-  String debugDescribeKeys() => 'Tab';
-}
-
 /// The viewer itself: the newest receipt first, then the older ones.
 ///
-/// Without [initialPage] it starts on the newest saved receipt (Tab). With it
+/// Without [initialPage] it starts on the newest saved receipt (Ctrl+N). With it
 /// it starts on the position the caller already displays (Sale History), so
 /// both entry points navigate with exactly the same code.
 class ReceiptViewerDialog extends ConsumerStatefulWidget {

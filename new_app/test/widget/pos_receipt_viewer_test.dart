@@ -246,6 +246,15 @@ Future<void> _press(WidgetTester tester, LogicalKeyboardKey key) async {
   await tester.pumpAndSettle();
 }
 
+Future<void> _pressCtrlN(WidgetTester tester) async {
+  await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+  await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
+  await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 200));
+  await tester.pumpAndSettle();
+}
+
 String? _invoice(WidgetTester tester) => tester
     .widget<Text>(find.byKey(const Key('sale-detail-invoice')))
     .data;
@@ -260,8 +269,8 @@ void main() {
     BarcodeScannerGateway.instance.resetForTest();
   });
 
-  group('Tab opens the latest receipt', () {
-    testWidgets('Tab opens the newest saved sale', (tester) async {
+  group('Ctrl+N opens the latest receipt', () {
+    testWidgets('Ctrl+N opens the newest saved sale', (tester) async {
       final pages = <int>[];
       final dio = _mockHistory(
         pages: [
@@ -273,7 +282,7 @@ void main() {
       await _pumpPos(tester, dio);
       expect(find.byKey(const Key('sale-detail-dialog')), findsNothing);
 
-      await _press(tester, LogicalKeyboardKey.tab);
+      await _pressCtrlN(tester);
 
       expect(find.byKey(const Key('sale-detail-dialog')), findsOneWidget);
       expect(_invoice(tester), 'INV-s3');
@@ -287,7 +296,7 @@ void main() {
       final dio = _mockHistory(pages: const [], requestedPages: <int>[]);
       await _pumpPos(tester, dio);
 
-      await _press(tester, LogicalKeyboardKey.tab);
+      await _pressCtrlN(tester);
 
       expect(find.byKey(const Key('receipt-viewer-status')), findsOneWidget);
       expect(
@@ -308,7 +317,7 @@ void main() {
       );
       await _pumpPos(tester, dio);
 
-      await _press(tester, LogicalKeyboardKey.tab);
+      await _pressCtrlN(tester);
 
       expect(find.byKey(const Key('receipt-viewer-status')), findsOneWidget);
       expect(find.byKey(const Key('receipt-viewer-message')), findsOneWidget);
@@ -339,6 +348,7 @@ void main() {
 
       expect(find.byKey(const Key('sale-detail-dialog')), findsNothing);
       expect(find.byKey(const Key('receipt-viewer-status')), findsNothing);
+      expect(find.byKey(const Key('product-picker-dialog')), findsNothing);
       expect(
         tester
             .widget<TextField>(find.byKey(const Key('pos-search-field')))
@@ -366,6 +376,7 @@ void main() {
 
       expect(find.byKey(const Key('sale-detail-dialog')), findsNothing);
       expect(find.byKey(const Key('receipt-viewer-status')), findsNothing);
+      expect(find.byKey(const Key('product-picker-dialog')), findsNothing);
     });
 
     testWidgets('Shift+Tab never opens the viewer', (tester) async {
@@ -398,7 +409,7 @@ void main() {
         pageSize: 3,
       );
       await _pumpPos(tester, dio);
-      await _press(tester, LogicalKeyboardKey.tab);
+      await _pressCtrlN(tester);
       expect(_invoice(tester), 'INV-s3');
 
       await _press(tester, LogicalKeyboardKey.arrowLeft);
@@ -417,7 +428,7 @@ void main() {
         pageSize: 3,
       );
       await _pumpPos(tester, dio);
-      await _press(tester, LogicalKeyboardKey.tab);
+      await _pressCtrlN(tester);
       await _press(tester, LogicalKeyboardKey.arrowLeft);
       await _press(tester, LogicalKeyboardKey.arrowLeft);
       expect(_invoice(tester), 'INV-s1');
@@ -436,7 +447,7 @@ void main() {
         pageSize: 3,
       );
       await _pumpPos(tester, dio);
-      await _press(tester, LogicalKeyboardKey.tab);
+      await _pressCtrlN(tester);
 
       expect(_enabled(tester, 'sale-nav-newer'), isFalse);
       await _press(tester, LogicalKeyboardKey.arrowRight);
@@ -457,7 +468,7 @@ void main() {
         pageSize: 3,
       );
       await _pumpPos(tester, dio);
-      await _press(tester, LogicalKeyboardKey.tab);
+      await _pressCtrlN(tester);
       await _press(tester, LogicalKeyboardKey.arrowLeft);
       await _press(tester, LogicalKeyboardKey.arrowLeft);
       expect(_invoice(tester), 'INV-s1');
@@ -483,7 +494,7 @@ void main() {
         pageSize: 2,
       );
       await _pumpPos(tester, dio);
-      await _press(tester, LogicalKeyboardKey.tab);
+      await _pressCtrlN(tester);
       expect(_invoice(tester), 'INV-s5');
 
       await _press(tester, LogicalKeyboardKey.arrowLeft);
@@ -526,7 +537,7 @@ void main() {
         pageSize: 3,
       );
       await _pumpPos(tester, dio);
-      await _press(tester, LogicalKeyboardKey.tab);
+      await _pressCtrlN(tester);
 
       await tester.tap(find.byKey(const Key('sale-nav-older')));
       await tester.pumpAndSettle();
@@ -549,7 +560,7 @@ void main() {
         pageSize: 2,
       );
       await _pumpPos(tester, dio);
-      await _press(tester, LogicalKeyboardKey.tab);
+      await _pressCtrlN(tester);
       expect(find.byKey(const Key('sale-detail-dialog')), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('sale-detail-close')));
@@ -568,7 +579,7 @@ void main() {
       expect(find.byKey(const Key('sale-detail-dialog')), findsNothing);
 
       // And Tab still opens the viewer afterwards.
-      await _press(tester, LogicalKeyboardKey.tab);
+      await _pressCtrlN(tester);
       expect(find.byKey(const Key('sale-detail-dialog')), findsOneWidget);
     });
 

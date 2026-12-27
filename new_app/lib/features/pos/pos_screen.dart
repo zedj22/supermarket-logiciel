@@ -23,8 +23,9 @@
 // points, SPACE payment (legacy F8 removed), F9 hold,
 // F10 held sales, F11 history, F12 clear (confirm), + add one unit /
 // - remove one unit / * enter a new quantity for the last active cart
-// line, Escape clears search (or hands focus back to the workspace) —
-// never the cart. F1–F5/Ctrl+N live one level up in the nav shell so the
+// line, Tab opens the product picker (safe context only), Ctrl+N opens the
+// last receipt viewer, Escape clears search (or hands focus back to the
+// workspace) — never the cart. F1–F5/Ctrl+N live one level up in the nav shell so the
 // map is the same on every screen (lib/core/app_shortcuts.dart); the local
 // bindings below cover everything POS owns. The Shift combinations never
 // collide with the plain F-key row (SingleActivator matches modifiers
@@ -347,11 +348,10 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     );
   }
 
-  /// Ctrl+N — open the quick product picker (compact badge). The key is
-  /// free at the POS layer: F1–F5 + Shift+F6/F7 + Space + + / - / * + Escape
-  /// are all claimed by the POS or the shell (F3/Ctrl+N belongs to the shell
-  /// add-product form); Ctrl+N keeps its shell meaning while focus is not
-  /// inside the POS page, and no page key is reachable from a modal route.
+  /// Tab — open the quick product picker (compact badge) from the SAFE
+  /// (non-editing) POS context. The key declines in every editable control
+  /// so Tab keeps its normal focus-navigation meaning there; no page key
+  /// is reachable from a modal route (its focus scope owns the keys).
   Future<void> _openProductPicker() async {
     final selection = await showProductPickerDialog(context);
     if (selection == null || !mounted) return;
@@ -2142,8 +2142,8 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     _restoreSearchFocusAfterDialog();
   }
 
-  /// Tab — open the LATEST saved receipt (read-only) in the existing detail
-  /// viewer, then walk older/newer receipts with Left/Right Arrow.
+  /// Ctrl+N — open the LATEST saved receipt (read-only) in the existing
+  /// detail viewer, then walk older/newer receipts with Left/Right Arrow.
   ///
   /// The guard covers a rapid double press inside one frame (before the
   /// dialog route's focus scope takes over), so two viewers can never stack.
@@ -3349,11 +3349,15 @@ class _PosScreenState extends ConsumerState<PosScreen> {
             _handleShortcut(LogicalKeyboardKey.f11),
         const SingleActivator(LogicalKeyboardKey.f12): () =>
             _handleShortcut(LogicalKeyboardKey.f12),
-        // Ctrl+N — quick product picker (page-scoped). The shell owns F3/Ctrl+N
-        // (add-product form) and F1–F5, so Ctrl+N is free at the POS layer;
-        // it keeps the shell's meaning only when the workspace is unfocused.
-        const SingleActivator(LogicalKeyboardKey.keyN, control: true): () =>
-            _openProductPicker(),
+        // Ctrl+N — open the latest saved receipt (page-scoped). The shell
+        // owns F3/Ctrl+N (add-product form) and F1–F5, so the POS page
+        // claims Ctrl+N first while its workspace is active; a modal route's
+        // own focus scope keeps it away from other screens/dialogs.
+        const SingleActivator(
+          LogicalKeyboardKey.keyN,
+          control: true,
+          includeRepeats: false,
+        ): _openReceiptViewer,
         // Ctrl+Shift+C — Cash Change Calculator. Unassigned everywhere in
         // the app (no other binding uses C with modifiers), produces no
         // text and is unreachable behind a dialog route's own focus scope.
@@ -3362,11 +3366,11 @@ class _PosScreenState extends ConsumerState<PosScreen> {
           control: true,
           shift: true,
         ): _openCashChangeCalculator,
-        // Tab — the receipt viewer on the latest saved sale, from the SAFE
-        // (non-editing) POS context only. See PosReceiptTabActivator: any
-        // focused editable control and every modifier combination keep
-        // Tab's ordinary meaning (field traversal / the OS).
-        const PosReceiptTabActivator(): _openReceiptViewer,
+        // Tab — the quick product picker from the SAFE (non-editing) POS
+        // context only. See PosSelectProductTabActivator: any focused
+        // editable control and every modifier combination keep Tab's
+        // ordinary meaning (field traversal / the OS).
+        const PosSelectProductTabActivator(): _openProductPicker,
         const PosQtyShortcutActivator(PosQtyShortcutKind.increment): () =>
             _incrementActiveLine(),
         const PosQtyShortcutActivator(PosQtyShortcutKind.decrement): () =>

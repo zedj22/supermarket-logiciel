@@ -27,6 +27,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/barcode_scanner.dart';
+import '../../core/keyboard.dart';
 import '../../core/strings.dart';
 import '../../l10n/locale_provider.dart';
 import '../packs/pack_models.dart';
@@ -50,6 +52,43 @@ class ProductPickerSelection {
   const ProductPickerSelection.pack(PackModel this.pack) : product = null;
 
   bool get isPack => pack != null;
+}
+
+/// Tab — open the product picker from the SAFE (non-editing) POS context.
+///
+/// The key declines (and therefore keeps its ordinary meaning) when:
+///  * any editable control holds primary focus — the search / barcode
+///    field, a cart quantity or discount field, a dialog input: Tab stays
+///    the framework's field traversal;
+///  * a modifier is held — Shift+Tab is reverse traversal, Ctrl/Alt/Meta
+///    combinations belong to the OS or another layer;
+///  * the event is not a fresh key-down (one picker per press, no repeat);
+///  * a keyboard-wedge scan currently owns the event.
+class PosSelectProductTabActivator extends ShortcutActivator {
+  const PosSelectProductTabActivator();
+
+  @override
+  Iterable<LogicalKeyboardKey>? get triggers =>
+      const <LogicalKeyboardKey>[LogicalKeyboardKey.tab];
+
+  @override
+  bool accepts(KeyEvent event, HardwareKeyboard state) {
+    if (event is! KeyDownEvent) return false;
+    if (event.logicalKey != LogicalKeyboardKey.tab) return false;
+    if (state.isShiftPressed ||
+        state.isControlPressed ||
+        state.isAltPressed ||
+        state.isMetaPressed) {
+      return false;
+    }
+    if (BarcodeScannerGateway.instance.isScannerOwnedShortcutEvent(event)) {
+      return false;
+    }
+    return !editableTextHasFocus();
+  }
+
+  @override
+  String debugDescribeKeys() => 'Tab';
 }
 
 /// Opens the quick picker. Returns the chosen product or pack, or null when

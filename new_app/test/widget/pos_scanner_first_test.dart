@@ -13,7 +13,7 @@
 //    barcode buffer;
 //  * ordinary typing never adds a product: the field is a BARCODE input, not
 //    a name/description search, and a short digit run is not a scan;
-//  * Ctrl+N opens the existing product picker and product / pack selection
+//  * Tab opens the existing product picker and product / pack selection
 //    still run the canonical add paths;
 //  * turning the setting ON restores the existing catalog layout;
 //  * Arabic RTL renders the scanner-first layout without overflow.
@@ -562,9 +562,7 @@ void main() {
 
   group('manual selection without the catalog', () {
     Future<void> openPicker(WidgetTester tester) async {
-      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
-      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('product-picker-dialog')), findsOneWidget);
     }

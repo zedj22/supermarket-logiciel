@@ -72,6 +72,8 @@ const _shortcutRows = <_ShortcutRow>[
   _ShortcutRow(PosShortcutKeys.holds, 'sc_a_held_sales', _pos, 'sc_d_held_sales'),
   _ShortcutRow(PosShortcutKeys.history, 'sc_a_sales_history', _pos, 'sc_d_sales_history'),
   _ShortcutRow(PosShortcutKeys.clearCart, 'sc_a_clear_cart', _pos, 'sc_d_clear_cart'),
+  _ShortcutRow(PosShortcutKeys.productPicker, 'select_product', _pos, 'sc_d_select_product'),
+  _ShortcutRow(PosShortcutKeys.lastReceipt, 'sc_a_last_receipt', _pos, 'sc_d_last_receipt'),
   _ShortcutRow('+', 'sc_a_qty_inc', _pos, 'sc_d_qty_inc'),
   _ShortcutRow('-', 'sc_a_qty_dec', _pos, 'sc_d_qty_dec'),
   _ShortcutRow('*', 'sc_a_qty_entry', _pos, 'sc_d_qty_entry'),

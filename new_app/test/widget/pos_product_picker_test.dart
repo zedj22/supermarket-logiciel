@@ -1,7 +1,7 @@
 // Quick product picker (Phase 17 §18) — widget tests.
 //
 // Covers the documented contract:
-//   • open from the POS button and from its keyboard shortcut (Ctrl+N)
+//   • open from the POS button and from its keyboard shortcut (Tab)
 //   • the search field is focused on open, so typing works immediately
 //   • search by name / barcode / SKU through the shared catalog provider
 //   • Arrow Down / Arrow Up move the highlight, Enter adds, Escape cancels
@@ -321,10 +321,9 @@ int _selectedRow(WidgetTester tester) {
   return -1;
 }
 
-Future<void> _pressCtrlN(WidgetTester tester) async {
-  await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-  await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
-  await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+Future<void> _pressTab(WidgetTester tester) async {
+  await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+  await tester.pumpAndSettle();
 }
 
 void main() {
@@ -349,10 +348,10 @@ void main() {
       expect(_rowTitles(tester), <String>['Bread', 'Milk', 'Sugar']);
     });
 
-    testWidgets('Ctrl+N opens the picker', (tester) async {
+    testWidgets('Tab opens the picker', (tester) async {
       await _pumpApp(tester, dio: dio);
 
-      await _pressCtrlN(tester);
+      await _pressTab(tester);
       await tester.pumpAndSettle();
 
       expect(_dialog, findsOneWidget);
@@ -362,7 +361,7 @@ void main() {
       await _pumpApp(tester, dio: dio);
 
       final button = find.byKey(const Key('pos-product-picker-button'));
-      expect(find.descendant(of: button, matching: find.text('Ctrl+N')),
+      expect(find.descendant(of: button, matching: find.text('Tab')),
           findsOneWidget);
     });
   });
@@ -623,7 +622,7 @@ void main() {
 
       // Put a line in the cart through the picker, then use a POS shortcut:
       // F12 = clear cart (its confirm dialog proves the page bindings are
-      // alive next to the picker's Ctrl+N registration).
+      // alive next to the picker's Tab registration).
       await tester.tap(find.byKey(const Key('pos-product-picker-button')));
       await tester.pumpAndSettle();
       await _typeSearch(tester, 'Bread');

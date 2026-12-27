@@ -169,7 +169,7 @@ void main() {
   });
 
   group('keyboard shortcuts map — three columns, every row present', () {
-    testWidgets('renders key / action+meaning / scope for all 22 rows',
+    testWidgets('renders key / action+meaning / scope for all 24 rows',
         (tester) async {
       await _openMap(tester, size: const Size(1280, 720));
 
@@ -191,16 +191,17 @@ void main() {
         findsNothing,
       );
 
-      // Every row is built, not lazily materialised: 8 shell rows and 14
-      // POS rows (the Cash Change calculator joined the map), each
-      // carrying its own scope label.
+      // Every row is built, not lazily materialised: 8 shell rows and 16
+      // POS rows (the Cash Change calculator, Tab Select Product and
+      // Ctrl+N Last Receipt joined the map), each carrying its own scope
+      // label.
       expect(
         find.text(AppStrings.t('shortcuts_scope_global', 'en')),
         findsNWidgets(8),
       );
       expect(
         find.text(AppStrings.t('shortcuts_scope_pos', 'en')),
-        findsNWidgets(14),
+        findsNWidgets(16),
       );
 
       // Keys the tests and cashiers reach for specifically.
@@ -342,7 +343,7 @@ void main() {
       expect(find.text('Ctrl+Shift+C'), findsOneWidget);
       expect(
         find.text(AppStrings.t('shortcuts_scope_pos', 'ar')),
-        findsNWidgets(14),
+        findsNWidgets(16),
       );
       expect(tester.takeException(), isNull);
     });

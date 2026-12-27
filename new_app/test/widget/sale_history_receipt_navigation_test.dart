@@ -418,8 +418,8 @@ void main() {
     });
   });
 
-  group('the POS Tab shortcut is unchanged', () {
-    testWidgets('Tab still opens the latest receipt with arrows',
+  group('the POS Ctrl+N receipt shortcut', () {
+    testWidgets('Ctrl+N opens the latest receipt with arrows',
         (tester) async {
       final pages = <int>[];
       final dio = _mockHistory(
@@ -431,7 +431,10 @@ void main() {
       );
       await _pumpPos(tester, dio);
 
-      await _press(tester, LogicalKeyboardKey.tab);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('sale-detail-dialog')), findsOneWidget);
       expect(_invoice(tester), 'INV-s3');

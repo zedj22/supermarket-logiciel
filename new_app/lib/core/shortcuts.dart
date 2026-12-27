@@ -84,9 +84,15 @@ abstract final class PosShortcutKeys {
   /// dialog's route scope keeps it away from this page.
   static const cashChange = 'Ctrl+Shift+C';
 
-  /// Ctrl+N — quick product picker (searchable, keyboard-first window).
-  /// Free at the POS layer: the shell owns F1–F5 and F3 / Ctrl+N (the
-  /// add-product form), and while a modal route is open its focus scope
-  /// keeps the keys, so the page binding never fires behind a dialog.
-  static const productPicker = 'Ctrl+N';
+  /// Tab — quick product picker (searchable, keyboard-first window).
+  /// Safe-context only: a focused editable control keeps Tab for normal
+  /// focus traversal, and while a modal route is open its focus scope
+  /// keeps the key, so the page binding never fires behind a dialog.
+  static const productPicker = 'Tab';
+
+  /// Ctrl+N — open the latest saved receipt (receipt viewer).
+  /// Page-scoped to the POS workspace: the shell owns F1–F5 and F3 /
+  /// Ctrl+N (the add-product form) on other screens, and a modal route's
+  /// own focus scope keeps the keys while a dialog is open.
+  static const lastReceipt = 'Ctrl+N';
 }

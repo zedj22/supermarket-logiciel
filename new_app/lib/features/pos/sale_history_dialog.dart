@@ -39,7 +39,7 @@ class _SaleHistoryDialogState extends ConsumerState<SaleHistoryDialog> {
     );
   }
 
-  /// Opens the SAME receipt viewer the POS Tab shortcut uses, starting at the
+  /// Opens the SAME receipt viewer the POS Ctrl+N shortcut uses, starting at the
   /// tapped row of the page this list shows — so Left/Right walk the receipts
   /// here too, in the history's own order.
   Future<void> _openDetail(SaleHistoryItem sale, int index) async {
