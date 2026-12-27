@@ -201,7 +201,7 @@ class SaleDetailDialog extends ConsumerStatefulWidget {
   final String saleId;
   final String? invoiceNumber;
 
-  /// Optional receipt-browser links (Tab shortcut / Sale History arrows).
+  /// Optional receipt-browser links (Ctrl+N shortcut / Sale History arrows).
   /// Null for the plain viewer opened from a history row.
   final SaleDetailNavigation? navigation;
 
@@ -488,8 +488,7 @@ class _SaleDetailDialogState extends ConsumerState<SaleDetailDialog> {
                       style: theme.textTheme.titleSmall,
                     ),
                     const SizedBox(height: 4),
-                    for (var i = 0; i < sale.lines.length; i++)
-                      _lineTile(loc, theme, sale.lines[i], i),
+                    _linesTable(loc, theme, sale.lines),
                     const Divider(height: 16),
                     _totals(theme, sale, loc),
                     const SizedBox(height: 8),
@@ -663,11 +662,109 @@ class _SaleDetailDialogState extends ConsumerState<SaleDetailDialog> {
     );
   }
 
-  Widget _lineTile(
+  Widget _tableCell({
+    required Widget child,
+    required AlignmentGeometry alignment,
+    Key? key,
+  }) {
+    return Padding(
+      key: key,
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
+      child: Align(alignment: alignment, child: child),
+    );
+  }
+
+  /// Structured receipt table: Product | Qty | Unit Price | Total.
+  ///
+  /// Each value gets its own column. The table follows the ambient
+  /// Directionality (start column on the right in Arabic RTL), while every
+  /// numeric cell is aligned to the end edge and its amount uses
+  /// [numericText] so grouping spaces / decimals / currency never reorder.
+  Widget _linesTable(
+    String loc,
+    ThemeData theme,
+    List<SaleDetailLine> lines,
+  ) {
+    final cs = theme.colorScheme;
+    final currency = AppStrings.t('currency', loc);
+    final headerStyle = theme.textTheme.labelMedium?.copyWith(
+      fontWeight: FontWeight.w700,
+      color: cs.onSurfaceVariant,
+    );
+
+    final header = TableRow(
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerHighest.withValues(alpha: 0.6),
+      ),
+      children: [
+        _tableCell(
+          alignment: AlignmentDirectional.centerStart,
+          child: Text(
+            AppStrings.t('col_product', loc),
+            key: const Key('sale-detail-col-product'),
+            style: headerStyle,
+          ),
+        ),
+        _tableCell(
+          alignment: AlignmentDirectional.centerEnd,
+          child: Text(
+            AppStrings.t('quantity', loc),
+            key: const Key('sale-detail-col-qty'),
+            textAlign: TextAlign.end,
+            style: headerStyle,
+          ),
+        ),
+        _tableCell(
+          alignment: AlignmentDirectional.centerEnd,
+          child: Text(
+            AppStrings.t('unit_price', loc),
+            key: const Key('sale-detail-col-unit-price'),
+            textAlign: TextAlign.end,
+            style: headerStyle,
+          ),
+        ),
+        _tableCell(
+          alignment: AlignmentDirectional.centerEnd,
+          child: Text(
+            AppStrings.t('total', loc),
+            key: const Key('sale-detail-col-total'),
+            textAlign: TextAlign.end,
+            style: headerStyle,
+          ),
+        ),
+      ],
+    );
+
+    final rows = <TableRow>[
+      header,
+      for (var index = 0; index < lines.length; index++)
+        _lineRow(loc, theme, lines[index], index, currency),
+    ];
+
+    return Table(
+      key: const Key('sale-detail-lines-table'),
+      defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+      border: TableBorder(
+        horizontalInside: BorderSide(
+          color: cs.outline.withValues(alpha: 0.18),
+        ),
+      ),
+      columnWidths: const <int, TableColumnWidth>{
+        0: FlexColumnWidth(3),
+        1: FlexColumnWidth(1.5),
+        2: FlexColumnWidth(1.7),
+        3: FlexColumnWidth(1.7),
+      },
+      children: rows,
+    );
+  }
+
+  TableRow _lineRow(
     String loc,
     ThemeData theme,
     SaleDetailLine line,
     int index,
+    String currency,
   ) {
     final sellingUnit = line.sellingUnitName;
     final hasSellingUnit = sellingUnit != null && sellingUnit.isNotEmpty;
@@ -678,114 +775,154 @@ class _SaleDetailDialogState extends ConsumerState<SaleDetailDialog> {
         : AppStrings.unitLabel(line.productUnit, loc);
     final variant = line.variantName;
     final baseQty = line.baseQuantity;
-    return Padding(
-      key: Key('sale-detail-line-$index'),
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(line.productName, style: theme.textTheme.bodyMedium),
-                if (variant != null && variant.isNotEmpty)
-                  Text(
-                    variant,
-                    key: Key('sale-detail-line-variant-$index'),
-                    style: theme.textTheme.bodySmall,
-                  ),
-                // Bidi: quantity/unit stay natural; the grouped unit price
-                // + currency is ONE LTR isolate (a forced-LTR paragraph
-                // would still reverse the digits — W7).
+    return TableRow(
+      children: [
+        _tableCell(
+          key: Key('sale-detail-line-$index'),
+          alignment: AlignmentDirectional.centerStart,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                line.productName,
+                key: Key('sale-detail-line-name-$index'),
+                softWrap: true,
+                style: theme.textTheme.bodyMedium,
+              ),
+              if (variant != null && variant.isNotEmpty)
                 Text(
-                  '${line.quantity} $unitLabel × '
-                  '${bidiIsolateLtr('${_fmtMoney(line.unitPrice)} '
-                  '${AppStrings.t('currency', loc)}')}',
-                  key: Key('sale-detail-line-qty-$index'),
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    fontWeight: FontWeight.w500,
-                  ),
+                  variant,
+                  key: Key('sale-detail-line-variant-$index'),
+                  style: theme.textTheme.bodySmall,
                 ),
-                if (hasSellingUnit && baseQty != null)
-                  // Bidi: the Arabic "Base:" label stays natural; only the
-                  // grouped quantity is an LTR isolate.
-                  Text(
-                    '${AppStrings.t('base', loc)}: '
-                    '${bidiIsolateLtr(_fmtQty(baseQty))} '
-                    '${AppStrings.unitLabel(line.productUnit, loc)}',
-                    key: Key('sale-detail-line-base-$index'),
-                    style: theme.textTheme.labelMedium,
-                  ),
-              ],
-            ),
+              if (hasSellingUnit && baseQty != null)
+                // Bidi: the Arabic "Base:" label stays natural; only the
+                // grouped quantity is an LTR isolate.
+                Text(
+                  '${AppStrings.t('base', loc)}: '
+                  '${bidiIsolateLtr(_fmtQty(baseQty))} '
+                  '${AppStrings.unitLabel(line.productUnit, loc)}',
+                  key: Key('sale-detail-line-base-$index'),
+                  style: theme.textTheme.labelMedium,
+                ),
+            ],
           ),
-          numericText(
-            _fmtMoney(line.lineTotal),
-            key: Key('sale-detail-line-total-$index'),
-            style: theme.textTheme.bodyMedium?.copyWith(
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _totals(ThemeData theme, SaleDetail sale, String loc) {
-    Widget row(String label, String value, {Key? key}) => Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Text(
-            label,
+        ),
+        _tableCell(
+          alignment: AlignmentDirectional.centerEnd,
+          child: Text(
+            '${line.quantity} $unitLabel',
+            key: Key('sale-detail-line-qty-$index'),
+            textAlign: TextAlign.end,
+            softWrap: true,
             style: theme.textTheme.bodyMedium?.copyWith(
               fontWeight: FontWeight.w500,
             ),
           ),
-          numericText(
-            value,
-            key: key,
+        ),
+        _tableCell(
+          alignment: AlignmentDirectional.centerEnd,
+          child: numericText(
+            '${_fmtMoney(line.unitPrice)} $currency',
+            key: Key('sale-detail-line-unit-price-$index'),
+            textAlign: TextAlign.end,
+            style: theme.textTheme.bodyMedium,
+          ),
+        ),
+        _tableCell(
+          alignment: AlignmentDirectional.centerEnd,
+          child: numericText(
+            _fmtMoney(line.lineTotal),
+            key: Key('sale-detail-line-total-$index'),
+            textAlign: TextAlign.end,
             style: theme.textTheme.bodyMedium?.copyWith(
               fontWeight: FontWeight.w700,
-              fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
+        ),
+      ],
+    );
+  }
+
+  Widget _totals(ThemeData theme, SaleDetail sale, String loc) {
+    final cs = theme.colorScheme;
+    Widget row(String label, String value, {Key? key, bool strong = false}) =>
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                label,
+                style: (strong
+                        ? theme.textTheme.titleSmall
+                        : theme.textTheme.bodyMedium)
+                    ?.copyWith(fontWeight: FontWeight.w500),
+              ),
+              numericText(
+                value,
+                key: key,
+                style: (strong
+                        ? theme.textTheme.titleSmall
+                        : theme.textTheme.bodyMedium)
+                    ?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+              ),
+            ],
+          ),
+        );
+
+    return Container(
+      key: const Key('sale-detail-summary'),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerHighest.withValues(alpha: 0.35),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: cs.outline.withValues(alpha: 0.2)),
+      ),
+      child: Column(
+        children: [
+          row(
+            AppStrings.t('subtotal', loc),
+            _fmtMoney(sale.subtotal),
+            key: const Key('sale-detail-subtotal'),
+          ),
+          row(
+            AppStrings.t('discount', loc),
+            _fmtMoney(sale.discount),
+            key: const Key('sale-detail-discount'),
+          ),
+          Divider(
+            height: 12,
+            color: cs.outline.withValues(alpha: 0.25),
+          ),
+          row(
+            AppStrings.t('total', loc),
+            _fmtMoney(sale.total),
+            key: const Key('sale-detail-total'),
+            strong: true,
+          ),
+          row(
+            AppStrings.t('amount_paid', loc),
+            _fmtMoney(sale.paid),
+            key: const Key('sale-detail-paid'),
+          ),
+          row(
+            AppStrings.t('change', loc),
+            _fmtMoney(sale.change),
+            key: const Key('sale-detail-change'),
+          ),
+          if ((double.tryParse(sale.debt) ?? 0) > 0)
+            row(
+              AppStrings.t('debt', loc),
+              _fmtMoney(sale.debt),
+              key: const Key('sale-detail-debt'),
+            ),
         ],
       ),
-    );
-
-    return Column(
-      children: [
-        row(
-          AppStrings.t('subtotal', loc),
-          _fmtMoney(sale.subtotal),
-          key: const Key('sale-detail-subtotal'),
-        ),
-        row(
-          AppStrings.t('discount', loc),
-          _fmtMoney(sale.discount),
-          key: const Key('sale-detail-discount'),
-        ),
-        row(
-          AppStrings.t('total', loc),
-          _fmtMoney(sale.total),
-          key: const Key('sale-detail-total'),
-        ),
-        row(
-          AppStrings.t('amount_paid', loc),
-          _fmtMoney(sale.paid),
-          key: const Key('sale-detail-paid'),
-        ),
-        if ((double.tryParse(sale.debt) ?? 0) > 0)
-          row(
-            AppStrings.t('debt', loc),
-            _fmtMoney(sale.debt),
-            key: const Key('sale-detail-debt'),
-          ),
-      ],
     );
   }
 }

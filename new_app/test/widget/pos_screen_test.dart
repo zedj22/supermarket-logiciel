@@ -7440,7 +7440,11 @@ void main() {
       expect(find.byKey(const Key('sale-detail-line-0')), findsOneWidget);
       expect(
         textOf(tester, const Key('sale-detail-line-qty-0')),
-        '2 Piece × ${_m('550.00 DA')}',
+        '2 Piece',
+      );
+      expect(
+        textOf(tester, const Key('sale-detail-line-unit-price-0')),
+        '550.00 DA',
       );
       // Variant name comes from the stored snapshot, not the catalog.
       expect(
@@ -7449,12 +7453,20 @@ void main() {
       );
       expect(
         textOf(tester, const Key('sale-detail-line-qty-1')),
-        '1 Piece × ${_m('70.00 DA')}',
+        '1 Piece',
+      );
+      expect(
+        textOf(tester, const Key('sale-detail-line-unit-price-1')),
+        '70.00 DA',
       );
       // Selling unit label is the historical name (raw, not localized).
       expect(
         textOf(tester, const Key('sale-detail-line-qty-2')),
-        '2 Box × ${_m('550.00 DA')}',
+        '2 Box',
+      );
+      expect(
+        textOf(tester, const Key('sale-detail-line-unit-price-2')),
+        '550.00 DA',
       );
       expect(
         textOf(tester, const Key('sale-detail-line-base-2')),
@@ -7496,7 +7508,11 @@ void main() {
       expect(find.byKey(const Key('sale-detail-line-0')), findsOneWidget);
       expect(
         textOf(tester, const Key('sale-detail-line-qty-0')),
-        '2 Piece × ${_m('550.00 DA')}',
+        '2 Piece',
+      );
+      expect(
+        textOf(tester, const Key('sale-detail-line-unit-price-0')),
+        '550.00 DA',
       );
       expect(find.byKey(const Key('sale-detail-line-base-2')), findsNothing);
       expect(tester.takeException(), isNull);
@@ -7509,7 +7525,11 @@ void main() {
       // Localized base-unit label, raw stored selling unit name.
       expect(
         textOf(tester, const Key('sale-detail-line-qty-2')),
-        '2 Box × ${_m('550.00 DA')}',
+        '2 Box',
+      );
+      expect(
+        textOf(tester, const Key('sale-detail-line-unit-price-2')),
+        '550.00 DA',
       );
       expect(
         textOf(tester, const Key('sale-detail-line-base-2')),
