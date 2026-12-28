@@ -23,7 +23,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/numeric_text.dart';
 import '../../core/dialog_keyboard.dart';
 import '../../core/strings.dart';
-import '../../core/toast/app_toast.dart';
+import '../../core/validation/form_validation.dart';
 import '../../l10n/locale_provider.dart';
 import '../auth/auth_provider.dart';
 import '../products/models.dart';
@@ -53,7 +53,8 @@ class PurchaseLineDialog extends ConsumerStatefulWidget {
   ConsumerState<PurchaseLineDialog> createState() => _PurchaseLineDialogState();
 }
 
-class _PurchaseLineDialogState extends ConsumerState<PurchaseLineDialog> {
+class _PurchaseLineDialogState extends ConsumerState<PurchaseLineDialog>
+    with FormValidationMixin<PurchaseLineDialog> {
   ProductModel? _product;
   List<VariantModel> _variants = const [];
   List<PurchaseUnitModel> _units = const [];
@@ -319,6 +320,7 @@ class _PurchaseLineDialogState extends ConsumerState<PurchaseLineDialog> {
   /// BRAND-NEW product for the line being typed (no picker choice, no
   /// existing product's history), so the operator's quantity/cost are kept.
   void _selectProduct(ProductModel product, {bool clearTypedValues = true}) {
+    clearAllFieldErrors();
     setState(() {
       _product = product;
       _variantId = null;
@@ -378,6 +380,7 @@ class _PurchaseLineDialogState extends ConsumerState<PurchaseLineDialog> {
   /// new unit (a per-piece suggestion must never be silently reinterpreted
   /// as a per-box cost). Text the operator typed is left alone.
   void _onUnitChanged(String? value) {
+    clearFieldError('qty');
     setState(() {
       _unitId = value;
       _error = null;
@@ -426,37 +429,38 @@ class _PurchaseLineDialogState extends ConsumerState<PurchaseLineDialog> {
     return null;
   }
 
-  String? _validate(String loc) {
-    if (_product == null) return AppStrings.t('field_required', loc);
-    final qtyText = _qty.text.trim();
-    if (qtyText.isEmpty) return AppStrings.t('invalid_qty', loc);
-    final qtyMilli = qtyToMilli(qtyText);
-    if (qtyMilli == null || qtyMilli <= 0) {
-      return AppStrings.t('invalid_qty', loc);
+  Map<String, String> _validateFields(String loc) {
+    final errors = <String, String>{};
+    if (_product == null) {
+      errors['product'] = AppStrings.t('field_required', loc);
     }
-    if (_selectedUnit != null && !isWholeQty(qtyText)) {
-      return AppStrings.t('purchase_line_invalid', loc);
+    final qtyText = _qty.text.trim();
+    if (qtyText.isEmpty || (qtyToMilli(qtyText) ?? 0) <= 0) {
+      errors['qty'] = AppStrings.t('invalid_qty', loc);
+    } else if (_selectedUnit != null && !isWholeQty(qtyText)) {
+      errors['qty'] = AppStrings.t('purchase_line_invalid', loc);
     }
     final costText = _cost.text.trim();
     if (costText.isEmpty || moneyToMilli(costText) == null) {
-      return AppStrings.t('invalid_amount', loc);
+      errors['cost'] = AppStrings.t('invalid_amount', loc);
     }
     // The selling price is OPTIONAL (empty = do not touch the catalog), but
     // a value the operator did type must be a valid non-negative amount.
     final priceText = _sellPrice.text.trim();
     if (priceText.isNotEmpty && moneyToMilli(priceText) == null) {
-      return AppStrings.t('invalid_amount', loc);
+      errors['sell_price'] = AppStrings.t('invalid_amount', loc);
     }
-    return null;
+    return errors;
   }
 
   void _submit(String loc) {
-    final validation = _validate(loc);
-    if (validation != null) {
-      setState(() => _error = validation);
-      AppToast.warning(context, validation);
+    final errors = _validateFields(loc);
+    if (errors.isNotEmpty) {
+      setState(() => _error = errors.values.first);
+      handleValidationFailure(context, loc, errors);
       return;
     }
+    clearAllFieldErrors();
     final product = _product!;
     final variant = _selectedVariant;
     final unit = _selectedUnit;
@@ -998,12 +1002,18 @@ class _PurchaseLineDialogState extends ConsumerState<PurchaseLineDialog> {
                                 ),
                                 LengthLimitingTextInputFormatter(15),
                               ],
-                              decoration: InputDecoration(
-                                labelText: AppStrings.t('quantity', loc),
-                                isDense: true,
+                              decoration: validatedInput(
+                                'qty',
+                                InputDecoration(
+                                  labelText: AppStrings.t('quantity', loc),
+                                  isDense: true,
+                                ),
                               ),
                               onSubmitted: (_) => _submit(loc),
-                              onChanged: (_) => setState(() => _error = null),
+                              onChanged: (_) {
+                                clearFieldError('qty');
+                                setState(() => _error = null);
+                              },
                             ),
                           ),
                           const SizedBox(width: 12),
@@ -1071,14 +1081,20 @@ class _PurchaseLineDialogState extends ConsumerState<PurchaseLineDialog> {
                           FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
                           LengthLimitingTextInputFormatter(15),
                         ],
-                        decoration: InputDecoration(
-                          labelText: AppStrings.t('selling_price', loc),
-                          helperText: AppStrings.t('selling_price_hint', loc),
-                          helperMaxLines: 2,
-                          isDense: true,
+                        decoration: validatedInput(
+                          'sell_price',
+                          InputDecoration(
+                            labelText: AppStrings.t('selling_price', loc),
+                            helperText: AppStrings.t('selling_price_hint', loc),
+                            helperMaxLines: 2,
+                            isDense: true,
+                          ),
                         ),
                         onSubmitted: (_) => _submit(loc),
-                        onChanged: (_) => setState(() => _error = null),
+                        onChanged: (_) {
+                          clearFieldError('sell_price');
+                          setState(() => _error = null);
+                        },
                       ),
                       ?_buildCostComparison(loc, theme),
                     ],

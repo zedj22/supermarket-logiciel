@@ -15,6 +15,7 @@ import '../../core/dialog_keyboard.dart';
 import '../../core/error_text.dart';
 import '../../core/strings.dart';
 import '../../core/toast/app_toast.dart';
+import '../../core/validation/form_validation.dart';
 import '../../l10n/locale_provider.dart';
 import '../pos/pos_toast.dart';
 import 'clients_error.dart';
@@ -44,11 +45,15 @@ class CustomerFormDialog extends ConsumerStatefulWidget {
   ConsumerState<CustomerFormDialog> createState() => _CustomerFormDialogState();
 }
 
-class _CustomerFormDialogState extends ConsumerState<CustomerFormDialog> {
+class _CustomerFormDialogState extends ConsumerState<CustomerFormDialog>
+    with FormValidationMixin<CustomerFormDialog> {
   late final TextEditingController _name;
   late final TextEditingController _phone;
   late final TextEditingController _address;
   late final TextEditingController _ceiling;
+  final FocusNode _nameFocus = FocusNode(debugLabel: 'client-name');
+  final FocusNode _phoneFocus = FocusNode(debugLabel: 'client-phone');
+  final FocusNode _ceilingFocus = FocusNode(debugLabel: 'client-ceiling');
 
   bool _saving = false;
   String? _error;
@@ -76,21 +81,29 @@ class _CustomerFormDialogState extends ConsumerState<CustomerFormDialog> {
     _phone.dispose();
     _address.dispose();
     _ceiling.dispose();
+    _nameFocus.dispose();
+    _phoneFocus.dispose();
+    _ceilingFocus.dispose();
     super.dispose();
   }
 
-  String? _validate(String loc) {
+  Map<String, String> _validateFields(String loc) {
+    final errors = <String, String>{};
     if (_name.text.trim().isEmpty) {
-      return AppStrings.t('field_required', loc);
+      errors['name'] = AppStrings.t('field_required', loc);
     }
     if (_phone.text.trim().length > 30) {
-      return AppStrings.t('phone', loc);
+      errors['phone'] = localizedFieldMessage(
+        loc,
+        'field_too_long',
+        AppStrings.t('phone', loc),
+      );
     }
     final ceiling = _ceiling.text.trim();
     if (ceiling.isNotEmpty && moneyToMilli(ceiling) == null) {
-      return AppStrings.t('invalid_amount', loc);
+      errors['ceiling'] = AppStrings.t('invalid_amount', loc);
     }
-    return null;
+    return errors;
   }
 
   Map<String, dynamic> _payload() {
@@ -105,15 +118,26 @@ class _CustomerFormDialogState extends ConsumerState<CustomerFormDialog> {
 
   Future<void> _submit() async {
     final loc = ref.read(localeProvider).flutterLocale.languageCode;
-    final validation = _validate(loc);
-    if (validation != null) {
+    final errors = _validateFields(loc);
+    if (errors.isNotEmpty) {
       setState(() {
-        _error = validation;
+        _error = errors.values.first;
         _errorDetail = null;
       });
-      AppToast.warning(context, validation);
+      handleValidationFailure(
+        context,
+        loc,
+        errors,
+        fieldOrder: const ['name', 'phone', 'ceiling'],
+        focusNodes: {
+          'name': _nameFocus,
+          'phone': _phoneFocus,
+          'ceiling': _ceilingFocus,
+        },
+      );
       return;
     }
+    clearAllFieldErrors();
     setState(() {
       _saving = true;
       _error = null;
@@ -181,53 +205,74 @@ class _CustomerFormDialogState extends ConsumerState<CustomerFormDialog> {
             TextField(
               key: const Key('client-name-field'),
               controller: _name,
+              focusNode: _nameFocus,
               enabled: !_saving,
               maxLength: 200,
-              decoration: InputDecoration(
-                labelText: AppStrings.t('name', loc),
-                counterText: '',
+              decoration: validatedInput(
+                'name',
+                InputDecoration(
+                  labelText: AppStrings.t('name', loc),
+                  counterText: '',
+                ),
               ),
-              onChanged: (_) => setState(() {
-                _error = null;
-                _errorDetail = null;
-              }),
+              onChanged: (_) {
+                clearFieldError('name');
+                setState(() {
+                  _error = null;
+                  _errorDetail = null;
+                });
+              },
             ),
             const SizedBox(height: 8),
             TextField(
               key: const Key('client-phone-field'),
               controller: _phone,
+              focusNode: _phoneFocus,
               enabled: !_saving,
               maxLength: 30,
               keyboardType: TextInputType.phone,
               inputFormatters: [
                 LengthLimitingTextInputFormatter(30),
               ],
-              decoration: InputDecoration(
-                labelText: AppStrings.t('phone', loc),
-                counterText: '',
+              decoration: validatedInput(
+                'phone',
+                InputDecoration(
+                  labelText: AppStrings.t('phone', loc),
+                  counterText: '',
+                ),
               ),
-              onChanged: (_) => setState(() {
-                _error = null;
-                _errorDetail = null;
-              }),
+              onChanged: (_) {
+                clearFieldError('phone');
+                setState(() {
+                  _error = null;
+                  _errorDetail = null;
+                });
+              },
             ),
             const SizedBox(height: 8),
             TextField(
               key: const Key('client-address-field'),
               controller: _address,
               enabled: !_saving,
-              decoration: InputDecoration(
-                labelText: AppStrings.t('address', loc),
+              decoration: validatedInput(
+                'address',
+                InputDecoration(
+                  labelText: AppStrings.t('address', loc),
+                ),
               ),
-              onChanged: (_) => setState(() {
-                _error = null;
-                _errorDetail = null;
-              }),
+              onChanged: (_) {
+                clearFieldError('address');
+                setState(() {
+                  _error = null;
+                  _errorDetail = null;
+                });
+              },
             ),
             const SizedBox(height: 8),
             TextField(
               key: const Key('client-ceiling-field'),
               controller: _ceiling,
+              focusNode: _ceilingFocus,
               enabled: !_saving,
               keyboardType: const TextInputType.numberWithOptions(
                 decimal: true,
@@ -236,13 +281,19 @@ class _CustomerFormDialogState extends ConsumerState<CustomerFormDialog> {
                 FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
                 LengthLimitingTextInputFormatter(15),
               ],
-              decoration: InputDecoration(
-                labelText: AppStrings.t('debt_ceiling', loc),
+              decoration: validatedInput(
+                'ceiling',
+                InputDecoration(
+                  labelText: AppStrings.t('debt_ceiling', loc),
+                ),
               ),
-              onChanged: (_) => setState(() {
-                _error = null;
-                _errorDetail = null;
-              }),
+              onChanged: (_) {
+                clearFieldError('ceiling');
+                setState(() {
+                  _error = null;
+                  _errorDetail = null;
+                });
+              },
             ),
             if (_error != null) ...[
               const SizedBox(height: 12),

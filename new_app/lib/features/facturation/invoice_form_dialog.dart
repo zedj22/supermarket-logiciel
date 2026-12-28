@@ -26,7 +26,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/numeric_text.dart';
 import '../../core/dialog_keyboard.dart';
 import '../../core/strings.dart';
-import '../../core/toast/app_toast.dart';
+import '../../core/validation/form_validation.dart';
 import '../../l10n/locale_provider.dart';
 import '../../l10n/receipt_language_provider.dart';
 import '../pos/pos_toast.dart';
@@ -59,7 +59,8 @@ class InvoiceFormDialog extends ConsumerStatefulWidget {
   ConsumerState<InvoiceFormDialog> createState() => _InvoiceFormDialogState();
 }
 
-class _InvoiceFormDialogState extends ConsumerState<InvoiceFormDialog> {
+class _InvoiceFormDialogState extends ConsumerState<InvoiceFormDialog>
+    with FormValidationMixin<InvoiceFormDialog> {
   String? _clientId;
   String? _clientName;
   String _docType = DocTypeValue.fac;
@@ -163,28 +164,41 @@ class _InvoiceFormDialogState extends ConsumerState<InvoiceFormDialog> {
 
   // ── Validation ───────────────────────────────────────────────────────
 
-  String? _validate(String loc) {
+  Map<String, String> _validateFields(String loc) {
+    final errors = <String, String>{};
     if (_clientId == null || _clientId!.isEmpty) {
-      return AppStrings.t('select_invoice_client', loc);
+      errors['client'] = AppStrings.t('select_invoice_client', loc);
     }
-    if (_lines.isEmpty) return AppStrings.t('purchase_requires_lines', loc);
-    for (final line in _lines) {
-      final qty = qtyToMilli(line.quantity);
-      if (qty == null || qty <= 0) return AppStrings.t('invalid_qty', loc);
-      if (line.isFreeText) {
-        if (line.description.trim().isEmpty) {
-          return AppStrings.t('field_required', loc);
+    if (_lines.isEmpty) {
+      errors['lines'] = AppStrings.t('purchase_requires_lines', loc);
+    } else {
+      for (final line in _lines) {
+        final qty = qtyToMilli(line.quantity);
+        if (qty == null || qty <= 0) {
+          errors['lines'] = AppStrings.t('invalid_qty', loc);
+          break;
         }
-        if (moneyToMilli(line.unitPriceHt) == null) {
-          return AppStrings.t('invalid_amount', loc);
+        if (line.isFreeText) {
+          if (line.description.trim().isEmpty) {
+            errors['lines'] = AppStrings.t('field_required', loc);
+            break;
+          }
+          if (moneyToMilli(line.unitPriceHt) == null) {
+            errors['lines'] = AppStrings.t('invalid_amount', loc);
+            break;
+          }
+          if (line.tvaRate == null) {
+            errors['lines'] = AppStrings.t('tva_rate', loc);
+            break;
+          }
+        } else if (line.unitPriceHt.trim().isNotEmpty &&
+            moneyToMilli(line.unitPriceHt) == null) {
+          errors['lines'] = AppStrings.t('invalid_amount', loc);
+          break;
         }
-        if (line.tvaRate == null) return AppStrings.t('tva_rate', loc);
-      } else if (line.unitPriceHt.trim().isNotEmpty &&
-          moneyToMilli(line.unitPriceHt) == null) {
-        return AppStrings.t('invalid_amount', loc);
       }
     }
-    return null;
+    return errors;
   }
 
   // ── Payloads ─────────────────────────────────────────────────────────
@@ -235,6 +249,7 @@ class _InvoiceFormDialogState extends ConsumerState<InvoiceFormDialog> {
   Future<void> _pickClient() async {
     final client = await showInvoiceClientPicker(context);
     if (client == null || !mounted) return;
+    clearFieldError('client');
     setState(() {
       _clientId = client.id;
       _clientName = client.name;
@@ -248,6 +263,7 @@ class _InvoiceFormDialogState extends ConsumerState<InvoiceFormDialog> {
   Future<void> _addLine() async {
     final line = await showInvoiceLineDialog(context);
     if (line == null || !mounted) return;
+    clearFieldError('lines');
     setState(() {
       _lines.add(line);
       _error = null;
@@ -260,6 +276,7 @@ class _InvoiceFormDialogState extends ConsumerState<InvoiceFormDialog> {
   Future<void> _editLine(int index) async {
     final line = await showInvoiceLineDialog(context, initial: _lines[index]);
     if (line == null || !mounted) return;
+    clearFieldError('lines');
     setState(() {
       _lines[index] = line;
       _error = null;
@@ -270,6 +287,7 @@ class _InvoiceFormDialogState extends ConsumerState<InvoiceFormDialog> {
   }
 
   void _removeLine(int index) {
+    clearFieldError('lines');
     setState(() {
       _lines.removeAt(index);
       _error = null;
@@ -310,13 +328,13 @@ class _InvoiceFormDialogState extends ConsumerState<InvoiceFormDialog> {
   Future<void> _runPreview({bool silent = false}) async {
     if (_saving) return;
     final loc = ref.read(localeProvider).flutterLocale.languageCode;
-    final validation = _validate(loc);
-    if (validation != null) {
+    final errors = _validateFields(loc);
+    if (errors.isNotEmpty) {
       // Silent (auto) runs skip an invalid form without shouting; the
       // explicit Preview button reports the reason, as before.
       if (!silent) {
         setState(() {
-          _error = validation;
+          _error = errors.values.first;
           _errorDetail = null;
         });
       }
@@ -349,15 +367,16 @@ class _InvoiceFormDialogState extends ConsumerState<InvoiceFormDialog> {
     if (_saving) return;
     _previewDebounce?.cancel();
     final loc = ref.read(localeProvider).flutterLocale.languageCode;
-    final validation = _validate(loc);
-    if (validation != null) {
+    final errors = _validateFields(loc);
+    if (errors.isNotEmpty) {
       setState(() {
-        _error = validation;
+        _error = errors.values.first;
         _errorDetail = null;
       });
-      AppToast.warning(context, validation);
+      handleValidationFailure(context, loc, errors);
       return;
     }
+    clearAllFieldErrors();
     setState(() {
       _saving = true;
       _error = null;
@@ -437,6 +456,14 @@ class _InvoiceFormDialogState extends ConsumerState<InvoiceFormDialog> {
                   ),
                 ],
               ),
+              if (fieldError('client') != null) ...[
+                const SizedBox(height: 4),
+                Text(
+                  fieldError('client')!,
+                  key: const Key('invoice-form-client-error'),
+                  style: TextStyle(color: theme.colorScheme.error),
+                ),
+              ],
               const SizedBox(height: 12),
               // ── Doc type / date / payment ────────────────────────
               Row(
@@ -702,6 +729,14 @@ class _InvoiceFormDialogState extends ConsumerState<InvoiceFormDialog> {
                   ),
                 ],
               ),
+              if (fieldError('lines') != null) ...[
+                const SizedBox(height: 4),
+                Text(
+                  fieldError('lines')!,
+                  key: const Key('invoice-form-lines-error'),
+                  style: TextStyle(color: theme.colorScheme.error),
+                ),
+              ],
               if (_lines.isEmpty)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 12),

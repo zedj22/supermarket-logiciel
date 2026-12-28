@@ -32,6 +32,7 @@ import '../../core/dialog_keyboard.dart';
 import '../../core/error_text.dart';
 import '../../core/form_navigation.dart';
 import '../../core/toast/app_toast.dart';
+import '../../core/validation/form_validation.dart';
 import '../../core/markup_percent.dart';
 import '../../core/number_format.dart';
 import '../../core/numeric_text.dart';
@@ -141,7 +142,8 @@ class ProductFormDialog extends ConsumerStatefulWidget {
   ConsumerState<ProductFormDialog> createState() => _ProductFormDialogState();
 }
 
-class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
+class _ProductFormDialogState extends ConsumerState<ProductFormDialog>
+    with FormValidationMixin<ProductFormDialog> {
   late final BarcodeScanHandler _scanHandler;
   late final TextEditingController _name;
   late final TextEditingController _barcode;
@@ -580,9 +582,16 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
     super.dispose();
   }
 
-  String? _validate() {
+  Map<String, String> _validateFields() {
     final loc = ref.read(localeProvider).flutterLocale.languageCode;
-    if (_name.text.trim().isEmpty) return AppStrings.t('name', loc);
+    final errors = <String, String>{};
+    if (_name.text.trim().isEmpty) {
+      errors['name'] = localizedFieldMessage(
+        loc,
+        'field_required_named',
+        AppStrings.t('name', loc),
+      );
+    }
     // Barcodes: one role per code, at most 50 characters each (the column
     // width the POS compares against). The list itself is de-duplicated on
     // entry, so only the main/extra overlap needs a guard here.
@@ -592,7 +601,7 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
         extras.any((code) => code.length > 50) ||
         (mainBarcode.isNotEmpty && extras.contains(mainBarcode)) ||
         extras.toSet().length != extras.length) {
-      return AppStrings.t('barcode_invalid', loc);
+      errors['barcode'] = AppStrings.t('barcode_invalid', loc);
     }
     // Purchase quick-create allows an empty selling price (the invoice line
     // supplies it). Any value that IS entered must still be a valid amount.
@@ -600,19 +609,31 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
     if (!widget.purchaseMode || priceText.isNotEmpty) {
       final price = num.tryParse(priceText);
       if (price == null || price < 0) {
-        return '${AppStrings.t('price', loc)} ≥ 0';
+        errors['price'] = localizedFieldMessage(
+          loc,
+          'field_must_be_non_negative',
+          AppStrings.t('price', loc),
+        );
       }
     }
-    for (final pair in [
-      ('cost', _cost.text),
-      ('quantity', _quantity.text),
-      ('threshold', _threshold.text),
-    ]) {
-      final text = pair.$2.trim();
+    for (final entry in <String, String>{
+      'cost': _cost.text.trim(),
+      'quantity': _quantity.text.trim(),
+      'threshold': _threshold.text.trim(),
+    }.entries) {
+      final text = entry.value;
       if (text.isEmpty) continue;
       final n = num.tryParse(text);
       if (n == null || n < 0) {
-        return '${AppStrings.t(pair.$1 == 'threshold' ? 'low_stock_threshold' : pair.$1, loc)} ≥ 0';
+        final label = AppStrings.t(
+          entry.key == 'threshold' ? 'low_stock_threshold' : entry.key,
+          loc,
+        );
+        errors[entry.key] = localizedFieldMessage(
+          loc,
+          'field_must_be_non_negative',
+          label,
+        );
       }
     }
     // Phase 17 wholesale: both halves travel together — a price with no
@@ -621,34 +642,55 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
     final wholesalePrice = _wholesalePrice.text.trim();
     final wholesaleMinQty = _wholesaleMinQty.text.trim();
     if (wholesalePrice.isNotEmpty && wholesaleMinQty.isEmpty) {
-      return '${AppStrings.t('wholesale_min_qty', loc)} > 0';
-    }
-    if (wholesalePrice.isEmpty && wholesaleMinQty.isNotEmpty) {
-      return '${AppStrings.t('wholesale_price', loc)} ≥ 0';
-    }
-    if (wholesalePrice.isNotEmpty) {
-      final n = num.tryParse(wholesalePrice);
-      if (n == null || n < 0) {
-        return '${AppStrings.t('wholesale_price', loc)} ≥ 0';
+      errors['wholesale_min_qty'] = localizedFieldMessage(
+        loc,
+        'field_must_be_positive',
+        AppStrings.t('wholesale_min_qty', loc),
+      );
+    } else if (wholesalePrice.isEmpty && wholesaleMinQty.isNotEmpty) {
+      errors['wholesale_price'] = localizedFieldMessage(
+        loc,
+        'field_must_be_non_negative',
+        AppStrings.t('wholesale_price', loc),
+      );
+    } else {
+      if (wholesalePrice.isNotEmpty) {
+        final n = num.tryParse(wholesalePrice);
+        if (n == null || n < 0) {
+          errors['wholesale_price'] = localizedFieldMessage(
+            loc,
+            'field_must_be_non_negative',
+            AppStrings.t('wholesale_price', loc),
+          );
+        }
       }
-    }
-    if (wholesaleMinQty.isNotEmpty) {
-      final n = num.tryParse(wholesaleMinQty);
-      if (n == null || n <= 0) {
-        return '${AppStrings.t('wholesale_min_qty', loc)} > 0';
+      if (wholesaleMinQty.isNotEmpty &&
+          !errors.containsKey('wholesale_min_qty')) {
+        final n = num.tryParse(wholesaleMinQty);
+        if (n == null || n <= 0) {
+          errors['wholesale_min_qty'] = localizedFieldMessage(
+            loc,
+            'field_must_be_positive',
+            AppStrings.t('wholesale_min_qty', loc),
+          );
+        }
       }
     }
     final expiry = _expiryDate.text.trim();
     if (expiry.isNotEmpty && DateTime.tryParse(expiry) == null) {
-      return AppStrings.t('expiry_date', loc);
+      errors['expiry'] = localizedFieldMessage(
+        loc,
+        'field_must_be_valid_date',
+        AppStrings.t('expiry_date', loc),
+      );
     }
     final path = _imagePath?.trim();
     if (path != null &&
         path.isNotEmpty &&
         !ref.read(productImagePickerProvider).isSupportedPath(path)) {
-      return AppStrings.t('unsupported_image', loc);
+      errors['image'] = AppStrings.t('unsupported_image', loc);
     }
-    return null;
+    return errors;
   }
 
   Map<String, dynamic> _payload() {
@@ -787,12 +829,41 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
     // One save at a time: a second Enter (or Enter plus a click on Save)
     // while a request is in flight must never create a second product.
     if (_saving) return;
-    final validation = _validate();
-    if (validation != null) {
-      setState(() => _error = validation);
-      AppToast.warning(context, validation);
+    final validationLoc = ref.read(localeProvider).flutterLocale.languageCode;
+    final validationErrors = _validateFields();
+    if (validationErrors.isNotEmpty) {
+      setState(() => _error = validationErrors.values.first);
+      handleValidationFailure(
+        context,
+        validationLoc,
+        validationErrors,
+        fieldOrder: const [
+          'name',
+          'barcode',
+          'price',
+          'cost',
+          'quantity',
+          'threshold',
+          'wholesale_price',
+          'wholesale_min_qty',
+          'expiry',
+          'image',
+        ],
+        focusNodes: {
+          'name': _nameFocus,
+          'barcode': _barcodeFocus,
+          'price': _priceFocus,
+          'cost': _costFocus,
+          'quantity': _quantityFocus,
+          'threshold': _thresholdFocus,
+          'wholesale_price': _wholesalePriceFocus,
+          'wholesale_min_qty': _wholesaleMinQtyFocus,
+          'expiry': _expiryDateFocus,
+        },
+      );
       return;
     }
+    clearAllFieldErrors();
     setState(() {
       _saving = true;
       _error = null;
@@ -956,13 +1027,17 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
                     ),
                     const SizedBox(height: 8),
                     _enterSubmits(
-  TextField(
+                        TextField(
                         key: const Key('product-name-field'),
                         controller: _name,
                         focusNode: _nameFocus,
-                        decoration: InputDecoration(
-                          labelText: AppStrings.t('name', loc),
+                        decoration: validatedInput(
+                          'name',
+                          InputDecoration(
+                            labelText: AppStrings.t('name', loc),
+                          ),
                         ),
+                        onChanged: (_) => clearFieldError('name'),
                         autofocus: true,
                       
                       textInputAction: TextInputAction.done,
@@ -978,9 +1053,13 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
                             key: const Key('product-barcode-field'),
                             controller: _barcode,
                             focusNode: _barcodeFocus,
-                            decoration: InputDecoration(
-                              labelText: AppStrings.t('main_barcode', loc),
+                            decoration: validatedInput(
+                              'barcode',
+                              InputDecoration(
+                                labelText: AppStrings.t('main_barcode', loc),
+                              ),
                             ),
+                            onChanged: (_) => clearFieldError('barcode'),
                           
                           textInputAction: TextInputAction.done,
                           onSubmitted: (_) => _submitFromField(),
@@ -1063,9 +1142,13 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
                             keyboardType: const TextInputType.numberWithOptions(
                               decimal: true,
                             ),
-                            decoration: InputDecoration(
-                              labelText: AppStrings.t('price', loc),
+                            decoration: validatedInput(
+                              'price',
+                              InputDecoration(
+                                labelText: AppStrings.t('price', loc),
+                              ),
                             ),
+                            onChanged: (_) => clearFieldError('price'),
                           
                           textInputAction: TextInputAction.done,
                           onSubmitted: (_) => _submitFromField(),
@@ -1080,9 +1163,13 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
                               keyboardType: const TextInputType.numberWithOptions(
                                 decimal: true,
                               ),
-                              decoration: InputDecoration(
-                                labelText: AppStrings.t('cost', loc),
+                              decoration: validatedInput(
+                                'cost',
+                                InputDecoration(
+                                  labelText: AppStrings.t('cost', loc),
+                                ),
                               ),
+                              onChanged: (_) => clearFieldError('cost'),
                             
                             textInputAction: TextInputAction.done,
                             onSubmitted: (_) => _submitFromField(),
@@ -1109,12 +1196,16 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
                             keyboardType: const TextInputType.numberWithOptions(
                               decimal: true,
                             ),
-                            decoration: InputDecoration(
-                              labelText: AppStrings.t('quantity', loc),
-                              helperText: quantityReadOnly
-                                  ? AppStrings.t('quantity_readonly', loc)
-                                  : null,
+                            decoration: validatedInput(
+                              'quantity',
+                              InputDecoration(
+                                labelText: AppStrings.t('quantity', loc),
+                                helperText: quantityReadOnly
+                                    ? AppStrings.t('quantity_readonly', loc)
+                                    : null,
+                              ),
                             ),
+                            onChanged: (_) => clearFieldError('quantity'),
                           
                           textInputAction: TextInputAction.done,
                           onSubmitted: (_) => _submitFromField(),
@@ -1128,9 +1219,14 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
                             keyboardType: const TextInputType.numberWithOptions(
                               decimal: true,
                             ),
-                            decoration: InputDecoration(
-                              labelText: AppStrings.t('low_stock_threshold', loc),
+                            decoration: validatedInput(
+                              'threshold',
+                              InputDecoration(
+                                labelText:
+                                    AppStrings.t('low_stock_threshold', loc),
+                              ),
                             ),
+                            onChanged: (_) => clearFieldError('threshold'),
                           
                           textInputAction: TextInputAction.done,
                           onSubmitted: (_) => _submitFromField(),
@@ -1167,9 +1263,13 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
                             keyboardType: const TextInputType.numberWithOptions(
                               decimal: true,
                             ),
-                            decoration: InputDecoration(
-                              labelText: AppStrings.t('wholesale_price', loc),
+                            decoration: validatedInput(
+                              'wholesale_price',
+                              InputDecoration(
+                                labelText: AppStrings.t('wholesale_price', loc),
+                              ),
                             ),
+                            onChanged: (_) => clearFieldError('wholesale_price'),
                           
                           textInputAction: TextInputAction.done,
                           onSubmitted: (_) => _submitFromField(),
@@ -1183,9 +1283,14 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
                             keyboardType: const TextInputType.numberWithOptions(
                               decimal: true,
                             ),
-                            decoration: InputDecoration(
-                              labelText: AppStrings.t('wholesale_min_qty', loc),
+                            decoration: validatedInput(
+                              'wholesale_min_qty',
+                              InputDecoration(
+                                labelText:
+                                    AppStrings.t('wholesale_min_qty', loc),
+                              ),
                             ),
+                            onChanged: (_) => clearFieldError('wholesale_min_qty'),
                           
                           textInputAction: TextInputAction.done,
                           onSubmitted: (_) => _submitFromField(),
@@ -1242,10 +1347,14 @@ class _ProductFormDialogState extends ConsumerState<ProductFormDialog> {
                       key: const Key('product-expiry-field'),
                         controller: _expiryDate,
                         focusNode: _expiryDateFocus,
-                        decoration: InputDecoration(
-                          labelText:
-                              '${AppStrings.t('expiry_date', loc)} (YYYY-MM-DD)',
+                        decoration: validatedInput(
+                          'expiry',
+                          InputDecoration(
+                            labelText:
+                                '${AppStrings.t('expiry_date', loc)} (YYYY-MM-DD)',
+                          ),
                         ),
+                        onChanged: (_) => clearFieldError('expiry'),
                       
                       textInputAction: TextInputAction.done,
                       onSubmitted: (_) => _submitFromField(),

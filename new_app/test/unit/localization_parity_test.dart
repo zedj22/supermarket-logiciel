@@ -353,7 +353,10 @@ void main() {
       // product, Ctrl+N last receipt) added four keys in ar/fr/en —
       // 1981 → 1985. The optional Last Activity product column added one
       // label key in ar/fr/en — 1985 → 1986.
-      expect(_map('en').keys.length, 1986);
+      // The application-wide form validation feedback pass added the shared
+      // validation sentences (summary toast, named required/selection and
+      // numeric/date/format field errors) in ar/fr/en — 11 keys.
+      expect(_map('en').keys.length, 1997);
       expect(_map('ar').keys.length, _map('en').keys.length);
       expect(_map('fr').keys.length, _map('en').keys.length);
     });

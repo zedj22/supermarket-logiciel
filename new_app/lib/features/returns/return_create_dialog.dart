@@ -28,6 +28,7 @@ import '../../core/dialog_keyboard.dart';
 import '../../core/error_text.dart';
 import '../../core/strings.dart';
 import '../../core/toast/app_toast.dart';
+import '../../core/validation/form_validation.dart';
 import '../../l10n/locale_provider.dart';
 import '../pos/pos_models.dart';
 import 'return_models.dart';
@@ -55,7 +56,8 @@ class ReturnCreateDialog extends ConsumerStatefulWidget {
       _ReturnCreateDialogState();
 }
 
-class _ReturnCreateDialogState extends ConsumerState<ReturnCreateDialog> {
+class _ReturnCreateDialogState extends ConsumerState<ReturnCreateDialog>
+    with FormValidationMixin<ReturnCreateDialog> {
   late final String _clientRequestId;
   final _note = TextEditingController();
   final Map<String, TextEditingController> _qty = {};
@@ -161,21 +163,29 @@ class _ReturnCreateDialogState extends ConsumerState<ReturnCreateDialog> {
   // Validation + submit
   // -------------------------------------------------------------------------
 
-  String? _localValidation(String loc) {
+  Map<String, String> _validateFields(String loc) {
+    final errors = <String, String>{};
     var any = false;
     for (final line in _returnableLines) {
+      final field = 'return-line-${line.id}';
       final text = _qtyFor('line-${line.id}').text.trim();
       if (text.isEmpty) continue;
       final qty = double.tryParse(text);
-      if (qty == null || qty < 0) return AppStrings.t('invalid_qty', loc);
+      if (qty == null || qty < 0) {
+        errors[field] = AppStrings.t('invalid_qty', loc);
+        continue;
+      }
       if (qty == 0) continue;
       if (qty > _remaining(line) + 1e-9) {
-        return AppStrings.t('return_qty_exceeds_sold', loc);
+        errors[field] = AppStrings.t('return_qty_exceeds_sold', loc);
+        continue;
       }
       any = true;
     }
-    if (!any) return AppStrings.t('return_no_quantity', loc);
-    return null;
+    if (!any && errors.isEmpty) {
+      errors['lines'] = AppStrings.t('return_no_quantity', loc);
+    }
+    return errors;
   }
 
   Map<String, dynamic> _payload() {
@@ -201,15 +211,16 @@ class _ReturnCreateDialogState extends ConsumerState<ReturnCreateDialog> {
   Future<void> _submit() async {
     if (_submitting) return;
     final loc = ref.read(localeProvider).flutterLocale.languageCode;
-    final problem = _localValidation(loc);
-    if (problem != null) {
+    final problems = _validateFields(loc);
+    if (problems.isNotEmpty) {
       setState(() {
-        _error = problem;
+        _error = problems.values.first;
         _errorDetail = null;
       });
-      AppToast.warning(context, problem);
+      handleValidationFailure(context, loc, problems);
       return;
     }
+    clearAllFieldErrors();
     setState(() {
       _submitting = true;
       _error = null;
@@ -272,6 +283,14 @@ class _ReturnCreateDialogState extends ConsumerState<ReturnCreateDialog> {
                     _invoiceHeader(theme, loc),
                     const SizedBox(height: 12),
                     _lineList(theme, loc),
+                    if (fieldError('lines') != null) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        fieldError('lines')!,
+                        key: const Key('return-lines-error'),
+                        style: TextStyle(color: theme.colorScheme.error),
+                      ),
+                    ],
                     const SizedBox(height: 12),
                     _reasonField(theme, loc),
                     const SizedBox(height: 12),
@@ -459,12 +478,19 @@ class _ReturnCreateDialogState extends ConsumerState<ReturnCreateDialog> {
               inputFormatters: [
                 FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
               ],
-              decoration: InputDecoration(
-                isDense: true,
-                border: const OutlineInputBorder(),
-                hintText: '0',
+              decoration: validatedInput(
+                'return-line-${line.id}',
+                InputDecoration(
+                  isDense: true,
+                  border: const OutlineInputBorder(),
+                  hintText: '0',
+                ),
               ),
-              onChanged: (_) => setState(() {}),
+              onChanged: (_) {
+                clearFieldError('return-line-${line.id}');
+                clearFieldError('lines');
+                setState(() {});
+              },
             ),
           ),
         ],

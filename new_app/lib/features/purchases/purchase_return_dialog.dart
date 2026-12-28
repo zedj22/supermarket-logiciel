@@ -12,6 +12,7 @@ import '../../core/numeric_text.dart';
 import '../../core/responsive/responsive.dart';
 import '../../core/strings.dart';
 import '../../core/toast/app_toast.dart';
+import '../../core/validation/form_validation.dart';
 import '../../l10n/locale_provider.dart';
 import 'purchase_models.dart';
 import 'purchases_providers.dart';
@@ -37,7 +38,8 @@ class PurchaseReturnDialog extends ConsumerStatefulWidget {
       _PurchaseReturnDialogState();
 }
 
-class _PurchaseReturnDialogState extends ConsumerState<PurchaseReturnDialog> {
+class _PurchaseReturnDialogState extends ConsumerState<PurchaseReturnDialog>
+    with FormValidationMixin<PurchaseReturnDialog> {
   final Map<String, TextEditingController> _qty = {};
   final TextEditingController _note = TextEditingController();
   late final String _clientRequestId;
@@ -88,35 +90,42 @@ class _PurchaseReturnDialogState extends ConsumerState<PurchaseReturnDialog> {
     return total;
   }
 
-  String? _validate() {
+  Map<String, String> _validateFields() {
     final loc = _loc;
+    final errors = <String, String>{};
     var any = false;
     for (final entry in _qty.entries) {
       final text = entry.value.text.trim();
       if (text.isEmpty) continue;
+      final field = 'line-${entry.key}';
       final qty = qtyToMilli(text);
       if (qty == null || qty <= 0) {
-        return AppStrings.t('invalid_qty', loc);
+        errors[field] = AppStrings.t('invalid_qty', loc);
+        continue;
       }
       final line = _line(entry.key)!;
       final remaining = qtyToMilli(line.remainingReturnableQuantity) ?? 0;
       if (qty > remaining) {
-        return AppStrings.t('purchase_return_qty_exceeds', loc);
+        errors[field] = AppStrings.t('purchase_return_qty_exceeds', loc);
+        continue;
       }
       any = true;
     }
-    if (!any) return AppStrings.t('purchase_return_select_line', loc);
-    return null;
+    if (!any && errors.isEmpty) {
+      errors['lines'] = AppStrings.t('purchase_return_select_line', loc);
+    }
+    return errors;
   }
 
   Future<void> _submit() async {
     if (_saving) return;
-    final validation = _validate();
-    if (validation != null) {
-      setState(() => _error = validation);
-      AppToast.warning(context, validation);
+    final errors = _validateFields();
+    if (errors.isNotEmpty) {
+      setState(() => _error = errors.values.first);
+      handleValidationFailure(context, _loc, errors);
       return;
     }
+    clearAllFieldErrors();
     final loc = _loc;
     final confirmed = await showDialog<bool>(
       context: context,
@@ -265,15 +274,22 @@ class _PurchaseReturnDialogState extends ConsumerState<PurchaseReturnDialog> {
                                         const TextInputType.numberWithOptions(
                                       decimal: true,
                                     ),
-                                    decoration: InputDecoration(
-                                      labelText: AppStrings.t(
-                                        'purchase_return_quantity',
-                                        loc,
+                                    decoration: validatedInput(
+                                      'line-${line.id}',
+                                      InputDecoration(
+                                        labelText: AppStrings.t(
+                                          'purchase_return_quantity',
+                                          loc,
+                                        ),
+                                        isDense: true,
+                                        border: const OutlineInputBorder(),
                                       ),
-                                      isDense: true,
-                                      border: const OutlineInputBorder(),
                                     ),
-                                    onChanged: (_) => setState(() {}),
+                                    onChanged: (_) {
+                                      clearFieldError('line-${line.id}');
+                                      clearFieldError('lines');
+                                      setState(() {});
+                                    },
                                   ),
                                 ),
                                 const SizedBox(width: 16),

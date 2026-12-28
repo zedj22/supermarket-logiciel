@@ -12,6 +12,7 @@ import '../../core/dialog_keyboard.dart';
 import '../../core/error_text.dart';
 import '../../core/strings.dart';
 import '../../core/toast/app_toast.dart';
+import '../../core/validation/form_validation.dart';
 import '../../l10n/locale_provider.dart';
 import '../pos/pos_toast.dart';
 import 'suppliers_error.dart';
@@ -40,7 +41,8 @@ class SupplierFormDialog extends ConsumerStatefulWidget {
   ConsumerState<SupplierFormDialog> createState() => _SupplierFormDialogState();
 }
 
-class _SupplierFormDialogState extends ConsumerState<SupplierFormDialog> {
+class _SupplierFormDialogState extends ConsumerState<SupplierFormDialog>
+    with FormValidationMixin<SupplierFormDialog> {
   late final TextEditingController _name;
   late final TextEditingController _phone;
   late final TextEditingController _address;
@@ -66,6 +68,11 @@ class _SupplierFormDialogState extends ConsumerState<SupplierFormDialog> {
     _notes = TextEditingController(text: s?.notes ?? '');
   }
 
+  final FocusNode _nameFocus = FocusNode(debugLabel: 'supplier-name');
+  final FocusNode _phoneFocus = FocusNode(debugLabel: 'supplier-phone');
+  final FocusNode _emailFocus = FocusNode(debugLabel: 'supplier-email');
+  final FocusNode _contactFocus = FocusNode(debugLabel: 'supplier-contact');
+
   @override
   void dispose() {
     _name.dispose();
@@ -74,23 +81,40 @@ class _SupplierFormDialogState extends ConsumerState<SupplierFormDialog> {
     _email.dispose();
     _contact.dispose();
     _notes.dispose();
+    _nameFocus.dispose();
+    _phoneFocus.dispose();
+    _emailFocus.dispose();
+    _contactFocus.dispose();
     super.dispose();
   }
 
-  String? _validate(String loc) {
+  Map<String, String> _validateFields(String loc) {
+    final errors = <String, String>{};
     if (_name.text.trim().isEmpty) {
-      return AppStrings.t('field_required', loc);
+      errors['name'] = AppStrings.t('field_required', loc);
     }
     if (_phone.text.trim().length > 30) {
-      return AppStrings.t('phone', loc);
+      errors['phone'] = localizedFieldMessage(
+        loc,
+        'field_too_long',
+        AppStrings.t('phone', loc),
+      );
     }
     if (_email.text.trim().length > 100) {
-      return AppStrings.t('email', loc);
+      errors['email'] = localizedFieldMessage(
+        loc,
+        'field_too_long',
+        AppStrings.t('email', loc),
+      );
     }
     if (_contact.text.trim().length > 100) {
-      return AppStrings.t('contact_person', loc);
+      errors['contact'] = localizedFieldMessage(
+        loc,
+        'field_too_long',
+        AppStrings.t('contact_person', loc),
+      );
     }
-    return null;
+    return errors;
   }
 
   Map<String, dynamic> _payload() {
@@ -107,15 +131,27 @@ class _SupplierFormDialogState extends ConsumerState<SupplierFormDialog> {
 
   Future<void> _submit() async {
     final loc = ref.read(localeProvider).flutterLocale.languageCode;
-    final validation = _validate(loc);
-    if (validation != null) {
+    final errors = _validateFields(loc);
+    if (errors.isNotEmpty) {
       setState(() {
-        _error = validation;
+        _error = errors.values.first;
         _errorDetail = null;
       });
-      AppToast.warning(context, validation);
+      handleValidationFailure(
+        context,
+        loc,
+        errors,
+        fieldOrder: const ['name', 'phone', 'email', 'contact'],
+        focusNodes: {
+          'name': _nameFocus,
+          'phone': _phoneFocus,
+          'email': _emailFocus,
+          'contact': _contactFocus,
+        },
+      );
       return;
     }
+    clearAllFieldErrors();
     setState(() {
       _saving = true;
       _error = null;
@@ -182,77 +218,111 @@ class _SupplierFormDialogState extends ConsumerState<SupplierFormDialog> {
               TextField(
                 key: const Key('supplier-name-field'),
                 controller: _name,
+                focusNode: _nameFocus,
                 enabled: !_saving,
                 maxLength: 200,
-                decoration: InputDecoration(
-                  labelText: AppStrings.t('name', loc),
-                  counterText: '',
+                decoration: validatedInput(
+                  'name',
+                  InputDecoration(
+                    labelText: AppStrings.t('name', loc),
+                    counterText: '',
+                  ),
                 ),
-                onChanged: (_) => setState(() {
-                  _error = null;
-                  _errorDetail = null;
-                }),
+                onChanged: (_) {
+                  clearFieldError('name');
+                  setState(() {
+                    _error = null;
+                    _errorDetail = null;
+                  });
+                },
               ),
               const SizedBox(height: 8),
               TextField(
                 key: const Key('supplier-phone-field'),
                 controller: _phone,
+                focusNode: _phoneFocus,
                 enabled: !_saving,
                 maxLength: 30,
                 keyboardType: TextInputType.phone,
                 inputFormatters: [LengthLimitingTextInputFormatter(30)],
-                decoration: InputDecoration(
-                  labelText: AppStrings.t('phone', loc),
-                  counterText: '',
+                decoration: validatedInput(
+                  'phone',
+                  InputDecoration(
+                    labelText: AppStrings.t('phone', loc),
+                    counterText: '',
+                  ),
                 ),
-                onChanged: (_) => setState(() {
-                  _error = null;
-                  _errorDetail = null;
-                }),
+                onChanged: (_) {
+                  clearFieldError('phone');
+                  setState(() {
+                    _error = null;
+                    _errorDetail = null;
+                  });
+                },
               ),
               const SizedBox(height: 8),
               TextField(
                 key: const Key('supplier-address-field'),
                 controller: _address,
                 enabled: !_saving,
-                decoration: InputDecoration(
-                  labelText: AppStrings.t('address', loc),
+                decoration: validatedInput(
+                  'address',
+                  InputDecoration(
+                    labelText: AppStrings.t('address', loc),
+                  ),
                 ),
-                onChanged: (_) => setState(() {
-                  _error = null;
-                  _errorDetail = null;
-                }),
+                onChanged: (_) {
+                  clearFieldError('address');
+                  setState(() {
+                    _error = null;
+                    _errorDetail = null;
+                  });
+                },
               ),
               const SizedBox(height: 8),
               TextField(
                 key: const Key('supplier-email-field'),
                 controller: _email,
+                focusNode: _emailFocus,
                 enabled: !_saving,
                 maxLength: 100,
                 keyboardType: TextInputType.emailAddress,
-                decoration: InputDecoration(
-                  labelText: AppStrings.t('email', loc),
-                  counterText: '',
+                decoration: validatedInput(
+                  'email',
+                  InputDecoration(
+                    labelText: AppStrings.t('email', loc),
+                    counterText: '',
+                  ),
                 ),
-                onChanged: (_) => setState(() {
-                  _error = null;
-                  _errorDetail = null;
-                }),
+                onChanged: (_) {
+                  clearFieldError('email');
+                  setState(() {
+                    _error = null;
+                    _errorDetail = null;
+                  });
+                },
               ),
               const SizedBox(height: 8),
               TextField(
                 key: const Key('supplier-contact-field'),
                 controller: _contact,
+                focusNode: _contactFocus,
                 enabled: !_saving,
                 maxLength: 100,
-                decoration: InputDecoration(
-                  labelText: AppStrings.t('contact_person', loc),
-                  counterText: '',
+                decoration: validatedInput(
+                  'contact',
+                  InputDecoration(
+                    labelText: AppStrings.t('contact_person', loc),
+                    counterText: '',
+                  ),
                 ),
-                onChanged: (_) => setState(() {
-                  _error = null;
-                  _errorDetail = null;
-                }),
+                onChanged: (_) {
+                  clearFieldError('contact');
+                  setState(() {
+                    _error = null;
+                    _errorDetail = null;
+                  });
+                },
               ),
               const SizedBox(height: 8),
               TextField(
@@ -261,16 +331,22 @@ class _SupplierFormDialogState extends ConsumerState<SupplierFormDialog> {
                 enabled: !_saving,
                 maxLength: 2000,
                 maxLines: 3,
-                decoration: InputDecoration(
-                  labelText: AppStrings.t('note', loc),
-                  hintText: AppStrings.t('note_hint', loc),
-                  counterText: '',
-                  alignLabelWithHint: true,
+                decoration: validatedInput(
+                  'notes',
+                  InputDecoration(
+                    labelText: AppStrings.t('note', loc),
+                    hintText: AppStrings.t('note_hint', loc),
+                    counterText: '',
+                    alignLabelWithHint: true,
+                  ),
                 ),
-                onChanged: (_) => setState(() {
-                  _error = null;
-                  _errorDetail = null;
-                }),
+                onChanged: (_) {
+                  clearFieldError('notes');
+                  setState(() {
+                    _error = null;
+                    _errorDetail = null;
+                  });
+                },
               ),
               if (_error != null) ...[
                 const SizedBox(height: 12),

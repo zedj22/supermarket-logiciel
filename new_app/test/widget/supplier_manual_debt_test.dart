@@ -418,6 +418,63 @@ void main() {
     });
 
     testWidgets(
+        'shows inline field errors with red borders, a warning toast and live clear',
+        (tester) async {
+      final dio = MockDio();
+      stubRequests(
+        dio,
+        detailSeq: [_supplierJson(balance: '4500.000')],
+        ledgerSeq: [_ledgerBody([])],
+      );
+      await pumpApp(tester, dio);
+      await openSupplier(tester);
+      await openManualDebtDialog(tester);
+
+      final amountField = find.byKey(const Key('supplier-manual-debt-amount-field'));
+      final descField =
+          find.byKey(const Key('supplier-manual-debt-description-field'));
+
+      // Zero amount -> red border + inline message (and a warning toast).
+      await tester.enterText(amountField, '0');
+      await tester.pump();
+      expect(tester.widget<TextField>(amountField).decoration?.errorBorder,
+          isNotNull);
+      expect(find.text(AppStrings.t('invalid_amount', _lang)), findsWidgets);
+      expect(find.byKey(const Key('app-toast-message')), findsOneWidget);
+
+      // Blank description after touching it -> required message + red border.
+      await tester.enterText(amountField, '2000');
+      await tester.enterText(descField, '   ');
+      await tester.pump();
+      expect(
+        find.descendant(
+          of: descField,
+          matching: find.text(
+              AppStrings.t('manual_debt_description_required', _lang)),
+        ),
+        findsOneWidget,
+      );
+      expect(tester.widget<TextField>(descField).decoration?.errorBorder,
+          isNotNull);
+      expect(submitEnabled(tester), isFalse);
+
+      // Correcting both clears every error and enables submit.
+      await tester.enterText(descField, 'Previous unpaid balance');
+      await tester.pumpAndSettle();
+      expect(find.text(AppStrings.t('invalid_amount', _lang)), findsNothing);
+      expect(
+        find.text(AppStrings.t('manual_debt_description_required', _lang)),
+        findsNothing,
+      );
+      expect(tester.widget<TextField>(amountField).decoration?.errorBorder,
+          isNull);
+      expect(tester.widget<TextField>(descField).decoration?.errorBorder,
+          isNull);
+      expect(submitEnabled(tester), isTrue);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
         'posts the debt, refreshes the balance and lists it in the register',
         (tester) async {
       final posted = <String, dynamic>{};
@@ -545,6 +602,48 @@ void main() {
 
       expect(find.byKey(const Key('supplier-payment-success-toast')),
           findsOneWidget);
+    });
+
+    testWidgets(
+        'supplier payment over balance shows a keyed inline error + red border, cleared live',
+        (tester) async {
+      final dio = MockDio();
+      stubRequests(
+        dio,
+        detailSeq: [_supplierJson(balance: '4500.000')],
+        ledgerSeq: [_ledgerBody([])],
+        listBalance: '4500.000',
+      );
+      await pumpApp(tester, dio);
+      await openSupplier(tester);
+      await tester.tap(find.byKey(const Key('supplier-pay-button')));
+      await tester.pumpAndSettle();
+
+      final amountField = find.byKey(const Key('supplier-amount-field'));
+      await tester.enterText(amountField, '7000');
+      await tester.pump();
+      expect(find.byKey(const Key('supplier-amount-error')), findsOneWidget);
+      expect(find.text(AppStrings.t('supplier_payment_exceeds', _lang)),
+          findsOneWidget);
+      expect(tester.widget<TextField>(amountField).decoration?.errorBorder,
+          isNotNull);
+      expect(
+        tester.widget<ElevatedButton>(find.byKey(const Key('supplier-pay-submit')))
+            .onPressed,
+        isNull,
+      );
+
+      await tester.enterText(amountField, '500');
+      await tester.pump();
+      expect(find.byKey(const Key('supplier-amount-error')), findsNothing);
+      expect(tester.widget<TextField>(amountField).decoration?.errorBorder,
+          isNull);
+      expect(
+        tester.widget<ElevatedButton>(find.byKey(const Key('supplier-pay-submit')))
+            .onPressed,
+        isNotNull,
+      );
+      expect(tester.takeException(), isNull);
     });
   });
 }

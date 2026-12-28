@@ -22,6 +22,7 @@ import '../../core/numeric_text.dart';
 import '../../core/dialog_keyboard.dart';
 import '../../core/strings.dart';
 import '../../core/toast/app_toast.dart';
+import '../../core/validation/form_validation.dart';
 import '../../l10n/locale_provider.dart';
 import '../auth/permission_helpers.dart';
 import '../loyalty/loyalty_providers.dart';
@@ -47,7 +48,8 @@ class PaymentDialog extends ConsumerStatefulWidget {
   ConsumerState<PaymentDialog> createState() => _PaymentDialogState();
 }
 
-class _PaymentDialogState extends ConsumerState<PaymentDialog> {
+class _PaymentDialogState extends ConsumerState<PaymentDialog>
+    with FormValidationMixin<PaymentDialog> {
   PaymentMethod _method = PaymentMethod.cash;
   late final TextEditingController _paid;
   String? _error;
@@ -86,7 +88,7 @@ class _PaymentDialogState extends ConsumerState<PaymentDialog> {
 
   double get _paidAmount => PaymentMath.parse(_paid.text);
 
-  String? _validate(PaymentMethod method) {
+  Map<String, String> _validateFields(PaymentMethod method) {
     final loc = ref.read(localeProvider).flutterLocale.languageCode;
     final cart = ref.read(posCartProvider);
     final canCredit = ref.read(hasPermissionProvider('pos_credit_sale'));
@@ -103,14 +105,19 @@ class _PaymentDialogState extends ConsumerState<PaymentDialog> {
       canCredit: canCredit,
       rewardDiscount: _rewardDiscount,
     );
-    if (key == null) return null;
-    return AppStrings.t(key, loc);
+    if (key == null) return const <String, String>{};
+    final field =
+        key == 'customer_required' || key == 'permission_credit'
+            ? 'customer'
+            : 'paid';
+    return <String, String>{field: AppStrings.t(key, loc)};
   }
 
   void _selectMethod(PaymentMethod method) {
     // Method switching NEVER touches the paid field: it keeps whatever
     // the cashier typed (or stays empty) — the invoice total is never
     // inserted here. Submission validates the entered amount per method.
+    clearAllFieldErrors();
     setState(() {
       _method = method;
       _error = null;
@@ -118,12 +125,17 @@ class _PaymentDialogState extends ConsumerState<PaymentDialog> {
   }
 
   Future<void> _submit() async {
-    final err = _validate(_method);
-    if (err != null) {
-      setState(() => _error = err);
-      AppToast.warning(context, err);
+    final loc = ref.read(localeProvider).flutterLocale.languageCode;
+    final errors = _validateFields(_method);
+    if (errors.isNotEmpty) {
+      setState(() => _error = errors.values.first);
+      if (errors.containsKey('paid')) {
+        setFieldErrors(errors);
+      }
+      showValidationToast(context, loc, errors);
       return;
     }
+    clearAllFieldErrors();
     setState(() {
       _submitting = true;
       _error = null;
@@ -325,15 +337,21 @@ class _PaymentDialogState extends ConsumerState<PaymentDialog> {
                   inputFormatters: [
                     FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
                   ],
-                  decoration: InputDecoration(
-                    labelText: AppStrings.t('amount_paid', loc),
-                    helperText: _method == PaymentMethod.card
-                        ? (rewardDiscount > 0
-                            ? AppStrings.t('amount_due', loc)
-                            : AppStrings.t('total_label', loc))
-                        : null,
+                  decoration: validatedInput(
+                    'paid',
+                    InputDecoration(
+                      labelText: AppStrings.t('amount_paid', loc),
+                      helperText: _method == PaymentMethod.card
+                          ? (rewardDiscount > 0
+                              ? AppStrings.t('amount_due', loc)
+                              : AppStrings.t('total_label', loc))
+                          : null,
+                    ),
                   ),
-                  onChanged: (_) => setState(() => _error = null),
+                  onChanged: (_) {
+                    clearFieldError('paid');
+                    setState(() => _error = null);
+                  },
                   onSubmitted: (_) => _submit(),
                 ),
               const SizedBox(height: 8),

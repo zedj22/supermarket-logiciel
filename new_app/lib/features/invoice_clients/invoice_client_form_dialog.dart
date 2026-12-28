@@ -13,6 +13,7 @@ import '../../core/dialog_keyboard.dart';
 import '../../core/error_text.dart';
 import '../../core/strings.dart';
 import '../../core/toast/app_toast.dart';
+import '../../core/validation/form_validation.dart';
 import '../../l10n/locale_provider.dart';
 import '../facturation/facturation_models.dart';
 import '../pos/pos_toast.dart';
@@ -40,7 +41,8 @@ class InvoiceClientFormDialog extends ConsumerStatefulWidget {
 }
 
 class _InvoiceClientFormDialogState
-    extends ConsumerState<InvoiceClientFormDialog> {
+    extends ConsumerState<InvoiceClientFormDialog>
+    with FormValidationMixin<InvoiceClientFormDialog> {
   late final TextEditingController _name;
   late final TextEditingController _address;
   late final TextEditingController _wilaya;
@@ -83,22 +85,40 @@ class _InvoiceClientFormDialogState
     super.dispose();
   }
 
-  String? _validate(String loc) {
+  Map<String, String> _validateFields(String loc) {
+    final errors = <String, String>{};
     if (_name.text.trim().isEmpty) {
-      return AppStrings.t('field_required', loc);
+      errors['name'] = AppStrings.t('field_required', loc);
     }
     if (_phone.text.trim().length > 30) {
-      return AppStrings.t('phone', loc);
+      errors['phone'] = localizedFieldMessage(
+        loc,
+        'field_too_long',
+        AppStrings.t('phone', loc),
+      );
     }
     if (_wilaya.text.trim().length > 100) {
-      return AppStrings.t('wilaya', loc);
+      errors['wilaya'] = localizedFieldMessage(
+        loc,
+        'field_too_long',
+        AppStrings.t('wilaya', loc),
+      );
     }
-    for (final field in [_nif, _rc, _ai, _nis]) {
-      if (field.text.trim().length > 30) {
-        return AppStrings.t('field_required', loc);
+    for (final entry in <String, TextEditingController>{
+      'nif': _nif,
+      'rc': _rc,
+      'ai': _ai,
+      'nis': _nis,
+    }.entries) {
+      if (entry.value.text.trim().length > 30) {
+        errors[entry.key] = localizedFieldMessage(
+          loc,
+          'field_too_long',
+          AppStrings.t(entry.key, loc),
+        );
       }
     }
-    return null;
+    return errors;
   }
 
   Map<String, dynamic> _payload() {
@@ -118,15 +138,16 @@ class _InvoiceClientFormDialogState
 
   Future<void> _submit() async {
     final loc = ref.read(localeProvider).flutterLocale.languageCode;
-    final validation = _validate(loc);
-    if (validation != null) {
+    final errors = _validateFields(loc);
+    if (errors.isNotEmpty) {
       setState(() {
-        _error = validation;
+        _error = errors.values.first;
         _errorDetail = null;
       });
-      AppToast.warning(context, validation);
+      handleValidationFailure(context, loc, errors);
       return;
     }
+    clearAllFieldErrors();
     setState(() {
       _saving = true;
       _error = null;
@@ -188,14 +209,20 @@ class _InvoiceClientFormDialogState
                 controller: _name,
                 enabled: !_saving,
                 maxLength: 200,
-                decoration: InputDecoration(
-                  labelText: AppStrings.t('name', loc),
-                  counterText: '',
+                decoration: validatedInput(
+                  'name',
+                  InputDecoration(
+                    labelText: AppStrings.t('name', loc),
+                    counterText: '',
+                  ),
                 ),
-                onChanged: (_) => setState(() {
-                  _error = null;
-                  _errorDetail = null;
-                }),
+                onChanged: (_) {
+                  clearFieldError('name');
+                  setState(() {
+                    _error = null;
+                    _errorDetail = null;
+                  });
+                },
               ),
               const SizedBox(height: 8),
               TextField(
@@ -216,14 +243,20 @@ class _InvoiceClientFormDialogState
                 controller: _wilaya,
                 enabled: !_saving,
                 maxLength: 100,
-                decoration: InputDecoration(
-                  labelText: AppStrings.t('wilaya', loc),
-                  counterText: '',
+                decoration: validatedInput(
+                  'wilaya',
+                  InputDecoration(
+                    labelText: AppStrings.t('wilaya', loc),
+                    counterText: '',
+                  ),
                 ),
-                onChanged: (_) => setState(() {
-                  _error = null;
-                  _errorDetail = null;
-                }),
+                onChanged: (_) {
+                  clearFieldError('wilaya');
+                  setState(() {
+                    _error = null;
+                    _errorDetail = null;
+                  });
+                },
               ),
               const SizedBox(height: 8),
               TextField(
@@ -233,14 +266,20 @@ class _InvoiceClientFormDialogState
                 maxLength: 30,
                 keyboardType: TextInputType.phone,
                 inputFormatters: [LengthLimitingTextInputFormatter(30)],
-                decoration: InputDecoration(
-                  labelText: AppStrings.t('phone', loc),
-                  counterText: '',
+                decoration: validatedInput(
+                  'phone',
+                  InputDecoration(
+                    labelText: AppStrings.t('phone', loc),
+                    counterText: '',
+                  ),
                 ),
-                onChanged: (_) => setState(() {
-                  _error = null;
-                  _errorDetail = null;
-                }),
+                onChanged: (_) {
+                  clearFieldError('phone');
+                  setState(() {
+                    _error = null;
+                    _errorDetail = null;
+                  });
+                },
               ),
               const SizedBox(height: 8),
               TextField(
@@ -248,14 +287,20 @@ class _InvoiceClientFormDialogState
                 controller: _nif,
                 enabled: !_saving,
                 maxLength: 30,
-                decoration: InputDecoration(
-                  labelText: AppStrings.t('nif', loc),
-                  counterText: '',
+                decoration: validatedInput(
+                  'nif',
+                  InputDecoration(
+                    labelText: AppStrings.t('nif', loc),
+                    counterText: '',
+                  ),
                 ),
-                onChanged: (_) => setState(() {
-                  _error = null;
-                  _errorDetail = null;
-                }),
+                onChanged: (_) {
+                  clearFieldError('nif');
+                  setState(() {
+                    _error = null;
+                    _errorDetail = null;
+                  });
+                },
               ),
               const SizedBox(height: 8),
               TextField(
@@ -263,14 +308,20 @@ class _InvoiceClientFormDialogState
                 controller: _rc,
                 enabled: !_saving,
                 maxLength: 30,
-                decoration: InputDecoration(
-                  labelText: AppStrings.t('rc', loc),
-                  counterText: '',
+                decoration: validatedInput(
+                  'rc',
+                  InputDecoration(
+                    labelText: AppStrings.t('rc', loc),
+                    counterText: '',
+                  ),
                 ),
-                onChanged: (_) => setState(() {
-                  _error = null;
-                  _errorDetail = null;
-                }),
+                onChanged: (_) {
+                  clearFieldError('rc');
+                  setState(() {
+                    _error = null;
+                    _errorDetail = null;
+                  });
+                },
               ),
               const SizedBox(height: 8),
               TextField(
@@ -278,14 +329,20 @@ class _InvoiceClientFormDialogState
                 controller: _ai,
                 enabled: !_saving,
                 maxLength: 30,
-                decoration: InputDecoration(
-                  labelText: AppStrings.t('ai', loc),
-                  counterText: '',
+                decoration: validatedInput(
+                  'ai',
+                  InputDecoration(
+                    labelText: AppStrings.t('ai', loc),
+                    counterText: '',
+                  ),
                 ),
-                onChanged: (_) => setState(() {
-                  _error = null;
-                  _errorDetail = null;
-                }),
+                onChanged: (_) {
+                  clearFieldError('ai');
+                  setState(() {
+                    _error = null;
+                    _errorDetail = null;
+                  });
+                },
               ),
               const SizedBox(height: 8),
               TextField(
@@ -293,14 +350,20 @@ class _InvoiceClientFormDialogState
                 controller: _nis,
                 enabled: !_saving,
                 maxLength: 30,
-                decoration: InputDecoration(
-                  labelText: AppStrings.t('nis', loc),
-                  counterText: '',
+                decoration: validatedInput(
+                  'nis',
+                  InputDecoration(
+                    labelText: AppStrings.t('nis', loc),
+                    counterText: '',
+                  ),
                 ),
-                onChanged: (_) => setState(() {
-                  _error = null;
-                  _errorDetail = null;
-                }),
+                onChanged: (_) {
+                  clearFieldError('nis');
+                  setState(() {
+                    _error = null;
+                    _errorDetail = null;
+                  });
+                },
               ),
               if (_error != null) ...[
                 const SizedBox(height: 12),

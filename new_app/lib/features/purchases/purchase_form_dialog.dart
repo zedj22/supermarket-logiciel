@@ -20,6 +20,7 @@ import '../../core/dialog_keyboard.dart';
 import '../../core/error_text.dart';
 import '../../core/strings.dart';
 import '../../core/toast/app_toast.dart';
+import '../../core/validation/form_validation.dart';
 import '../../l10n/locale_provider.dart';
 import '../pos/pos_toast.dart';
 import '../suppliers/supplier_form_dialog.dart';
@@ -49,7 +50,8 @@ class PurchaseFormDialog extends ConsumerStatefulWidget {
   ConsumerState<PurchaseFormDialog> createState() => _PurchaseFormDialogState();
 }
 
-class _PurchaseFormDialogState extends ConsumerState<PurchaseFormDialog> {
+class _PurchaseFormDialogState extends ConsumerState<PurchaseFormDialog>
+    with FormValidationMixin<PurchaseFormDialog> {
   String? _supplierId;
   String? _supplierName;
   final List<DraftLine> _lines = [];
@@ -155,30 +157,42 @@ class _PurchaseFormDialogState extends ConsumerState<PurchaseFormDialog> {
 
   // ── Validation ───────────────────────────────────────────────────────
 
-  String? _validate(String loc) {
+  Map<String, String> _validateFields(String loc) {
     // Supplier is OPTIONAL (quick-add / cash deliveries): NULL is a valid
     // purchase state — the server records no supplier, and receive posts
     // stock without touching any payable ledger.
-    if (_lines.isEmpty) return AppStrings.t('purchase_requires_lines', loc);
-    for (final line in _lines) {
-      final qty = qtyToMilli(line.quantity);
-      if (qty == null || qty <= 0) return AppStrings.t('invalid_qty', loc);
-      if (moneyToMilli(line.unitCost) == null) {
-        return AppStrings.t('invalid_amount', loc);
-      }
-      if (line.purchaseUnitId != null && !isWholeQty(line.quantity)) {
-        return AppStrings.t('purchase_line_invalid', loc);
+    final errors = <String, String>{};
+    if (_lines.isEmpty) {
+      errors['lines'] = AppStrings.t('purchase_requires_lines', loc);
+    } else {
+      for (final line in _lines) {
+        final qty = qtyToMilli(line.quantity);
+        if (qty == null || qty <= 0) {
+          errors['lines'] = AppStrings.t('invalid_qty', loc);
+          break;
+        }
+        if (moneyToMilli(line.unitCost) == null) {
+          errors['lines'] = AppStrings.t('invalid_amount', loc);
+          break;
+        }
+        if (line.purchaseUnitId != null && !isWholeQty(line.quantity)) {
+          errors['lines'] = AppStrings.t('purchase_line_invalid', loc);
+          break;
+        }
       }
     }
-    if (_discountMilli == null) return AppStrings.t('invalid_amount', loc);
-    if (_paidMilli == null) return AppStrings.t('invalid_amount', loc);
-    if ((_discountMilli ?? 0) > _subtotalMilli) {
-      return AppStrings.t('discount_exceeds_subtotal', loc);
+    if (_discountMilli == null) {
+      errors['discount'] = AppStrings.t('invalid_amount', loc);
+    } else if (_discountMilli! > _subtotalMilli) {
+      errors['discount'] = AppStrings.t('discount_exceeds_subtotal', loc);
+    }
+    if (_paidMilli == null) {
+      errors['paid'] = AppStrings.t('invalid_amount', loc);
     }
     // No paid > total check: an excess is an overpayment (supplier advance)
     // booked at receipt, exactly like the bulk purchase dialog. The live
     // remaining amount is already clamped at zero.
-    return null;
+    return errors;
   }
 
   // ── Payload ──────────────────────────────────────────────────────────
@@ -203,15 +217,16 @@ class _PurchaseFormDialogState extends ConsumerState<PurchaseFormDialog> {
   Future<void> _submit({required bool receive}) async {
     if (_saving) return;
     final loc = ref.read(localeProvider).flutterLocale.languageCode;
-    final validation = _validate(loc);
-    if (validation != null) {
+    final errors = _validateFields(loc);
+    if (errors.isNotEmpty) {
       setState(() {
-        _error = validation;
+        _error = errors.values.first;
         _errorDetail = null;
       });
-      AppToast.warning(context, validation);
+      handleValidationFailure(context, loc, errors);
       return;
     }
+    clearAllFieldErrors();
     setState(() {
       _saving = true;
       _error = null;
@@ -341,6 +356,8 @@ class _PurchaseFormDialogState extends ConsumerState<PurchaseFormDialog> {
   Future<void> _addLine() async {
     final line = await showPurchaseLineDialog(context);
     if (line == null || !mounted) return;
+    clearFieldError('lines');
+    clearFieldError('discount');
     setState(() {
       _lines.add(line);
       _error = null;
@@ -354,6 +371,8 @@ class _PurchaseFormDialogState extends ConsumerState<PurchaseFormDialog> {
       initial: _lines[index],
     );
     if (line == null || !mounted) return;
+    clearFieldError('lines');
+    clearFieldError('discount');
     setState(() {
       _lines[index] = line;
       _error = null;
@@ -362,6 +381,8 @@ class _PurchaseFormDialogState extends ConsumerState<PurchaseFormDialog> {
   }
 
   void _removeLine(int index) {
+    clearFieldError('lines');
+    clearFieldError('discount');
     setState(() {
       _lines.removeAt(index);
       _error = null;
@@ -440,6 +461,12 @@ class _PurchaseFormDialogState extends ConsumerState<PurchaseFormDialog> {
                 ),
               ],
             ),
+            if (fieldError('lines') != null)
+              Text(
+                fieldError('lines')!,
+                key: const Key('purchase-form-lines-error'),
+                style: TextStyle(color: theme.colorScheme.error),
+              ),
             const SizedBox(height: 4),
             Expanded(
               child: _lines.isEmpty
@@ -529,14 +556,20 @@ class _PurchaseFormDialogState extends ConsumerState<PurchaseFormDialog> {
                           FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
                           LengthLimitingTextInputFormatter(15),
                         ],
-                        decoration: InputDecoration(
-                          labelText: AppStrings.t('discount', loc),
-                          isDense: true,
+                        decoration: validatedInput(
+                          'discount',
+                          InputDecoration(
+                            labelText: AppStrings.t('discount', loc),
+                            isDense: true,
+                          ),
                         ),
-                        onChanged: (_) => setState(() {
-                          _error = null;
-                          _errorDetail = null;
-                        }),
+                        onChanged: (_) {
+                          clearFieldError('discount');
+                          setState(() {
+                            _error = null;
+                            _errorDetail = null;
+                          });
+                        },
                       ),
                       const SizedBox(height: 6),
                       TextField(
@@ -550,14 +583,20 @@ class _PurchaseFormDialogState extends ConsumerState<PurchaseFormDialog> {
                           FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
                           LengthLimitingTextInputFormatter(15),
                         ],
-                        decoration: InputDecoration(
-                          labelText: AppStrings.t('paid', loc),
-                          isDense: true,
+                        decoration: validatedInput(
+                          'paid',
+                          InputDecoration(
+                            labelText: AppStrings.t('paid', loc),
+                            isDense: true,
+                          ),
                         ),
-                        onChanged: (_) => setState(() {
-                          _error = null;
-                          _errorDetail = null;
-                        }),
+                        onChanged: (_) {
+                          clearFieldError('paid');
+                          setState(() {
+                            _error = null;
+                            _errorDetail = null;
+                          });
+                        },
                       ),
                     ],
                   ),

@@ -256,6 +256,68 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets(
+        'create user dialog validates name, PIN and confirm PIN with shared feedback',
+        (tester) async {
+      await pumpAppAsAdmin(tester);
+      const loc = 'ar';
+
+      await tester.tap(
+        find.widgetWithText(ElevatedButton, AppStrings.t('create_user', loc)),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.widgetWithText(ElevatedButton, AppStrings.t('create_user', loc)).last,
+      );
+      await tester.pumpAndSettle();
+
+      // All invalid fields are highlighted together; one summary toast.
+      final nameRequired = AppStrings.t('field_required_named', loc)
+          .replaceAll('{field}', AppStrings.t('name', loc));
+      expect(find.text(nameRequired), findsOneWidget);
+      expect(find.text(AppStrings.t('pin_required', loc)), findsNWidgets(2));
+      expect(find.byKey(const Key('app-toast-message')), findsOneWidget);
+      expect(find.text(AppStrings.t('validation_fix_fields', loc)), findsOneWidget);
+
+      // Fill name + PIN, mismatch confirm PIN -> only mismatch stays.
+      await tester.enterText(
+        find.byKey(const Key('create-user-name-field')),
+        'New Cashier',
+      );
+      await tester.enterText(
+        find.byKey(const Key('create-user-pin-field')),
+        '1234',
+      );
+      await tester.enterText(
+        find.byKey(const Key('create-user-confirm-pin-field')),
+        '4321',
+      );
+      await tester.pump();
+      await tester.tap(
+        find.widgetWithText(ElevatedButton, AppStrings.t('create_user', loc)).last,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(nameRequired), findsNothing);
+      expect(find.text(AppStrings.t('pin_required', loc)), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text(AppStrings.t('pin_mismatch', loc)),
+        ),
+        findsOneWidget,
+      );
+
+      // Correcting the confirm PIN clears the error (live, no resubmit).
+      await tester.enterText(
+        find.byKey(const Key('create-user-confirm-pin-field')),
+        '1234',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(AppStrings.t('pin_mismatch', loc)), findsNothing);
+      expect(find.byKey(const Key('app-toast-message')), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('active/inactive control (Switch) is reachable per user',
         (tester) async {
       await pumpAppAsAdmin(tester);

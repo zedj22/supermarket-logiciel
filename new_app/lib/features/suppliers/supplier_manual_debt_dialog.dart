@@ -13,6 +13,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/numeric_text.dart';
 import '../../core/strings.dart';
+import '../../core/validation/form_validation.dart';
 import '../../l10n/locale_provider.dart';
 import 'supplier_models.dart';
 import 'suppliers_providers.dart';
@@ -39,7 +40,8 @@ class SupplierManualDebtDialog extends ConsumerStatefulWidget {
 }
 
 class _SupplierManualDebtDialogState
-    extends ConsumerState<SupplierManualDebtDialog> {
+    extends ConsumerState<SupplierManualDebtDialog>
+    with FormValidationMixin<SupplierManualDebtDialog> {
   late final TextEditingController _amount;
   late final TextEditingController _description;
   late final TextEditingController _dateText;
@@ -47,6 +49,7 @@ class _SupplierManualDebtDialogState
   late final String _clientRequestId;
   late DateTime _date;
   bool _submitting = false;
+  bool _descriptionTouched = false;
   String? _error;
   String? _errorDetail;
 
@@ -124,6 +127,29 @@ class _SupplierManualDebtDialogState
     });
   }
 
+  /// Live per-field feedback: positive amount and a non-empty, non-blank
+  /// description. The submit button stays disabled until both are valid
+  /// (existing behaviour). A changed error raises one localized warning
+  /// toast; correcting a field clears its error (and the stale toast).
+  void _syncErrors(String loc) {
+    final errors = <String, String>{};
+    if (_amount.text.trim().isNotEmpty && !_amountValid) {
+      errors['amount'] = AppStrings.t('invalid_amount', loc);
+    }
+    if (_descriptionTouched && !_descriptionValid) {
+      errors['description'] =
+          AppStrings.t('manual_debt_description_required', loc);
+    }
+    final previous = Map<String, String>.of(fieldErrors);
+    final changed = errors.keys.any((k) => errors[k] != previous[k]);
+    if (errors.isEmpty) {
+      clearAllFieldErrors();
+      return;
+    }
+    setFieldErrors(errors);
+    if (changed) showValidationToast(context, loc, errors);
+  }
+
   Future<void> _submit() async {
     if (!_canSubmit) return;
     setState(() {
@@ -195,13 +221,19 @@ class _SupplierManualDebtDialogState
                   FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
                   LengthLimitingTextInputFormatter(15),
                 ],
-                decoration: InputDecoration(
-                  labelText: AppStrings.t('amount', loc),
+                decoration: validatedInput(
+                  'amount',
+                  InputDecoration(
+                    labelText: AppStrings.t('amount', loc),
+                  ),
                 ),
-                onChanged: (_) => setState(() {
-                  _error = null;
-                  _errorDetail = null;
-                }),
+                onChanged: (_) {
+                  setState(() {
+                    _error = null;
+                    _errorDetail = null;
+                  });
+                  _syncErrors(loc);
+                },
               ),
               const SizedBox(height: 8),
               TextField(
@@ -209,16 +241,23 @@ class _SupplierManualDebtDialogState
                 controller: _description,
                 enabled: !_submitting,
                 maxLength: 2000,
-                decoration: InputDecoration(
-                  labelText: AppStrings.t('manual_debt_description', loc),
-                  hintText:
-                      AppStrings.t('manual_debt_description_hint', loc),
-                  counterText: '',
+                decoration: validatedInput(
+                  'description',
+                  InputDecoration(
+                    labelText: AppStrings.t('manual_debt_description', loc),
+                    hintText:
+                        AppStrings.t('manual_debt_description_hint', loc),
+                    counterText: '',
+                  ),
                 ),
-                onChanged: (_) => setState(() {
-                  _error = null;
-                  _errorDetail = null;
-                }),
+                onChanged: (_) {
+                  _descriptionTouched = true;
+                  setState(() {
+                    _error = null;
+                    _errorDetail = null;
+                  });
+                  _syncErrors(loc);
+                },
               ),
               const SizedBox(height: 8),
               TextField(

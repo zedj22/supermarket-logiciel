@@ -16,6 +16,7 @@ import '../../core/dialog_keyboard.dart';
 import '../../core/error_text.dart';
 import '../../core/strings.dart';
 import '../../core/toast/app_toast.dart';
+import '../../core/validation/form_validation.dart';
 import '../../l10n/locale_provider.dart';
 import 'models.dart';
 import 'products_providers.dart';
@@ -72,7 +73,8 @@ class SellingUnitFormDialog extends ConsumerStatefulWidget {
 }
 
 class _SellingUnitFormDialogState
-    extends ConsumerState<SellingUnitFormDialog> {
+    extends ConsumerState<SellingUnitFormDialog>
+    with FormValidationMixin<SellingUnitFormDialog> {
   late final TextEditingController _name;
   late final TextEditingController _multiplier;
   late final TextEditingController _barcode;
@@ -112,22 +114,37 @@ class _SellingUnitFormDialogState
     super.dispose();
   }
 
-  String? _validate() {
-    final loc = ref.read(localeProvider).flutterLocale.languageCode;
-    if (_name.text.trim().isEmpty) return AppStrings.t('name', loc);
+  Map<String, String> _validateFields(String loc) {
+    final errors = <String, String>{};
+    if (_name.text.trim().isEmpty) {
+      errors['name'] = localizedFieldMessage(
+        loc,
+        'field_required_named',
+        AppStrings.t('selling_unit_name', loc),
+      );
+    }
     final mult = double.tryParse(_multiplier.text.trim());
     if (mult == null || mult <= 0) {
-      return '${AppStrings.t('multiplier', loc)} > 0';
-    }
-    if (_isBaseUnit && mult != 1) {
-      return '${AppStrings.t('base_unit', loc)} = 1';
+      errors['multiplier'] = localizedFieldMessage(
+        loc,
+        'field_must_be_positive',
+        AppStrings.t('multiplier', loc),
+      );
+    } else if (_isBaseUnit && mult != 1) {
+      errors['multiplier'] = '${AppStrings.t('base_unit', loc)} = 1';
     }
     final price = _price.text.trim();
     if (price.isNotEmpty) {
       final p = double.tryParse(price);
-      if (p == null || p < 0) return '${AppStrings.t('price', loc)} ≥ 0';
+      if (p == null || p < 0) {
+        errors['price'] = localizedFieldMessage(
+          loc,
+          'field_must_be_non_negative',
+          AppStrings.t('price_per_unit', loc),
+        );
+      }
     }
-    return null;
+    return errors;
   }
 
   Map<String, dynamic> _payload() {
@@ -160,14 +177,16 @@ class _SellingUnitFormDialogState
   }
 
   Future<void> _submit() async {
-    final validation = _validate();
-    if (validation != null) {
-      setState(() => _error = validation);
+    final loc = ref.read(localeProvider).flutterLocale.languageCode;
+    final errors = _validateFields(loc);
+    if (errors.isNotEmpty) {
+      setState(() => _error = errors.values.first);
       // Localized warning keeps the dialog open AND is visible even while
       // the invalid field has scrolled out of the body.
-      AppToast.warning(context, validation);
+      handleValidationFailure(context, loc, errors);
       return;
     }
+    clearAllFieldErrors();
     setState(() {
       _saving = true;
       _error = null;
@@ -226,9 +245,13 @@ class _SellingUnitFormDialogState
               TextField(
                 key: const Key('selling-unit-name-field'),
                 controller: _name,
-                decoration: InputDecoration(
-                  labelText: AppStrings.t('selling_unit_name', loc),
+                decoration: validatedInput(
+                  'name',
+                  InputDecoration(
+                    labelText: AppStrings.t('selling_unit_name', loc),
+                  ),
                 ),
+                onChanged: (_) => clearFieldError('name'),
                 autofocus: true,
               ),
               const SizedBox(height: 12),
@@ -261,10 +284,14 @@ class _SellingUnitFormDialogState
                       controller: _multiplier,
                       keyboardType:
                           const TextInputType.numberWithOptions(decimal: true),
-                      decoration: InputDecoration(
-                        labelText: AppStrings.t('multiplier', loc),
-                        helperText: AppStrings.t('multiplier_hint', loc),
+                      decoration: validatedInput(
+                        'multiplier',
+                        InputDecoration(
+                          labelText: AppStrings.t('multiplier', loc),
+                          helperText: AppStrings.t('multiplier_hint', loc),
+                        ),
                       ),
+                      onChanged: (_) => clearFieldError('multiplier'),
                     ),
                   ),
                 ],
@@ -283,10 +310,14 @@ class _SellingUnitFormDialogState
                 controller: _price,
                 keyboardType:
                     const TextInputType.numberWithOptions(decimal: true),
-                decoration: InputDecoration(
-                  labelText: AppStrings.t('price_per_unit', loc),
-                  helperText: AppStrings.t('inherit_price', loc),
+                decoration: validatedInput(
+                  'price',
+                  InputDecoration(
+                    labelText: AppStrings.t('price_per_unit', loc),
+                    helperText: AppStrings.t('inherit_price', loc),
+                  ),
                 ),
+                onChanged: (_) => clearFieldError('price'),
               ),
               if (!_isEdit && widget.canCreateBaseUnit) ...[
                 const SizedBox(height: 8),
@@ -297,6 +328,7 @@ class _SellingUnitFormDialogState
                   title: Text(AppStrings.t('is_base_unit', loc)),
                   value: _isBaseUnit,
                   onChanged: (v) {
+                    clearFieldError('multiplier');
                     setState(() {
                       _isBaseUnit = v ?? false;
                       if (_isBaseUnit) _multiplier.text = '1';

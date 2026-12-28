@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/responsive/responsive.dart';
 import '../../core/strings.dart';
+import '../../core/validation/form_validation.dart';
 import '../../core/widgets/adaptive_title_row.dart';
 import '../../l10n/locale_provider.dart';
 import '../auth/auth_models.dart';
@@ -230,101 +231,12 @@ class _UsersScreenState extends ConsumerState<UsersScreen> {
   }
 
   void _showCreateDialog(BuildContext ctx) {
-    final loc = ref.read(localeProvider).flutterLocale.languageCode;
-    final nameController = TextEditingController();
-    final pinController = TextEditingController();
-    final pinConfirmController = TextEditingController();
-    String selectedRole = 'cashier';
-
     showDialog(
       context: ctx,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          title: Text(AppStrings.t('create_user', loc)),
-          content: SizedBox(
-            width: 350,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: nameController,
-                  decoration: InputDecoration(
-                    labelText: AppStrings.t('name', loc),
-                    prefixIcon: const Icon(Icons.person),
-                  ),
-                  autofocus: true,
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: pinController,
-                  obscureText: true,
-                  keyboardType: TextInputType.number,
-                  decoration: InputDecoration(
-                    labelText: AppStrings.t('pin', loc),
-                    prefixIcon: const Icon(Icons.lock),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: pinConfirmController,
-                  obscureText: true,
-                  keyboardType: TextInputType.number,
-                  decoration: InputDecoration(
-                    labelText: AppStrings.t('confirm_pin', loc),
-                    prefixIcon: const Icon(Icons.lock_outline),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  isExpanded: true,
-                  initialValue: selectedRole,
-                  decoration: InputDecoration(
-                    labelText: AppStrings.t('role', loc),
-                    prefixIcon: const Icon(Icons.admin_panel_settings),
-                  ),
-                  items: [
-                    DropdownMenuItem(
-                      value: 'cashier',
-                      child: Text(AppStrings.t('cashier', loc)),
-                    ),
-                    DropdownMenuItem(
-                      value: 'manager',
-                      child: Text(AppStrings.t('manager', loc)),
-                    ),
-                    DropdownMenuItem(
-                      value: 'admin',
-                      child: Text(AppStrings.t('admin', loc)),
-                    ),
-                  ],
-                  onChanged: (val) {
-                    if (val != null) {
-                      setDialogState(() => selectedRole = val);
-                    }
-                  },
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: Text(AppStrings.t('cancel', loc)),
-            ),
-            ElevatedButton(
-              onPressed: () async {
-                if (nameController.text.trim().isEmpty) return;
-                if (pinController.text != pinConfirmController.text) return;
-                Navigator.pop(ctx);
-                await _createUser(
-                  nameController.text.trim(),
-                  pinController.text,
-                  selectedRole,
-                );
-              },
-              child: Text(AppStrings.t('create_user', loc)),
-            ),
-          ],
-        ),
+      builder: (_) => _CreateUserDialog(
+        onSubmit: (name, pin, role) async {
+          await _createUser(name, pin, role);
+        },
       ),
     );
   }
@@ -356,5 +268,191 @@ class _UsersScreenState extends ConsumerState<UsersScreen> {
         );
       }
     }
+  }
+}
+
+/// Create-user dialog with the shared validation feedback (red field
+/// border + inline localized message + one warning toast, focus on the
+/// first invalid field). The rules mirror the backend user contract:
+/// name required, PIN 4-6 digits required, confirm PIN must match.
+class _CreateUserDialog extends StatefulWidget {
+  const _CreateUserDialog({required this.onSubmit});
+
+  final Future<void> Function(String name, String pin, String role) onSubmit;
+
+  @override
+  State<_CreateUserDialog> createState() => _CreateUserDialogState();
+}
+
+class _CreateUserDialogState extends State<_CreateUserDialog>
+    with FormValidationMixin<_CreateUserDialog> {
+  static final RegExp _pinPattern = RegExp(r'^\d{4,6}$');
+
+  final TextEditingController _name = TextEditingController();
+  final TextEditingController _pin = TextEditingController();
+  final TextEditingController _confirmPin = TextEditingController();
+  final FocusNode _nameFocus = FocusNode();
+  final FocusNode _pinFocus = FocusNode();
+  final FocusNode _confirmPinFocus = FocusNode();
+  String _role = 'cashier';
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _pin.dispose();
+    _confirmPin.dispose();
+    _nameFocus.dispose();
+    _pinFocus.dispose();
+    _confirmPinFocus.dispose();
+    super.dispose();
+  }
+
+  Map<String, String> _validate(String loc) {
+    final errors = <String, String>{};
+    if (_name.text.trim().isEmpty) {
+      errors['name'] = localizedFieldMessage(
+        loc,
+        'field_required_named',
+        AppStrings.t('name', loc),
+      );
+    }
+    final pin = _pin.text;
+    final pinOk = pin.isNotEmpty && _pinPattern.hasMatch(pin);
+    if (!pinOk) {
+      errors['pin'] = AppStrings.t('pin_required', loc);
+    }
+    final confirm = _confirmPin.text;
+    if (confirm.isEmpty) {
+      errors['confirmPin'] = AppStrings.t('pin_required', loc);
+    } else if (confirm != pin) {
+      errors['confirmPin'] = AppStrings.t('pin_mismatch', loc);
+    }
+    return errors;
+  }
+
+  Future<void> _submit() async {
+    final loc = Localizations.localeOf(context).languageCode;
+    final errors = _validate(loc);
+    if (errors.isNotEmpty) {
+      handleValidationFailure(
+        context,
+        loc,
+        errors,
+        fieldOrder: const ['name', 'pin', 'confirmPin'],
+        focusNodes: {
+          'name': _nameFocus,
+          'pin': _pinFocus,
+          'confirmPin': _confirmPinFocus,
+        },
+      );
+      return;
+    }
+    clearAllFieldErrors();
+    final name = _name.text.trim();
+    final pin = _pin.text;
+    final role = _role;
+    Navigator.pop(context);
+    await widget.onSubmit(name, pin, role);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final loc = Localizations.localeOf(context).languageCode;
+    return AlertDialog(
+      title: Text(AppStrings.t('create_user', loc)),
+      content: SizedBox(
+        width: 350,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              key: const Key('create-user-name-field'),
+              controller: _name,
+              focusNode: _nameFocus,
+              autofocus: true,
+              decoration: validatedInput(
+                'name',
+                InputDecoration(
+                  labelText: AppStrings.t('name', loc),
+                  prefixIcon: const Icon(Icons.person),
+                ),
+              ),
+              onChanged: (_) => clearFieldError('name'),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              key: const Key('create-user-pin-field'),
+              controller: _pin,
+              focusNode: _pinFocus,
+              obscureText: true,
+              keyboardType: TextInputType.number,
+              decoration: validatedInput(
+                'pin',
+                InputDecoration(
+                  labelText: AppStrings.t('pin', loc),
+                  prefixIcon: const Icon(Icons.lock),
+                ),
+              ),
+              onChanged: (_) {
+                clearFieldError('pin');
+                clearFieldError('confirmPin');
+              },
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              key: const Key('create-user-confirm-pin-field'),
+              controller: _confirmPin,
+              focusNode: _confirmPinFocus,
+              obscureText: true,
+              keyboardType: TextInputType.number,
+              decoration: validatedInput(
+                'confirmPin',
+                InputDecoration(
+                  labelText: AppStrings.t('confirm_pin', loc),
+                  prefixIcon: const Icon(Icons.lock_outline),
+                ),
+              ),
+              onChanged: (_) => clearFieldError('confirmPin'),
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String>(
+              isExpanded: true,
+              initialValue: _role,
+              decoration: InputDecoration(
+                labelText: AppStrings.t('role', loc),
+                prefixIcon: const Icon(Icons.admin_panel_settings),
+              ),
+              items: [
+                DropdownMenuItem(
+                  value: 'cashier',
+                  child: Text(AppStrings.t('cashier', loc)),
+                ),
+                DropdownMenuItem(
+                  value: 'manager',
+                  child: Text(AppStrings.t('manager', loc)),
+                ),
+                DropdownMenuItem(
+                  value: 'admin',
+                  child: Text(AppStrings.t('admin', loc)),
+                ),
+              ],
+              onChanged: (val) {
+                if (val != null) setState(() => _role = val);
+              },
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(AppStrings.t('cancel', loc)),
+        ),
+        ElevatedButton(
+          onPressed: _submit,
+          child: Text(AppStrings.t('create_user', loc)),
+        ),
+      ],
+    );
   }
 }

@@ -15,6 +15,7 @@ import '../../core/dialog_keyboard.dart';
 import '../../core/error_text.dart';
 import '../../core/strings.dart';
 import '../../core/toast/app_toast.dart';
+import '../../core/validation/form_validation.dart';
 import '../../l10n/locale_provider.dart';
 import 'models.dart';
 import 'products_providers.dart';
@@ -55,7 +56,8 @@ class VariantFormDialog extends ConsumerStatefulWidget {
   ConsumerState<VariantFormDialog> createState() => _VariantFormDialogState();
 }
 
-class _VariantFormDialogState extends ConsumerState<VariantFormDialog> {
+class _VariantFormDialogState extends ConsumerState<VariantFormDialog>
+    with FormValidationMixin<VariantFormDialog> {
   late final TextEditingController _name;
   late final TextEditingController _barcode;
   late final TextEditingController _sku;
@@ -90,22 +92,36 @@ class _VariantFormDialogState extends ConsumerState<VariantFormDialog> {
     super.dispose();
   }
 
-  String? _validate() {
-    final loc = ref.read(localeProvider).flutterLocale.languageCode;
-    if (_name.text.trim().isEmpty) return AppStrings.t('name', loc);
-    for (final pair in [
-      ('price', _price.text),
-      ('cost', _cost.text),
-      ('quantity', _quantity.text),
-    ]) {
-      final text = pair.$2.trim();
+  Map<String, String> _validateFields(String loc) {
+    final errors = <String, String>{};
+    if (_name.text.trim().isEmpty) {
+      errors['name'] = localizedFieldMessage(
+        loc,
+        'field_required_named',
+        AppStrings.t('variant_name', loc),
+      );
+    }
+    for (final entry in <String, TextEditingController>{
+      'price': _price,
+      'cost': _cost,
+      'quantity': _quantity,
+    }.entries) {
+      final text = entry.value.text.trim();
       if (text.isEmpty) continue;
       final n = double.tryParse(text);
       if (n == null || n < 0) {
-        return '${AppStrings.t(pair.$1, loc)} ≥ 0';
+        final label = AppStrings.t(
+          entry.key == 'quantity' ? 'stock_quantity' : entry.key,
+          loc,
+        );
+        errors[entry.key] = localizedFieldMessage(
+          loc,
+          'field_must_be_non_negative',
+          label,
+        );
       }
     }
-    return null;
+    return errors;
   }
 
   Map<String, dynamic> _payload() {
@@ -139,12 +155,14 @@ class _VariantFormDialogState extends ConsumerState<VariantFormDialog> {
   }
 
   Future<void> _submit() async {
-    final validation = _validate();
-    if (validation != null) {
-      setState(() => _error = validation);
-      AppToast.warning(context, validation);
+    final loc = ref.read(localeProvider).flutterLocale.languageCode;
+    final errors = _validateFields(loc);
+    if (errors.isNotEmpty) {
+      setState(() => _error = errors.values.first);
+      handleValidationFailure(context, loc, errors);
       return;
     }
+    clearAllFieldErrors();
     setState(() {
       _saving = true;
       _error = null;
@@ -204,9 +222,13 @@ class _VariantFormDialogState extends ConsumerState<VariantFormDialog> {
               TextField(
                 key: const Key('variant-name-field'),
                 controller: _name,
-                decoration: InputDecoration(
-                  labelText: AppStrings.t('variant_name', loc),
+                decoration: validatedInput(
+                  'name',
+                  InputDecoration(
+                    labelText: AppStrings.t('variant_name', loc),
+                  ),
                 ),
+                onChanged: (_) => clearFieldError('name'),
                 autofocus: true,
               ),
               const SizedBox(height: 12),
@@ -242,10 +264,14 @@ class _VariantFormDialogState extends ConsumerState<VariantFormDialog> {
                       keyboardType: const TextInputType.numberWithOptions(
                         decimal: true,
                       ),
-                      decoration: InputDecoration(
-                        labelText: AppStrings.t('price_override', loc),
-                        helperText: AppStrings.t('inherit_price', loc),
+                      decoration: validatedInput(
+                        'price',
+                        InputDecoration(
+                          labelText: AppStrings.t('price_override', loc),
+                          helperText: AppStrings.t('inherit_price', loc),
+                        ),
                       ),
+                      onChanged: (_) => clearFieldError('price'),
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -255,9 +281,13 @@ class _VariantFormDialogState extends ConsumerState<VariantFormDialog> {
                       keyboardType: const TextInputType.numberWithOptions(
                         decimal: true,
                       ),
-                      decoration: InputDecoration(
-                        labelText: AppStrings.t('cost', loc),
+                      decoration: validatedInput(
+                        'cost',
+                        InputDecoration(
+                          labelText: AppStrings.t('cost', loc),
+                        ),
                       ),
+                      onChanged: (_) => clearFieldError('cost'),
                     ),
                   ),
                 ],
@@ -268,9 +298,13 @@ class _VariantFormDialogState extends ConsumerState<VariantFormDialog> {
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
                 ),
-                decoration: InputDecoration(
-                  labelText: AppStrings.t('stock_quantity', loc),
+                decoration: validatedInput(
+                  'quantity',
+                  InputDecoration(
+                    labelText: AppStrings.t('stock_quantity', loc),
+                  ),
                 ),
+                onChanged: (_) => clearFieldError('quantity'),
               ),
               if (_error != null) ...[
                 const SizedBox(height: 12),

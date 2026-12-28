@@ -16,6 +16,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/strings.dart';
+import '../../core/validation/form_validation.dart';
 import '../../l10n/locale_provider.dart';
 import '../auth/auth_provider.dart';
 import '../pos/pos_providers.dart';
@@ -45,7 +46,30 @@ class LabelPrintDialog extends ConsumerStatefulWidget {
   ConsumerState<LabelPrintDialog> createState() => _LabelPrintDialogState();
 }
 
-class _LabelPrintDialogState extends ConsumerState<LabelPrintDialog> {
+class _LabelPrintDialogState extends ConsumerState<LabelPrintDialog>
+    with FormValidationMixin<LabelPrintDialog> {
+  static const Map<String, String> _fieldLabelKeys = {
+    'rollWidth': 'label_roll_width',
+    'width': 'label_width',
+    'height': 'label_height',
+    'gapX': 'label_gap_x',
+    'gapY': 'label_gap_y',
+    'marginX': 'label_margin_x',
+    'marginY': 'label_margin_y',
+    'marginLeft': 'label_margin_left',
+    'marginRight': 'label_margin_right',
+    'marginTop': 'label_margin_top',
+    'columns': 'label_columns',
+    'rows': 'label_rows',
+  };
+  static const List<String> _a4FieldOrder = [
+    'width', 'height', 'gapX', 'gapY', 'marginX', 'marginY', 'columns', 'rows',
+  ];
+  static const List<String> _rollFieldOrder = [
+    'rollWidth', 'width', 'height', 'gapY', 'marginLeft', 'marginRight',
+    'marginTop',
+  ];
+
   late List<ProductModel> _products;
   final Map<String, int> _qty = <String, int>{};
 
@@ -69,6 +93,10 @@ class _LabelPrintDialogState extends ConsumerState<LabelPrintDialog> {
   late final TextEditingController _marginLeft;
   late final TextEditingController _marginRight;
   late final TextEditingController _marginTop;
+
+  final Map<String, FocusNode> _focusNodes = {
+    for (final id in _fieldLabelKeys.keys) id: FocusNode(),
+  };
 
   bool _busy = false;
   String? _error;
@@ -108,6 +136,9 @@ class _LabelPrintDialogState extends ConsumerState<LabelPrintDialog> {
     _marginLeft.dispose();
     _marginRight.dispose();
     _marginTop.dispose();
+    for (final node in _focusNodes.values) {
+      node.dispose();
+    }
     super.dispose();
   }
 
@@ -224,6 +255,111 @@ class _LabelPrintDialogState extends ConsumerState<LabelPrintDialog> {
     }, null);
   }
 
+  String _fieldLabel(String field, String loc) =>
+      AppStrings.t(_fieldLabelKeys[field]!, loc);
+
+  void _addInvalidNumber(
+    Map<String, String> errors,
+    String field,
+    TextEditingController controller,
+    String loc,
+  ) {
+    final raw = controller.text.trim();
+    if (raw.isEmpty) return;
+    if (double.tryParse(raw) == null) {
+      errors[field] = localizedFieldMessage(
+        loc,
+        'field_must_be_valid_number',
+        _fieldLabel(field, loc),
+      );
+    }
+  }
+
+  /// Per-field errors for the A4 grid (same rules as [_layout]: empty
+  /// cells use the backend auto-fit defaults; a filled non-number is
+  /// invalid).
+  Map<String, String> _a4FieldErrors(String loc) {
+    final errors = <String, String>{};
+    _addInvalidNumber(errors, 'width', _width, loc);
+    _addInvalidNumber(errors, 'height', _height, loc);
+    _addInvalidNumber(errors, 'gapX', _gapX, loc);
+    _addInvalidNumber(errors, 'gapY', _gapY, loc);
+    _addInvalidNumber(errors, 'marginX', _marginX, loc);
+    _addInvalidNumber(errors, 'marginY', _marginY, loc);
+    for (final entry in {
+      'columns': _columns,
+      'rows': _rows,
+    }.entries) {
+      final raw = entry.value.text.trim();
+      if (raw.isEmpty) continue;
+      if (int.tryParse(raw) == null) {
+        errors[entry.key] = localizedFieldMessage(
+          loc,
+          'field_must_be_valid_number',
+          _fieldLabel(entry.key, loc),
+        );
+      }
+    }
+    return errors;
+  }
+
+  /// Per-field errors for the roll geometry (same bounds and media
+  /// cross-check as [_rollLayout]).
+  Map<String, String> _rollFieldErrors(String loc) {
+    final errors = <String, String>{};
+    final controllers = <String, TextEditingController>{
+      'rollWidth': _rollWidth,
+      'width': _width,
+      'height': _height,
+      'gapY': _gapY,
+      'marginLeft': _marginLeft,
+      'marginRight': _marginRight,
+      'marginTop': _marginTop,
+    };
+    double parse(String field, double fallback) {
+      final raw = controllers[field]!.text.trim();
+      if (raw.isEmpty) return fallback;
+      return double.tryParse(raw) ?? double.nan;
+    }
+    for (final entry in controllers.entries) {
+      _addInvalidNumber(errors, entry.key, entry.value, loc);
+    }
+    if (errors.isNotEmpty) return errors;
+    final rollW = parse('rollWidth', 58);
+    final width = parse('width', 50);
+    final height = parse('height', 30);
+    final gap = parse('gapY', 2);
+    final left = parse('marginLeft', 0);
+    final right = parse('marginRight', 0);
+    final top = parse('marginTop', 0);
+    void outOfRange(String field, bool ok) {
+      if (ok) return;
+      errors[field] = localizedFieldMessage(
+        loc,
+        'field_out_of_range',
+        _fieldLabel(field, loc),
+      );
+    }
+    bool inRange(double v, double min, double max) => v >= min && v <= max;
+    outOfRange('rollWidth', inRange(rollW, 20, 150));
+    outOfRange('width', inRange(width, 30, 100));
+    outOfRange('height', inRange(height, 20, 100));
+    outOfRange('gapY', inRange(gap, 0, 20));
+    outOfRange('marginLeft', inRange(left, 0, 50));
+    outOfRange('marginRight', inRange(right, 0, 50));
+    outOfRange('marginTop', inRange(top, 0, 50));
+    if (errors.isEmpty && left + width + right > rollW + 1e-9) {
+      for (final field in const ['rollWidth', 'width', 'marginLeft', 'marginRight']) {
+        errors[field] = localizedFieldMessage(
+          loc,
+          'field_out_of_range',
+          _fieldLabel(field, loc),
+        );
+      }
+    }
+    return errors;
+  }
+
   void _applyPreset(double presetWidth, double presetHeight) {
     setState(() {
       _width.text = _trim(presetWidth);
@@ -244,22 +380,43 @@ class _LabelPrintDialogState extends ConsumerState<LabelPrintDialog> {
   Future<void> _print() async {
     if (_busy || _products.isEmpty) return;
     final isRoll = _paperType == 'roll';
+    final loc = _loc;
     Map<String, dynamic> layout;
     if (isRoll) {
       final (rollLayout, errorKey) = _rollLayout();
       if (rollLayout == null) {
-        setState(() => _error = AppStrings.t(errorKey!, _loc));
+        // Keep the legacy bottom error key/text; add the shared field
+        // errors (red border + inline message) and one warning toast.
+        final key = errorKey ?? 'validation_error';
+        setState(() => _error = AppStrings.t(key, loc));
+        final errors = _rollFieldErrors(loc);
+        handleValidationFailure(
+          context,
+          loc,
+          errors.isEmpty ? {'rollWidth': AppStrings.t(key, loc)} : errors,
+          fieldOrder: _rollFieldOrder,
+          focusNodes: _focusNodes,
+        );
         return;
       }
       layout = rollLayout;
     } else {
       final (a4Layout, valid) = _layout();
       if (!valid) {
-        setState(() => _error = AppStrings.t('validation_error', _loc));
+        setState(() => _error = AppStrings.t('validation_error', loc));
+        final errors = _a4FieldErrors(loc);
+        handleValidationFailure(
+          context,
+          loc,
+          errors.isEmpty ? {'width': AppStrings.t('validation_error', loc)} : errors,
+          fieldOrder: _a4FieldOrder,
+          focusNodes: _focusNodes,
+        );
         return;
       }
       layout = a4Layout;
     }
+    clearAllFieldErrors();
     setState(() {
       _busy = true;
       _error = null;
@@ -271,7 +428,6 @@ class _LabelPrintDialogState extends ConsumerState<LabelPrintDialog> {
       deviceId = null;
     }
     if (!mounted) return;
-    final loc = _loc;
     final dio = ref.read(apiClientProvider).dio;
     final items = <LabelPrintItem>[
       for (final product in _products)
@@ -478,10 +634,13 @@ class _LabelPrintDialogState extends ConsumerState<LabelPrintDialog> {
                         ),
                       ),
                     ],
-                    onChanged: (value) => setState(() {
-                      _paperType = value ?? 'A4';
-                      _error = null; // stale geometry error never carries over
-                    }),
+                    onChanged: (value) {
+                      setState(() {
+                        _paperType = value ?? 'A4';
+                        _error = null; // stale geometry error never carries over
+                      });
+                      clearAllFieldErrors();
+                    },
                   ),
                 ),
               ],
@@ -492,38 +651,38 @@ class _LabelPrintDialogState extends ConsumerState<LabelPrintDialog> {
               runSpacing: 6,
               children: _paperType == 'roll'
                   ? [
+                      _layoutField('label-field-roll-width', 'rollWidth',
+                          _rollWidth, loc),
                       _layoutField(
-                          'label-field-roll-width', 'label_roll_width', _rollWidth, loc),
+                          'label-field-width', 'width', _width, loc),
                       _layoutField(
-                          'label-field-width', 'label_width', _width, loc),
+                          'label-field-height', 'height', _height, loc),
                       _layoutField(
-                          'label-field-height', 'label_height', _height, loc),
-                      _layoutField(
-                          'label-field-gap-y', 'label_gap_y', _gapY, loc),
-                      _layoutField('label-field-margin-left',
-                          'label_margin_left', _marginLeft, loc),
-                      _layoutField('label-field-margin-right',
-                          'label_margin_right', _marginRight, loc),
-                      _layoutField('label-field-margin-top',
-                          'label_margin_top', _marginTop, loc),
+                          'label-field-gap-y', 'gapY', _gapY, loc),
+                      _layoutField('label-field-margin-left', 'marginLeft',
+                          _marginLeft, loc),
+                      _layoutField('label-field-margin-right', 'marginRight',
+                          _marginRight, loc),
+                      _layoutField('label-field-margin-top', 'marginTop',
+                          _marginTop, loc),
                     ]
                   : [
                       _layoutField(
-                          'label-field-width', 'label_width', _width, loc),
+                          'label-field-width', 'width', _width, loc),
                       _layoutField(
-                          'label-field-height', 'label_height', _height, loc),
+                          'label-field-height', 'height', _height, loc),
                       _layoutField(
-                          'label-field-gap-x', 'label_gap_x', _gapX, loc),
+                          'label-field-gap-x', 'gapX', _gapX, loc),
                       _layoutField(
-                          'label-field-gap-y', 'label_gap_y', _gapY, loc),
-                      _layoutField('label-field-margin-x',
-                          'label_margin_x', _marginX, loc),
-                      _layoutField('label-field-margin-y',
-                          'label_margin_y', _marginY, loc),
-                      _layoutField('label-field-columns',
-                          'label_columns', _columns, loc),
+                          'label-field-gap-y', 'gapY', _gapY, loc),
+                      _layoutField('label-field-margin-x', 'marginX',
+                          _marginX, loc),
+                      _layoutField('label-field-margin-y', 'marginY',
+                          _marginY, loc),
+                      _layoutField('label-field-columns', 'columns',
+                          _columns, loc),
                       _layoutField(
-                          'label-field-rows', 'label_rows', _rows, loc),
+                          'label-field-rows', 'rows', _rows, loc),
                     ],
             ),
             if (_paperType == 'roll')
@@ -584,7 +743,7 @@ class _LabelPrintDialogState extends ConsumerState<LabelPrintDialog> {
 
   Widget _layoutField(
     String key,
-    String labelKey,
+    String field,
     TextEditingController controller,
     String loc,
   ) {
@@ -593,12 +752,20 @@ class _LabelPrintDialogState extends ConsumerState<LabelPrintDialog> {
       child: TextField(
         key: Key(key),
         controller: controller,
+        focusNode: _focusNodes[field],
         keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        decoration: InputDecoration(
-          isDense: true,
-          labelText: AppStrings.t(labelKey, loc),
+        decoration: validatedInput(
+          field,
+          InputDecoration(
+            isDense: true,
+            labelText: AppStrings.t(_fieldLabelKeys[field]!, loc),
+          ),
         ),
         style: Theme.of(context).textTheme.bodyMedium,
+        onChanged: (_) {
+          clearFieldError(field);
+          if (_error != null) setState(() => _error = null);
+        },
       ),
     );
   }

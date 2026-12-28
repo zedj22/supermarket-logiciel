@@ -35,6 +35,7 @@ import '../../core/number_format.dart';
 import '../../core/numeric_text.dart';
 import '../../core/dialog_keyboard.dart';
 import '../../core/strings.dart';
+import '../../core/validation/form_validation.dart';
 import '../../l10n/locale_provider.dart';
 import 'models.dart';
 
@@ -92,10 +93,12 @@ class QuantityDialog extends ConsumerStatefulWidget {
   ConsumerState<QuantityDialog> createState() => _QuantityDialogState();
 }
 
-class _QuantityDialogState extends ConsumerState<QuantityDialog> {
+class _QuantityDialogState extends ConsumerState<QuantityDialog>
+    with FormValidationMixin<QuantityDialog> {
   late final TextEditingController _qty;
   late final TextEditingController _amount;
   late final FocusNode _amountFocus;
+  late final FocusNode _qtyFocus;
   String? _error;
   bool _byAmount = false;
 
@@ -125,6 +128,7 @@ class _QuantityDialogState extends ConsumerState<QuantityDialog> {
     _qty = TextEditingController(text: '');
     _amount = TextEditingController(text: '');
     _amountFocus = FocusNode();
+    _qtyFocus = FocusNode();
     // AMOUNT is the default mode on EVERY open (a fresh State per dialog,
     // so nothing is inherited from the previous product/dialog session).
     // Only an unusable price (zero/missing) or a count-based unit falls
@@ -138,6 +142,7 @@ class _QuantityDialogState extends ConsumerState<QuantityDialog> {
     _qty.dispose();
     _amount.dispose();
     _amountFocus.dispose();
+    _qtyFocus.dispose();
     super.dispose();
   }
 
@@ -174,55 +179,68 @@ class _QuantityDialogState extends ConsumerState<QuantityDialog> {
 
   String get loc => ref.read(localeProvider).flutterLocale.languageCode;
 
-  String? _validate() {
+  Map<String, String> _validateFields() {
     final loc = ref.read(localeProvider).flutterLocale.languageCode;
     if (_byAmount && _amountModeAvailable) {
-      return _validateAmount(loc);
+      return _validateAmountFields(loc);
     }
+    final errors = <String, String>{};
     if (_qty.text.trim().isEmpty) {
-      return AppStrings.t('enter_quantity', loc);
+      errors['qty'] = AppStrings.t('enter_quantity', loc);
+    } else {
+      final parseError = validateRequestedQuantity(_qty.text, loc);
+      if (parseError != null) {
+        errors['qty'] = parseError;
+      } else if (_baseNeeded() > _baseStock()) {
+        errors['qty'] = AppStrings.t('out_of_stock', loc);
+      }
     }
-    final parseError = validateRequestedQuantity(_qty.text, loc);
-    if (parseError != null) return parseError;
-    final needed = _baseNeeded();
-    final stock = _baseStock();
-    if (needed > stock) {
-      return AppStrings.t('out_of_stock', loc);
-    }
-    return null;
+    return errors;
   }
 
   /// Amount-mode validation: parse the amount, convert through the exact
   /// HALF-UP division, then apply the quantity caps and the stock rule to
   /// the CONVERTED quantity — never to the raw amount.
-  String? _validateAmount(String loc) {
+  Map<String, String> _validateAmountFields(String loc) {
     final text = _amount.text.trim();
-    if (text.isEmpty) return AppStrings.t('enter_amount', loc);
+    if (text.isEmpty) return {'amount': AppStrings.t('enter_amount', loc)};
     final amountScaled = posScaled(text);
     if (amountScaled == null || amountScaled <= 0) {
-      return AppStrings.t('invalid_amount', loc);
+      return {'amount': AppStrings.t('invalid_amount', loc)};
     }
     final quantityScaled = amountToQuantityScaled(
       amountScaled: amountScaled,
       priceScaled: _priceScaled!,
     );
     if (quantityScaled == null || quantityScaled <= 0) {
-      return AppStrings.t('invalid_amount', loc);
+      return {'amount': AppStrings.t('invalid_amount', loc)};
     }
     if (quantityScaled > kPosQuantityMax * kPosQtyScale) {
-      return AppStrings.t('quantity_too_large', loc);
+      return {'amount': AppStrings.t('quantity_too_large', loc)};
     }
     final stockError = _amountStockError(quantityScaled);
-    if (stockError != null) return stockError;
-    return null;
+    if (stockError != null) return {'amount': stockError};
+    return const <String, String>{};
   }
 
   void _submit() {
-    final err = _validate();
-    if (err != null) {
-      setState(() => _error = err);
+    final loc = ref.read(localeProvider).flutterLocale.languageCode;
+    final errors = _validateFields();
+    if (errors.isNotEmpty) {
+      setState(() => _error = errors.values.first);
+      handleValidationFailure(
+        context,
+        loc,
+        errors,
+        fieldOrder: const ['amount', 'qty'],
+        focusNodes: {
+          'amount': _amountFocus,
+          'qty': _qtyFocus,
+        },
+      );
       return;
     }
+    clearAllFieldErrors();
     if (_byAmount && _amountModeAvailable) {
       // The ROUNDED quantity is what the cart stores — the actual total
       // was previewed from it, so confirm returns exactly that number.
@@ -240,6 +258,7 @@ class _QuantityDialogState extends ConsumerState<QuantityDialog> {
 
   void _selectMode({required bool byAmount}) {
     if (_byAmount == byAmount) return;
+    clearAllFieldErrors();
     setState(() {
       _byAmount = byAmount;
       _error = null;
@@ -316,11 +335,15 @@ class _QuantityDialogState extends ConsumerState<QuantityDialog> {
                   autofocus: true,
                   keyboardType:
                       const TextInputType.numberWithOptions(decimal: true),
-                  decoration: InputDecoration(
-                    labelText: AppStrings.t('enter_amount', loc),
-                    helperText:
-                        '${AppStrings.t('unit_price', loc)}: ${widget.unitPrice}',
+                  decoration: validatedInput(
+                    'amount',
+                    InputDecoration(
+                      labelText: AppStrings.t('enter_amount', loc),
+                      helperText:
+                          '${AppStrings.t('unit_price', loc)}: ${widget.unitPrice}',
+                    ),
                   ),
+                  onChanged: (_) => clearFieldError('amount'),
                   onSubmitted: (_) => _submit(),
                 ),
                 const SizedBox(height: 12),
@@ -401,13 +424,18 @@ class _QuantityDialogState extends ConsumerState<QuantityDialog> {
                 TextField(
                   key: const Key('quantity-input'),
                   controller: _qty,
+                  focusNode: _qtyFocus,
                   autofocus: !_byAmount,
                   keyboardType:
                       const TextInputType.numberWithOptions(decimal: true),
-                  decoration: InputDecoration(
-                    labelText: AppStrings.t('enter_quantity', loc),
-                    helperText: unitLabel,
+                  decoration: validatedInput(
+                    'qty',
+                    InputDecoration(
+                      labelText: AppStrings.t('enter_quantity', loc),
+                      helperText: unitLabel,
+                    ),
                   ),
+                  onChanged: (_) => clearFieldError('qty'),
                   onSubmitted: (_) => _submit(),
                 ),
                 const SizedBox(height: 12),

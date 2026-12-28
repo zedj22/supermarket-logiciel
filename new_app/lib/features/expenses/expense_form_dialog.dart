@@ -18,6 +18,7 @@ import '../../core/dialog_keyboard.dart';
 import '../../core/error_text.dart';
 import '../../core/strings.dart';
 import '../../core/toast/app_toast.dart';
+import '../../core/validation/form_validation.dart';
 import '../../l10n/locale_provider.dart';
 import '../clients/customer_models.dart';
 import 'expense_models.dart';
@@ -40,7 +41,8 @@ class ExpenseFormDialog extends ConsumerStatefulWidget {
   ConsumerState<ExpenseFormDialog> createState() => _ExpenseFormDialogState();
 }
 
-class _ExpenseFormDialogState extends ConsumerState<ExpenseFormDialog> {
+class _ExpenseFormDialogState extends ConsumerState<ExpenseFormDialog>
+    with FormValidationMixin<ExpenseFormDialog> {
   late final TextEditingController _title;
   late final TextEditingController _amount;
   late final TextEditingController _note;
@@ -72,14 +74,15 @@ class _ExpenseFormDialogState extends ConsumerState<ExpenseFormDialog> {
 
   // ── Validation (client-side convenience, server stays authoritative) ──
 
-  String? _validate(String loc) {
+  Map<String, String> _validateFields(String loc) {
     // Title is OPTIONAL (Fix Round 2 / B1): an empty field is valid and
     // simply sends no title. Only the money value can block the POST.
+    final errors = <String, String>{};
     final milli = moneyToMilli(_amount.text);
     if (milli == null || milli <= 0) {
-      return AppStrings.t('expense_amount_invalid', loc);
+      errors['amount'] = AppStrings.t('expense_amount_invalid', loc);
     }
-    return null;
+    return errors;
   }
 
   // ── Payload ──────────────────────────────────────────────────────────
@@ -101,15 +104,16 @@ class _ExpenseFormDialogState extends ConsumerState<ExpenseFormDialog> {
   Future<void> _submit() async {
     if (_saving) return;
     final loc = ref.read(localeProvider).flutterLocale.languageCode;
-    final validation = _validate(loc);
-    if (validation != null) {
+    final errors = _validateFields(loc);
+    if (errors.isNotEmpty) {
       setState(() {
-        _error = validation;
+        _error = errors.values.first;
         _errorDetail = null;
       });
-      AppToast.warning(context, validation);
+      handleValidationFailure(context, loc, errors);
       return;
     }
+    clearAllFieldErrors();
     setState(() {
       _saving = true;
       _error = null;
@@ -215,16 +219,22 @@ class _ExpenseFormDialogState extends ConsumerState<ExpenseFormDialog> {
                 FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
                 LengthLimitingTextInputFormatter(15),
               ],
-              decoration: InputDecoration(
-                labelText: AppStrings.t('expense_amount_label', loc),
-                hintText: AppStrings.t('expense_amount_hint', loc),
-                isDense: true,
-                border: const OutlineInputBorder(),
+              decoration: validatedInput(
+                'amount',
+                InputDecoration(
+                  labelText: AppStrings.t('expense_amount_label', loc),
+                  hintText: AppStrings.t('expense_amount_hint', loc),
+                  isDense: true,
+                  border: const OutlineInputBorder(),
+                ),
               ),
-              onChanged: (_) => setState(() {
-                _error = null;
-                _errorDetail = null;
-              }),
+              onChanged: (_) {
+                clearFieldError('amount');
+                setState(() {
+                  _error = null;
+                  _errorDetail = null;
+                });
+              },
             ),
             const SizedBox(height: 4),
             SwitchListTile(

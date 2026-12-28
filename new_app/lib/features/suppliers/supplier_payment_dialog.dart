@@ -11,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/numeric_text.dart';
 import '../../core/strings.dart';
+import '../../core/validation/form_validation.dart';
 import '../../l10n/locale_provider.dart';
 import 'suppliers_providers.dart';
 import 'supplier_models.dart';
@@ -36,7 +37,8 @@ class SupplierPaymentDialog extends ConsumerStatefulWidget {
       _SupplierPaymentDialogState();
 }
 
-class _SupplierPaymentDialogState extends ConsumerState<SupplierPaymentDialog> {
+class _SupplierPaymentDialogState extends ConsumerState<SupplierPaymentDialog>
+    with FormValidationMixin<SupplierPaymentDialog> {
   late final TextEditingController _amount;
   late final TextEditingController _note;
 
@@ -116,10 +118,21 @@ class _SupplierPaymentDialogState extends ConsumerState<SupplierPaymentDialog> {
     return null;
   }
 
+  /// Live amount feedback: red border + keyed inline message under the
+  /// field, cleared once the amount is valid. Submit stays disabled while
+  /// invalid (existing behaviour), so an invalid submission cannot occur.
+  void _syncAmountError(String loc) {
+    final message = _localValidation(loc);
+    if (message == null) {
+      clearFieldError('amount');
+      return;
+    }
+    setFieldErrors({'amount': message});
+  }
+
   @override
   Widget build(BuildContext context) {
     final loc = ref.watch(localeProvider).flutterLocale.languageCode;
-    final localError = _localValidation(loc);
     final amountM = _amountMilli;
     final int? remaining =
         amountM != null && amountM > 0 && amountM <= _balanceMilli
@@ -160,29 +173,39 @@ class _SupplierPaymentDialogState extends ConsumerState<SupplierPaymentDialog> {
                 FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
                 LengthLimitingTextInputFormatter(15),
               ],
-              decoration: InputDecoration(
-                labelText: AppStrings.t('amount', loc),
-                suffixIcon: IconButton(
-                  key: const Key('supplier-pay-all'),
-                  tooltip: AppStrings.t('pay_all', loc),
-                  icon: const Icon(Icons.all_inclusive),
-                  onPressed: _submitting
-                      ? null
-                      : () => setState(() {
-                            // Plain (ungrouped): the amount field's text is
-                            // sent verbatim in the payment payload.
-                            _amount.text = formatMoneyPlain(
-                              widget.supplier.balance,
-                            );
-                            _error = null;
-                            _errorDetail = null;
-                          }),
+              decoration: validatedInput(
+                'amount',
+                InputDecoration(
+                  labelText: AppStrings.t('amount', loc),
+                  suffixIcon: IconButton(
+                    key: const Key('supplier-pay-all'),
+                    tooltip: AppStrings.t('pay_all', loc),
+                    icon: const Icon(Icons.all_inclusive),
+                    onPressed: _submitting
+                        ? null
+                        : () {
+                            setState(() {
+                              // Plain (ungrouped): the amount field's text is
+                              // sent verbatim in the payment payload.
+                              _amount.text = formatMoneyPlain(
+                                widget.supplier.balance,
+                              );
+                              _error = null;
+                              _errorDetail = null;
+                            });
+                            _syncAmountError(loc);
+                          },
+                  ),
                 ),
+                errorKey: const Key('supplier-amount-error'),
               ),
-              onChanged: (_) => setState(() {
-                _error = null;
-                _errorDetail = null;
-              }),
+              onChanged: (_) {
+                setState(() {
+                  _error = null;
+                  _errorDetail = null;
+                });
+                _syncAmountError(loc);
+              },
             ),
             const SizedBox(height: 8),
             TextField(
@@ -207,16 +230,6 @@ class _SupplierPaymentDialogState extends ConsumerState<SupplierPaymentDialog> {
                 '${bidiIsolateLtr(formatMoney(milliToMoney(remaining)))}',
                 key: const Key('supplier-remaining'),
                 style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ],
-            if (localError != null) ...[
-              const SizedBox(height: 8),
-              Text(
-                localError,
-                key: const Key('supplier-amount-error'),
-                style: TextStyle(
-                  color: Theme.of(context).colorScheme.error,
-                ),
               ),
             ],
             if (_error != null) ...[

@@ -31,6 +31,7 @@ import '../../core/barcode_scanner.dart';
 import '../../core/number_format.dart';
 import '../../core/numeric_text.dart';
 import '../../core/strings.dart';
+import '../../core/validation/form_validation.dart';
 import '../../l10n/locale_provider.dart';
 import 'return_models.dart';
 import 'return_providers.dart';
@@ -73,7 +74,8 @@ class ReturnProductsDialog extends ConsumerStatefulWidget {
       _ReturnProductsDialogState();
 }
 
-class _ReturnProductsDialogState extends ConsumerState<ReturnProductsDialog> {
+class _ReturnProductsDialogState extends ConsumerState<ReturnProductsDialog>
+    with FormValidationMixin<ReturnProductsDialog> {
   late final String _clientRequestId;
   final _search = TextEditingController();
   final _note = TextEditingController();
@@ -141,6 +143,8 @@ class _ReturnProductsDialogState extends ConsumerState<ReturnProductsDialog> {
     required String unit,
   }) {
     final key = _lineKey(productId, variantId);
+    clearFieldError('lines');
+    clearFieldError('line-$key');
     setState(() {
       _error = null;
       _errorDetail = null;
@@ -168,6 +172,8 @@ class _ReturnProductsDialogState extends ConsumerState<ReturnProductsDialog> {
   }
 
   void _removeLine(_SelectedLine line) {
+    clearFieldError('lines');
+    clearFieldError('line-${line.key}');
     setState(() {
       _lines.removeWhere((entry) => entry.key == line.key);
       final controller = _qty.remove(line.key);
@@ -182,6 +188,7 @@ class _ReturnProductsDialogState extends ConsumerState<ReturnProductsDialog> {
     final current = double.tryParse(controller.text) ?? 0;
     final next = current + delta;
     if (next <= 0) return; // never allow quantity <= 0
+    clearFieldError('line-${line.key}');
     setState(() {
       controller.text = _fmtQty(next);
       _error = null;
@@ -277,14 +284,20 @@ class _ReturnProductsDialogState extends ConsumerState<ReturnProductsDialog> {
   // Validation + submit
   // -------------------------------------------------------------------------
 
-  String? _localValidation(String loc) {
-    if (_lines.isEmpty) return AppStrings.t('return_no_products', loc);
+  Map<String, String> _validateFields(String loc) {
+    final errors = <String, String>{};
+    if (_lines.isEmpty) {
+      errors['lines'] = AppStrings.t('return_no_products', loc);
+      return errors;
+    }
     for (final line in _lines) {
       final text = _qtyFor(line.key).text.trim();
       final qty = double.tryParse(text);
-      if (qty == null || qty <= 0) return AppStrings.t('invalid_qty', loc);
+      if (qty == null || qty <= 0) {
+        errors['line-${line.key}'] = AppStrings.t('invalid_qty', loc);
+      }
     }
-    return null;
+    return errors;
   }
 
   Map<String, dynamic> _payload() {
@@ -307,14 +320,16 @@ class _ReturnProductsDialogState extends ConsumerState<ReturnProductsDialog> {
   Future<void> _submit() async {
     if (_submitting) return;
     final loc = _loc;
-    final problem = _localValidation(loc);
-    if (problem != null) {
+    final problems = _validateFields(loc);
+    if (problems.isNotEmpty) {
       setState(() {
-        _error = problem;
+        _error = problems.values.first;
         _errorDetail = null;
       });
+      handleValidationFailure(context, loc, problems);
       return;
     }
+    clearAllFieldErrors();
     setState(() {
       _submitting = true;
       _error = null;
@@ -569,11 +584,17 @@ class _ReturnProductsDialogState extends ConsumerState<ReturnProductsDialog> {
               inputFormatters: [
                 FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
               ],
-              decoration: const InputDecoration(
-                isDense: true,
-                border: OutlineInputBorder(),
+              decoration: validatedInput(
+                'line-${line.key}',
+                const InputDecoration(
+                  isDense: true,
+                  border: OutlineInputBorder(),
+                ),
               ),
-              onChanged: (_) => setState(() => _error = null),
+              onChanged: (_) {
+                clearFieldError('line-${line.key}');
+                setState(() => _error = null);
+              },
             ),
           ),
           IconButton(

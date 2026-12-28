@@ -34,7 +34,7 @@ import '../../core/number_format.dart';
 import '../../core/numeric_text.dart';
 import '../../core/dialog_keyboard.dart';
 import '../../core/strings.dart';
-import '../../core/toast/app_toast.dart';
+import '../../core/validation/form_validation.dart';
 import '../../l10n/locale_provider.dart';
 import '../../network/api_client.dart';
 import '../auth/auth_provider.dart';
@@ -125,7 +125,8 @@ class PackFormDialog extends ConsumerStatefulWidget {
   ConsumerState<PackFormDialog> createState() => _PackFormDialogState();
 }
 
-class _PackFormDialogState extends ConsumerState<PackFormDialog> {
+class _PackFormDialogState extends ConsumerState<PackFormDialog>
+    with FormValidationMixin<PackFormDialog> {
   late final TextEditingController _name;
   late final TextEditingController _barcode;
   late final TextEditingController _price;
@@ -345,27 +346,38 @@ class _PackFormDialogState extends ConsumerState<PackFormDialog> {
   /// is empty or not yet a valid amount) — never persisted from here.
   int get _packPriceMilli => moneyToMilli(_price.text.trim()) ?? 0;
 
-  String? _validate(String loc) {
-    if (_name.text.trim().isEmpty) return AppStrings.t('field_required', loc);
+  Map<String, String> _validateFields(String loc) {
+    final errors = <String, String>{};
+    if (_name.text.trim().isEmpty) {
+      errors['name'] = AppStrings.t('field_required', loc);
+    }
     final price = _price.text.trim();
-    if (price.isEmpty) return AppStrings.t('field_required', loc);
-    final priceValue = double.tryParse(price);
-    if (priceValue == null || priceValue < 0) {
-      return AppStrings.t('invalid_amount', loc);
-    }
-    if (_components.isEmpty) return AppStrings.t('pack_requires_components', loc);
-    final seen = <String>{};
-    for (final row in _components) {
-      if (seen.contains(row.productId)) {
-        return AppStrings.t('pack_component_duplicate', loc);
-      }
-      seen.add(row.productId);
-      final qty = double.tryParse(row.quantity.text.trim());
-      if (qty == null || qty <= 0) {
-        return AppStrings.t('invalid_amount', loc);
+    if (price.isEmpty) {
+      errors['price'] = AppStrings.t('field_required', loc);
+    } else {
+      final priceValue = double.tryParse(price);
+      if (priceValue == null || priceValue < 0) {
+        errors['price'] = AppStrings.t('invalid_amount', loc);
       }
     }
-    return null;
+    if (_components.isEmpty) {
+      errors['components'] = AppStrings.t('pack_requires_components', loc);
+    } else {
+      final seen = <String>{};
+      for (var i = 0; i < _components.length; i++) {
+        final row = _components[i];
+        if (seen.contains(row.productId)) {
+          errors['components'] = AppStrings.t('pack_component_duplicate', loc);
+          break;
+        }
+        seen.add(row.productId);
+        final qty = double.tryParse(row.quantity.text.trim());
+        if (qty == null || qty <= 0) {
+          errors['component-$i-qty'] = AppStrings.t('invalid_amount', loc);
+        }
+      }
+    }
+    return errors;
   }
 
   Map<String, dynamic> _payload() {
@@ -389,15 +401,16 @@ class _PackFormDialogState extends ConsumerState<PackFormDialog> {
 
   Future<void> _submit() async {
     final loc = ref.read(localeProvider).flutterLocale.languageCode;
-    final validation = _validate(loc);
-    if (validation != null) {
+    final errors = _validateFields(loc);
+    if (errors.isNotEmpty) {
       setState(() {
-        _error = validation;
+        _error = errors.values.first;
         _errorDetail = null;
       });
-      AppToast.warning(context, validation);
+      handleValidationFailure(context, loc, errors);
       return;
     }
+    clearAllFieldErrors();
     setState(() {
       _saving = true;
       _error = null;
@@ -436,6 +449,7 @@ class _PackFormDialogState extends ConsumerState<PackFormDialog> {
       setState(() => _error = AppStrings.t('pack_component_duplicate', loc));
       return;
     }
+    clearFieldError('components');
     setState(() {
       _error = null;
       _errorDetail = null;
@@ -477,12 +491,17 @@ class _PackFormDialogState extends ConsumerState<PackFormDialog> {
                 controller: _name,
                 enabled: !_saving,
                 maxLength: 200,
-                decoration: InputDecoration(
-                  labelText: AppStrings.t('pack_name', loc),
-                  counterText: '',
+                decoration: validatedInput(
+                  'name',
+                  InputDecoration(
+                    labelText: AppStrings.t('pack_name', loc),
+                    counterText: '',
+                  ),
                 ),
-                onChanged: (_) =>
-                    setState(() => _error = null),
+                onChanged: (_) {
+                  clearFieldError('name');
+                  setState(() => _error = null);
+                },
               ),
               const SizedBox(height: 8),
               Row(
@@ -499,12 +518,17 @@ class _PackFormDialogState extends ConsumerState<PackFormDialog> {
                         FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
                         LengthLimitingTextInputFormatter(15),
                       ],
-                      decoration: InputDecoration(
-                        labelText: AppStrings.t('price', loc),
+                      decoration: validatedInput(
+                        'price',
+                        InputDecoration(
+                          labelText: AppStrings.t('price', loc),
+                        ),
                       ),
                       // Live estimate: price changes recompute the preview.
-                      onChanged: (_) =>
-                          setState(() => _error = null),
+                      onChanged: (_) {
+                        clearFieldError('price');
+                        setState(() => _error = null);
+                      },
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -580,6 +604,14 @@ class _PackFormDialogState extends ConsumerState<PackFormDialog> {
                 icon: const Icon(Icons.add, size: 18),
                 label: Text(AppStrings.t('add_component', loc)),
               ),
+              if (fieldError('components') != null) ...[
+                const SizedBox(height: 4),
+                Text(
+                  fieldError('components')!,
+                  key: const Key('pack-components-error'),
+                  style: TextStyle(color: theme.colorScheme.error),
+                ),
+              ],
               const SizedBox(height: 12),
               _savingsBox(loc, theme),
               const SizedBox(height: 8),
@@ -720,12 +752,18 @@ class _PackFormDialogState extends ConsumerState<PackFormDialog> {
                     FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
                     LengthLimitingTextInputFormatter(12),
                   ],
-                  decoration: InputDecoration(
-                    isDense: true,
-                    labelText: AppStrings.t('quantity', loc),
+                  decoration: validatedInput(
+                    'component-$index-qty',
+                    InputDecoration(
+                      isDense: true,
+                      labelText: AppStrings.t('quantity', loc),
+                    ),
                   ),
                   // Live estimate: quantity changes recompute the preview.
-                  onChanged: (_) => setState(() => _error = null),
+                  onChanged: (_) {
+                    clearFieldError('component-$index-qty');
+                    setState(() => _error = null);
+                  },
                 ),
               ),
               IconButton(
@@ -733,11 +771,16 @@ class _PackFormDialogState extends ConsumerState<PackFormDialog> {
                 tooltip: AppStrings.t('remove_line', loc),
                 onPressed: _saving
                     ? null
-                    : () => setState(() {
+                    : () {
+                        // Quantity error keys are index-based; removing a
+                        // row shifts them, so clear stale component errors.
+                        clearAllFieldErrors();
+                        setState(() {
                           _error = null;
                           row.dispose();
                           _components.removeAt(index);
-                        }),
+                        });
+                      },
                 icon: const Icon(Icons.close, size: 18),
               ),
             ],

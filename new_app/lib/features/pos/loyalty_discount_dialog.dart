@@ -54,6 +54,7 @@ import '../../core/colors.dart';
 import '../../core/number_format.dart';
 import '../../core/numeric_text.dart';
 import '../../core/strings.dart';
+import '../../core/validation/form_validation.dart';
 import '../../features/auth/auth_provider.dart';
 import '../loyalty/loyalty_models.dart';
 import '../loyalty/loyalty_providers.dart';
@@ -77,7 +78,8 @@ class LoyaltyDiscountDialog extends ConsumerStatefulWidget {
       _LoyaltyDiscountDialogState();
 }
 
-class _LoyaltyDiscountDialogState extends ConsumerState<LoyaltyDiscountDialog> {
+class _LoyaltyDiscountDialogState extends ConsumerState<LoyaltyDiscountDialog>
+    with FormValidationMixin<LoyaltyDiscountDialog> {
   /// Percent the cashier is choosing — LOCAL until Confirm (the preview
   /// endpoint serves one percent at a time, so the dialog keeps its own
   /// selection and only the confirmed percent reaches the provider).
@@ -89,9 +91,9 @@ class _LoyaltyDiscountDialogState extends ConsumerState<LoyaltyDiscountDialog> {
   late final TextEditingController _percentInput;
 
   /// Local input validation failure (unparseable, negative, above the
-  /// cap). While set, Confirm is disabled and [_chosen] keeps its last
-  /// VALID value — an invalid keystroke can never commit.
-  String? _inputError;
+  /// cap) lives in the shared mixin under the 'percent' field id. While
+  /// set, Confirm is disabled and [_chosen] keeps its last VALID value —
+  /// an invalid keystroke can never commit.
 
   /// Server preview fetched for [_chosen] on the current cart total —
   /// display source for the discount and amount-due rows. Null while a
@@ -213,6 +215,14 @@ class _LoyaltyDiscountDialogState extends ConsumerState<LoyaltyDiscountDialog> {
     await _refresh();
   }
 
+  /// Shows the field error (red border + inline message, kept keyed for
+  /// the existing tests) and one localized warning toast.
+  void _setPercentError(String loc, String message) {
+    final errors = <String, String>{'percent': message};
+    setFieldErrors(errors);
+    showValidationToast(context, loc, errors);
+  }
+
   /// Free-entry handler: only a VALID percent ever reaches [_chosen] —
   /// anything else raises a local error and leaves the last valid choice
   /// (plus the Confirm guard) untouched. Excessive percents are REJECTED,
@@ -222,30 +232,30 @@ class _LoyaltyDiscountDialogState extends ConsumerState<LoyaltyDiscountDialog> {
     final loc = Localizations.localeOf(context).languageCode;
     final text = raw.trim();
     if (text.isEmpty) {
-      setState(() => _inputError = null);
+      clearFieldError('percent');
       _select(0);
       return;
     }
     final value = double.tryParse(text);
     if (value == null || value.isNaN || value.isInfinite || value < 0) {
-      setState(() => _inputError = AppStrings.t('invalid_amount', loc));
+      _setPercentError(loc, AppStrings.t('invalid_amount', loc));
       return;
     }
     // The server's hard ceiling is 100 (pydantic le=100) and the owner's
     // cap only ever lowers it — so a percent the cap has not answered
     // yet can already be refused above 100 without waiting.
     if (value > 100) {
-      setState(() => _inputError = AppStrings.t('loyalty_redeem_exceeds', loc));
+      _setPercentError(loc, AppStrings.t('loyalty_redeem_exceeds', loc));
       return;
     }
     final maxPercent =
         ref.read(posLoyaltyProvider).maxRewardDiscountPercent;
     final capKnown = ref.read(posLoyaltyProvider).previewOnCurrentCart;
     if (value > 0 && capKnown && value > maxPercent + 0.0001) {
-      setState(() => _inputError = AppStrings.t('loyalty_redeem_exceeds', loc));
+      _setPercentError(loc, AppStrings.t('loyalty_redeem_exceeds', loc));
       return;
     }
-    setState(() => _inputError = null);
+    clearFieldError('percent');
     _select(value);
   }
 
@@ -253,7 +263,7 @@ class _LoyaltyDiscountDialogState extends ConsumerState<LoyaltyDiscountDialog> {
   /// tap clears the field and the selection.
   void _clearPercent() {
     _percentInput.clear();
-    setState(() => _inputError = null);
+    clearFieldError('percent');
     _select(0);
   }
 
@@ -423,7 +433,7 @@ class _LoyaltyDiscountDialogState extends ConsumerState<LoyaltyDiscountDialog> {
         ? (maxPercent <= 0 || _chosen <= maxPercent + 0.0001)
         : true;
     final canConfirm = !_busy &&
-        _inputError == null &&
+        !hasFieldErrors &&
         usable &&
         eligibleNow &&
         !cart.isEmpty &&
@@ -545,14 +555,18 @@ class _LoyaltyDiscountDialogState extends ConsumerState<LoyaltyDiscountDialog> {
                     inputFormatters: [
                       FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
                     ],
-                    decoration: InputDecoration(
-                      isDense: true,
-                      labelText: AppStrings.t('loyalty_reward', loc),
-                      suffixText: '%',
-                      helperText: capKnown && maxPercent > 0
-                          ? '${AppStrings.t('loyalty_redeem_max', loc)}: '
-                              '${_percentLabel(maxPercent)}%'
-                          : null,
+                    decoration: validatedInput(
+                      'percent',
+                      InputDecoration(
+                        isDense: true,
+                        labelText: AppStrings.t('loyalty_reward', loc),
+                        suffixText: '%',
+                        helperText: capKnown && maxPercent > 0
+                            ? '${AppStrings.t('loyalty_redeem_max', loc)}: '
+                                '${_percentLabel(maxPercent)}%'
+                            : null,
+                      ),
+                      errorKey: const Key('pos-loyalty-reward-error'),
                     ),
                     onChanged: _onPercentChanged,
                   ),
@@ -568,14 +582,6 @@ class _LoyaltyDiscountDialogState extends ConsumerState<LoyaltyDiscountDialog> {
                 ),
               ],
             ),
-            if (_inputError != null) ...[
-              const SizedBox(height: 6),
-              Text(
-                _inputError!,
-                key: const Key('pos-loyalty-reward-error'),
-                style: theme.textTheme.bodySmall?.copyWith(color: cs.error),
-              ),
-            ],
             const SizedBox(height: 10),
             // Server preview rows: discount for the chosen percent, then
             // the amount the payment must cover. While a fetch is in

@@ -17,6 +17,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/strings.dart';
+import '../../core/validation/form_validation.dart';
 import 'pos_quantity.dart';
 import '../../core/responsive/responsive.dart';
 
@@ -60,7 +61,8 @@ class QuantityInputDialog extends StatefulWidget {
   State<QuantityInputDialog> createState() => _QuantityInputDialogState();
 }
 
-class _QuantityInputDialogState extends State<QuantityInputDialog> {
+class _QuantityInputDialogState extends State<QuantityInputDialog>
+    with FormValidationMixin<QuantityInputDialog> {
   late final TextEditingController _qty;
   String? _error;
 
@@ -93,29 +95,28 @@ class _QuantityInputDialogState extends State<QuantityInputDialog> {
     final loc = Localizations.localeOf(context).languageCode;
     final text = _qty.text.trim();
     final entered = posScaled(text);
+    String? problem;
     if (text.isEmpty || entered == null || entered <= 0) {
-      setState(() => _error = AppStrings.t('enter_quantity', loc));
-      return;
-    }
-    if (entered > kPosQuantityMax * kPosQtyScale) {
-      setState(
-        () => _error = AppStrings.t('quantity_too_large', loc),
+      problem = AppStrings.t('enter_quantity', loc);
+    } else if (entered > kPosQuantityMax * kPosQtyScale) {
+      problem = AppStrings.t('quantity_too_large', loc);
+    } else {
+      // Exact scaled text of the entered number (never binary floats).
+      final next = posScaledText(entered);
+      problem = posQtyStockError(
+        quantity: next,
+        availableStock: widget.availableStock,
+        unitMultiplier: widget.unitMultiplier,
+        loc: loc,
       );
-      return;
+      if (problem == null) {
+        clearAllFieldErrors();
+        Navigator.pop(context, next);
+        return;
+      }
     }
-    // Exact scaled text of the entered number (never binary floats).
-    final next = posScaledText(entered);
-    final err = posQtyStockError(
-      quantity: next,
-      availableStock: widget.availableStock,
-      unitMultiplier: widget.unitMultiplier,
-      loc: loc,
-    );
-    if (err != null) {
-      setState(() => _error = err);
-      return;
-    }
-    Navigator.pop(context, next);
+    setState(() => _error = problem);
+    handleValidationFailure(context, loc, {'qty': problem});
   }
 
   @override
@@ -158,9 +159,13 @@ class _QuantityInputDialogState extends State<QuantityInputDialog> {
               keyboardType: const TextInputType.numberWithOptions(
                 decimal: true,
               ),
-              decoration: InputDecoration(
-                labelText: AppStrings.t('quantity', loc),
+              decoration: validatedInput(
+                'qty',
+                InputDecoration(
+                  labelText: AppStrings.t('quantity', loc),
+                ),
               ),
+              onChanged: (_) => clearFieldError('qty'),
               onSubmitted: (_) => _submit(),
             ),
             const SizedBox(height: 12),

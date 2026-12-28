@@ -13,6 +13,7 @@ import '../../core/number_format.dart';
 import '../../core/numeric_text.dart';
 import '../../core/dialog_keyboard.dart';
 import '../../core/strings.dart';
+import '../../core/validation/form_validation.dart';
 import '../../l10n/locale_provider.dart';
 import 'inventory_models.dart';
 import 'inventory_providers.dart';
@@ -51,11 +52,15 @@ class AdjustDialog extends ConsumerStatefulWidget {
   ConsumerState<AdjustDialog> createState() => _AdjustDialogState();
 }
 
-class _AdjustDialogState extends ConsumerState<AdjustDialog> {
+class _AdjustDialogState extends ConsumerState<AdjustDialog>
+    with FormValidationMixin<AdjustDialog> {
   final _qtyController = TextEditingController();
   final _costController = TextEditingController();
   final _reasonController = TextEditingController();
   final _noteController = TextEditingController();
+  final FocusNode _qtyFocus = FocusNode(debugLabel: 'adjust-qty');
+  final FocusNode _costFocus = FocusNode(debugLabel: 'adjust-cost');
+  final FocusNode _reasonFocus = FocusNode(debugLabel: 'adjust-reason');
 
   AdjustOperation _operation = AdjustOperation.increase;
   String? _error;
@@ -69,6 +74,9 @@ class _AdjustDialogState extends ConsumerState<AdjustDialog> {
     _costController.dispose();
     _reasonController.dispose();
     _noteController.dispose();
+    _qtyFocus.dispose();
+    _costFocus.dispose();
+    _reasonFocus.dispose();
     super.dispose();
   }
 
@@ -98,45 +106,54 @@ class _AdjustDialogState extends ConsumerState<AdjustDialog> {
     }
   }
 
-  String? _validate() {
+  Map<String, String> _validateFields() {
     final loc = ref.read(localeProvider).flutterLocale.languageCode;
+    final errors = <String, String>{};
     final qtyText = _qtyController.text.trim();
     final qty = double.tryParse(qtyText);
-    if (qtyText.isEmpty || qty == null || qty < 0) {
-      return AppStrings.t('enter_quantity', loc);
-    }
-    if (_operation != AdjustOperation.set && qty <= 0) {
-      return AppStrings.t('enter_quantity', loc);
-    }
-    if (_operation == AdjustOperation.set && qty < 0) {
-      return AppStrings.t('enter_quantity', loc);
+    if (qtyText.isEmpty ||
+        qty == null ||
+        qty < 0 ||
+        (_operation != AdjustOperation.set && qty <= 0)) {
+      errors['qty'] = AppStrings.t('enter_quantity', loc);
     }
     if (_operation != AdjustOperation.increase &&
         _reasonController.text.trim().isEmpty) {
-      return AppStrings.t('enter_reason', loc);
+      errors['reason'] = AppStrings.t('enter_reason', loc);
     }
     final costText = _costController.text.trim();
     if (costText.isNotEmpty) {
       final cost = double.tryParse(costText);
       if (cost == null || cost < 0) {
-        return AppStrings.t('invalid_unit_cost', loc);
+        errors['cost'] = AppStrings.t('invalid_unit_cost', loc);
       }
     }
-    return null;
+    return errors;
   }
 
   Future<void> _submit() async {
-    final err = _validate();
-    if (err != null) {
-      setState(() => _error = err);
+    final loc = ref.read(localeProvider).flutterLocale.languageCode;
+    final errors = _validateFields();
+    if (errors.isNotEmpty) {
+      setState(() => _error = errors.values.first);
+      handleValidationFailure(
+        context,
+        loc,
+        errors,
+        fieldOrder: const ['qty', 'cost', 'reason'],
+        focusNodes: {
+          'qty': _qtyFocus,
+          'cost': _costFocus,
+          'reason': _reasonFocus,
+        },
+      );
       return;
     }
+    clearAllFieldErrors();
     setState(() {
       _error = null;
       _submitting = true;
     });
-
-    final loc = ref.read(localeProvider).flutterLocale.languageCode;
     final operation = switch (_operation) {
       AdjustOperation.increase => 'increase',
       AdjustOperation.decrease => 'decrease',
@@ -259,24 +276,33 @@ class _AdjustDialogState extends ConsumerState<AdjustDialog> {
                   ),
                 ],
                 selected: {_operation},
-                onSelectionChanged: (s) =>
-                    setState(() => _operation = s.first),
+                onSelectionChanged: (s) {
+                  clearFieldError('reason');
+                  setState(() => _operation = s.first);
+                },
               ),
               const SizedBox(height: 14),
 
               TextField(
                 key: const Key('adjust-quantity'),
                 controller: _qtyController,
+                focusNode: _qtyFocus,
                 autofocus: true,
                 keyboardType:
                     const TextInputType.numberWithOptions(decimal: true),
-                decoration: InputDecoration(
-                  labelText: AppStrings.t('quantity', loc),
-                  suffixText: _baseUnitLabel,
-                  helperText:
-                      '${AppStrings.t('base_unit', loc)}: $_baseUnitLabel',
+                decoration: validatedInput(
+                  'qty',
+                  InputDecoration(
+                    labelText: AppStrings.t('quantity', loc),
+                    suffixText: _baseUnitLabel,
+                    helperText:
+                        '${AppStrings.t('base_unit', loc)}: $_baseUnitLabel',
+                  ),
                 ),
-                onChanged: (_) => setState(() {}),
+                onChanged: (_) {
+                  clearFieldError('qty');
+                  setState(() {});
+                },
                 onSubmitted: (_) => _submit(),
               ),
               const SizedBox(height: 10),
@@ -304,27 +330,37 @@ class _AdjustDialogState extends ConsumerState<AdjustDialog> {
               TextField(
                 key: const Key('adjust-unit-cost'),
                 controller: _costController,
+                focusNode: _costFocus,
                 keyboardType:
                     const TextInputType.numberWithOptions(decimal: true),
-                decoration: InputDecoration(
-                  labelText: AppStrings.t('unit_cost', loc),
-                  helperText: AppStrings.t('unit_cost_optional', loc),
+                decoration: validatedInput(
+                  'cost',
+                  InputDecoration(
+                    labelText: AppStrings.t('unit_cost', loc),
+                    helperText: AppStrings.t('unit_cost_optional', loc),
+                  ),
                 ),
+                onChanged: (_) => clearFieldError('cost'),
               ),
               const SizedBox(height: 10),
 
               TextField(
                 key: const Key('adjust-reason'),
                 controller: _reasonController,
-                decoration: InputDecoration(
-                  labelText: _operation == AdjustOperation.increase
-                      ? AppStrings.t('reason', loc)
-                      : '${AppStrings.t('reason', loc)} *',
-                  helperText: _operation == AdjustOperation.increase
-                      ? AppStrings.t('reason_optional', loc)
-                      : AppStrings.t('reason_required', loc),
-                  hintText: AppStrings.t('enter_reason', loc),
+                focusNode: _reasonFocus,
+                decoration: validatedInput(
+                  'reason',
+                  InputDecoration(
+                    labelText: _operation == AdjustOperation.increase
+                        ? AppStrings.t('reason', loc)
+                        : '${AppStrings.t('reason', loc)} *',
+                    helperText: _operation == AdjustOperation.increase
+                        ? AppStrings.t('reason_optional', loc)
+                        : AppStrings.t('reason_required', loc),
+                    hintText: AppStrings.t('enter_reason', loc),
+                  ),
                 ),
+                onChanged: (_) => clearFieldError('reason'),
                 onSubmitted: (_) => _submit(),
               ),
               const SizedBox(height: 10),

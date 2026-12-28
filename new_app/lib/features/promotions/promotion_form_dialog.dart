@@ -27,7 +27,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/barcode_scanner.dart';
 import '../../core/dialog_keyboard.dart';
 import '../../core/strings.dart';
-import '../../core/toast/app_toast.dart';
+import '../../core/validation/form_validation.dart';
 import '../../core/widgets/status_chip.dart';
 import '../../l10n/locale_provider.dart';
 import '../../network/api_client.dart';
@@ -68,7 +68,8 @@ class PromotionFormDialog extends ConsumerStatefulWidget {
       _PromotionFormDialogState();
 }
 
-class _PromotionFormDialogState extends ConsumerState<PromotionFormDialog> {
+class _PromotionFormDialogState extends ConsumerState<PromotionFormDialog>
+    with FormValidationMixin<PromotionFormDialog> {
   late final TextEditingController _name;
   late final TextEditingController _value;
   late final String _clientRequestId;
@@ -106,25 +107,28 @@ class _PromotionFormDialogState extends ConsumerState<PromotionFormDialog> {
 
   // ── Validation (client-side convenience, server stays authoritative) ──
 
-  String? _validate(String loc) {
-    if (_name.text.trim().isEmpty) return AppStrings.t('field_required', loc);
-
+  Map<String, String> _validateFields(String loc) {
+    final errors = <String, String>{};
+    if (_name.text.trim().isEmpty) {
+      errors['name'] = AppStrings.t('field_required', loc);
+    }
     final milli = moneyToMilli(_value.text);
-    if (milli == null) return AppStrings.t('promotion_invalid_value', loc);
-    if (_type == 'percentage') {
+    if (milli == null) {
+      errors['value'] = AppStrings.t('promotion_invalid_value', loc);
+    } else if (_type == 'percentage') {
       // 0 < value <= 100 (thousandths: 1 .. 100000).
       if (milli <= 0 || milli > 100000) {
-        return AppStrings.t('promotion_invalid_value', loc);
+        errors['value'] = AppStrings.t('promotion_invalid_value', loc);
       }
     } else if (milli < 0) {
-      return AppStrings.t('promotion_invalid_value', loc);
+      errors['value'] = AppStrings.t('promotion_invalid_value', loc);
     }
-
-    if (_selected.isEmpty) return AppStrings.t('promotion_requires_products', loc);
-    if (_type == 'fixed_price' && _selected.length > 1) {
-      return AppStrings.t('promotion_multi_fixed', loc);
+    if (_selected.isEmpty) {
+      errors['products'] = AppStrings.t('promotion_requires_products', loc);
+    } else if (_type == 'fixed_price' && _selected.length > 1) {
+      errors['products'] = AppStrings.t('promotion_multi_fixed', loc);
     }
-    return null;
+    return errors;
   }
 
   // ── Payload ──────────────────────────────────────────────────────────
@@ -143,15 +147,16 @@ class _PromotionFormDialogState extends ConsumerState<PromotionFormDialog> {
   Future<void> _submit() async {
     if (_saving) return;
     final loc = ref.read(localeProvider).flutterLocale.languageCode;
-    final validation = _validate(loc);
-    if (validation != null) {
+    final errors = _validateFields(loc);
+    if (errors.isNotEmpty) {
       setState(() {
-        _error = validation;
+        _error = errors.values.first;
         _errorDetail = null;
       });
-      AppToast.warning(context, validation);
+      handleValidationFailure(context, loc, errors);
       return;
     }
+    clearAllFieldErrors();
     setState(() {
       _saving = true;
       _error = null;
@@ -184,6 +189,7 @@ class _PromotionFormDialogState extends ConsumerState<PromotionFormDialog> {
       selectedIds: {for (final item in _selected) item.id},
     );
     if (picked == null || !mounted) return;
+    clearFieldError('products');
     setState(() {
       _error = null;
       _errorDetail = null;
@@ -226,14 +232,19 @@ class _PromotionFormDialogState extends ConsumerState<PromotionFormDialog> {
                 maxLength: 200,
                 inputFormatters: [LengthLimitingTextInputFormatter(200)],
                 textInputAction: TextInputAction.next,
-                decoration: InputDecoration(
-                  labelText: AppStrings.t('promotion_name_label', loc),
-                  counterText: '',
-                  isDense: true,
-                  border: const OutlineInputBorder(),
+                decoration: validatedInput(
+                  'name',
+                  InputDecoration(
+                    labelText: AppStrings.t('promotion_name_label', loc),
+                    counterText: '',
+                    isDense: true,
+                    border: const OutlineInputBorder(),
+                  ),
                 ),
-                onChanged: (_) =>
-                    setState(() => _error = null),
+                onChanged: (_) {
+                  clearFieldError('name');
+                  setState(() => _error = null);
+                },
               ),
               const SizedBox(height: 12),
               Row(
@@ -260,11 +271,15 @@ class _PromotionFormDialogState extends ConsumerState<PromotionFormDialog> {
                       ],
                       onChanged: _saving
                           ? null
-                          : (value) => setState(() {
+                          : (value) {
+                              clearFieldError('products');
+                              clearFieldError('value');
+                              setState(() {
                                 _type = value ?? _type;
                                 _error = null;
                                 _errorDetail = null;
-                              }),
+                              });
+                            },
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -279,16 +294,21 @@ class _PromotionFormDialogState extends ConsumerState<PromotionFormDialog> {
                         FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
                         LengthLimitingTextInputFormatter(15),
                       ],
-                      decoration: InputDecoration(
-                        labelText: AppStrings.t('promotion_value_label', loc),
-                        hintText: isPercentage
-                            ? AppStrings.t('promotion_value_percent_hint', loc)
-                            : AppStrings.t('promotion_value_price_hint', loc),
-                        isDense: true,
-                        border: const OutlineInputBorder(),
+                      decoration: validatedInput(
+                        'value',
+                        InputDecoration(
+                          labelText: AppStrings.t('promotion_value_label', loc),
+                          hintText: isPercentage
+                              ? AppStrings.t('promotion_value_percent_hint', loc)
+                              : AppStrings.t('promotion_value_price_hint', loc),
+                          isDense: true,
+                          border: const OutlineInputBorder(),
+                        ),
                       ),
-                      onChanged: (_) =>
-                          setState(() => _error = null),
+                      onChanged: (_) {
+                        clearFieldError('value');
+                        setState(() => _error = null);
+                      },
                     ),
                   ),
                 ],
@@ -355,6 +375,14 @@ class _PromotionFormDialogState extends ConsumerState<PromotionFormDialog> {
                 icon: const Icon(Icons.add, size: 18),
                 label: Text(AppStrings.t('promotion_select_products', loc)),
               ),
+              if (fieldError('products') != null) ...[
+                const SizedBox(height: 4),
+                Text(
+                  fieldError('products')!,
+                  key: const Key('promotion-form-products-error'),
+                  style: TextStyle(color: theme.colorScheme.error),
+                ),
+              ],
               if (_error != null) ...[
                 const SizedBox(height: 12),
                 Text(
@@ -418,10 +446,13 @@ class _PromotionFormDialogState extends ConsumerState<PromotionFormDialog> {
             tooltip: AppStrings.t('remove_line', loc),
             onPressed: _saving
                 ? null
-                : () => setState(() {
+                : () {
+                    clearFieldError('products');
+                    setState(() {
                       _error = null;
                       _selected.removeAt(index);
-                    }),
+                    });
+                  },
             icon: const Icon(Icons.close, size: 18),
           ),
         ],

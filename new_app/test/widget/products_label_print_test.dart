@@ -742,6 +742,20 @@ void main() {
         find.text(AppStrings.t('validation_error', 'ar')),
         findsOneWidget,
       );
+      // Shared field feedback: red border + localized inline message
+      // under the offending field, plus one warning toast.
+      final widthField = find.byKey(const Key('label-field-width'));
+      expect(
+        tester.widget<TextField>(widthField).decoration?.errorBorder,
+        isNotNull,
+      );
+      final inlineMessage = AppStrings.t('field_must_be_valid_number', 'ar')
+          .replaceAll('{field}', AppStrings.t('label_width', 'ar'));
+      expect(
+        find.descendant(of: widthField, matching: find.text(inlineMessage)),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('app-toast-message')), findsOneWidget);
       verifyNever(
         () => dio.post<Uint8List>(
           any(),
@@ -751,6 +765,16 @@ void main() {
       );
       // Still inside the label dialog.
       expect(find.byKey(const Key('label-print-dialog')), findsOneWidget);
+
+      // Correcting the field clears its inline error live.
+      await tester.enterText(widthField, '50');
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: widthField, matching: find.text(inlineMessage)),
+        findsNothing,
+      );
+      expect(tester.widget<TextField>(widthField).decoration?.errorBorder,
+          isNull);
       expect(tester.takeException(), isNull);
     });
 

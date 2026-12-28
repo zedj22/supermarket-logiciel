@@ -19,6 +19,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/numeric_text.dart';
 import '../../core/dialog_keyboard.dart';
 import '../../core/strings.dart';
+import '../../core/validation/form_validation.dart';
 import '../../l10n/locale_provider.dart';
 import '../auth/auth_provider.dart';
 import '../products/models.dart';
@@ -47,7 +48,8 @@ class InvoiceLineDialog extends ConsumerStatefulWidget {
   ConsumerState<InvoiceLineDialog> createState() => _InvoiceLineDialogState();
 }
 
-class _InvoiceLineDialogState extends ConsumerState<InvoiceLineDialog> {
+class _InvoiceLineDialogState extends ConsumerState<InvoiceLineDialog>
+    with FormValidationMixin<InvoiceLineDialog> {
   ProductModel? _product;
 
   /// Stage 3A option selection — at most one of (variant, selling unit)
@@ -174,6 +176,7 @@ class _InvoiceLineDialogState extends ConsumerState<InvoiceLineDialog> {
   Future<void> _pickProduct() async {
     final product = await showFacturationProductPicker(context);
     if (product == null || !mounted) return;
+    clearAllFieldErrors();
     setState(() {
       _product = product;
       _productDataReal = true;
@@ -210,6 +213,7 @@ class _InvoiceLineDialogState extends ConsumerState<InvoiceLineDialog> {
       productId: product.id,
     );
     if (variant == null || !mounted) return;
+    clearAllFieldErrors();
     setState(() {
       _variantId = variant.id;
       _variantName = variant.name;
@@ -244,6 +248,7 @@ class _InvoiceLineDialogState extends ConsumerState<InvoiceLineDialog> {
       productId: product.id,
     );
     if (unit == null || !mounted) return;
+    clearAllFieldErrors();
     setState(() {
       _sellingUnitId = unit.id;
       _sellingUnitName = unit.name;
@@ -272,6 +277,7 @@ class _InvoiceLineDialogState extends ConsumerState<InvoiceLineDialog> {
   Future<void> _pickPack() async {
     final pack = await showFacturationPackPicker(context);
     if (pack == null || !mounted) return;
+    clearAllFieldErrors();
     setState(() {
       // Pack XOR product (backend contract).
       _packId = pack.id;
@@ -294,6 +300,7 @@ class _InvoiceLineDialogState extends ConsumerState<InvoiceLineDialog> {
   }
 
   void _clearProduct() {
+    clearAllFieldErrors();
     setState(() {
       _product = null;
       _productDataReal = false;
@@ -342,6 +349,7 @@ class _InvoiceLineDialogState extends ConsumerState<InvoiceLineDialog> {
   void _applyReference({required bool wholesale}) {
     final value = wholesale ? _product?.wholesalePrice : _regularReference;
     if (value == null || value.trim().isEmpty) return;
+    clearFieldError('price');
     setState(() {
       _price.text = value;
       _regularSelected = !wholesale;
@@ -350,44 +358,46 @@ class _InvoiceLineDialogState extends ConsumerState<InvoiceLineDialog> {
     });
   }
 
-  String? _validate(String loc) {
+  Map<String, String> _validateFields(String loc) {
+    final errors = <String, String>{};
     final isFreeText = _isFreeText;
     if (isFreeText && _description.text.trim().isEmpty) {
-      return AppStrings.t('field_required', loc);
+      errors['description'] = AppStrings.t('field_required', loc);
     }
     final qtyText = _qty.text.trim();
-    if (qtyText.isEmpty) return AppStrings.t('invalid_qty', loc);
     final qtyMilli = qtyToMilli(qtyText);
-    if (qtyMilli == null || qtyMilli <= 0) {
-      return AppStrings.t('invalid_qty', loc);
+    if (qtyText.isEmpty || qtyMilli == null || qtyMilli <= 0) {
+      errors['qty'] = AppStrings.t('invalid_qty', loc);
     }
     final priceText = _price.text.trim();
     // Free-text lines REQUIRE a price; product / pack lines may leave it
     // empty so the server prefills from its authoritative source.
     if (isFreeText && priceText.isEmpty) {
-      return AppStrings.t('invalid_amount', loc);
-    }
-    if (priceText.isNotEmpty && moneyToMilli(priceText) == null) {
-      return AppStrings.t('invalid_amount', loc);
+      errors['price'] = AppStrings.t('invalid_amount', loc);
+    } else if (priceText.isNotEmpty && moneyToMilli(priceText) == null) {
+      errors['price'] = AppStrings.t('invalid_amount', loc);
     }
     if (isFreeText && _tvaRate == null) {
-      return AppStrings.t('tva_rate', loc);
+      errors['tva'] = AppStrings.t('tva_rate', loc);
     }
     final discountText = _discount.text.trim();
     if (discountText.isNotEmpty) {
       final discount = pctToMilli(discountText);
-      if (discount == null) return AppStrings.t('invalid_amount', loc);
-      if (discount > 100000) return AppStrings.t('invalid_amount', loc);
+      if (discount == null || discount > 100000) {
+        errors['discount'] = AppStrings.t('invalid_amount', loc);
+      }
     }
-    return null;
+    return errors;
   }
 
   void _submit(String loc) {
-    final validation = _validate(loc);
-    if (validation != null) {
-      setState(() => _error = validation);
+    final errors = _validateFields(loc);
+    if (errors.isNotEmpty) {
+      setState(() => _error = errors.values.first);
+      handleValidationFailure(context, loc, errors);
       return;
     }
+    clearAllFieldErrors();
     final product = _product;
     Navigator.pop(
       context,
@@ -533,11 +543,17 @@ class _InvoiceLineDialogState extends ConsumerState<InvoiceLineDialog> {
                   controller: _description,
                   enabled: !_saving,
                   maxLength: 500,
-                  decoration: InputDecoration(
-                    labelText: AppStrings.t('description', loc),
-                    counterText: '',
+                  decoration: validatedInput(
+                    'description',
+                    InputDecoration(
+                      labelText: AppStrings.t('description', loc),
+                      counterText: '',
+                    ),
                   ),
-                  onChanged: (_) => setState(() => _error = null),
+                  onChanged: (_) {
+                    clearFieldError('description');
+                    setState(() => _error = null);
+                  },
                 ),
               ],
               if (hasProduct && _regularReference != null) ...[
@@ -620,12 +636,18 @@ class _InvoiceLineDialogState extends ConsumerState<InvoiceLineDialog> {
                         FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
                         LengthLimitingTextInputFormatter(15),
                       ],
-                      decoration: InputDecoration(
-                        labelText: AppStrings.t('quantity', loc),
-                        isDense: true,
+                      decoration: validatedInput(
+                        'qty',
+                        InputDecoration(
+                          labelText: AppStrings.t('quantity', loc),
+                          isDense: true,
+                        ),
                       ),
                       onSubmitted: (_) => _submit(loc),
-                      onChanged: (_) => setState(() => _error = null),
+                      onChanged: (_) {
+                        clearFieldError('qty');
+                        setState(() => _error = null);
+                      },
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -641,21 +663,27 @@ class _InvoiceLineDialogState extends ConsumerState<InvoiceLineDialog> {
                         FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
                         LengthLimitingTextInputFormatter(15),
                       ],
-                      decoration: InputDecoration(
-                        labelText: AppStrings.t('unit_price_da', loc),
-                        hintText: isFreeText
-                            ? null
-                            : AppStrings.t('prefill_price', loc),
-                        isDense: true,
+                      decoration: validatedInput(
+                        'price',
+                        InputDecoration(
+                          labelText: AppStrings.t('unit_price_da', loc),
+                          hintText: isFreeText
+                              ? null
+                              : AppStrings.t('prefill_price', loc),
+                          isDense: true,
+                        ),
                       ),
                       onSubmitted: (_) => _submit(loc),
-                      onChanged: (_) => setState(() {
-                        _error = null;
-                        // A hand-typed price is neither reference — the
-                        // selection must never mask what the field holds.
-                        _regularSelected = false;
-                        _wholesaleSelected = false;
-                      }),
+                      onChanged: (_) {
+                        clearFieldError('price');
+                        setState(() {
+                          _error = null;
+                          // A hand-typed price is neither reference — the
+                          // selection must never mask what the field holds.
+                          _regularSelected = false;
+                          _wholesaleSelected = false;
+                        });
+                      },
                     ),
                   ),
                 ],
@@ -705,12 +733,18 @@ class _InvoiceLineDialogState extends ConsumerState<InvoiceLineDialog> {
                         FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
                         LengthLimitingTextInputFormatter(6),
                       ],
-                      decoration: InputDecoration(
-                        labelText: AppStrings.t('discount_pct', loc),
-                        isDense: true,
+                      decoration: validatedInput(
+                        'discount',
+                        InputDecoration(
+                          labelText: AppStrings.t('discount_pct', loc),
+                          isDense: true,
+                        ),
                       ),
                       onSubmitted: (_) => _submit(loc),
-                      onChanged: (_) => setState(() => _error = null),
+                      onChanged: (_) {
+                        clearFieldError('discount');
+                        setState(() => _error = null);
+                      },
                     ),
                   ),
                 ],

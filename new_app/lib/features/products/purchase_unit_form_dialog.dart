@@ -13,6 +13,7 @@ import '../../core/dialog_keyboard.dart';
 import '../../core/error_text.dart';
 import '../../core/strings.dart';
 import '../../core/toast/app_toast.dart';
+import '../../core/validation/form_validation.dart';
 import '../../l10n/locale_provider.dart';
 import 'models.dart';
 import 'products_providers.dart';
@@ -65,7 +66,8 @@ class PurchaseUnitFormDialog extends ConsumerStatefulWidget {
 }
 
 class _PurchaseUnitFormDialogState
-    extends ConsumerState<PurchaseUnitFormDialog> {
+    extends ConsumerState<PurchaseUnitFormDialog>
+    with FormValidationMixin<PurchaseUnitFormDialog> {
   late final TextEditingController _name;
   late final TextEditingController _multiplier;
   late final TextEditingController _barcode;
@@ -102,14 +104,24 @@ class _PurchaseUnitFormDialogState
     super.dispose();
   }
 
-  String? _validate() {
-    final loc = ref.read(localeProvider).flutterLocale.languageCode;
-    if (_name.text.trim().isEmpty) return AppStrings.t('name', loc);
+  Map<String, String> _validateFields(String loc) {
+    final errors = <String, String>{};
+    if (_name.text.trim().isEmpty) {
+      errors['name'] = localizedFieldMessage(
+        loc,
+        'field_required_named',
+        AppStrings.t('purchase_unit_name', loc),
+      );
+    }
     final mult = double.tryParse(_multiplier.text.trim());
     if (mult == null || mult <= 0) {
-      return '${AppStrings.t('multiplier', loc)} > 0';
+      errors['multiplier'] = localizedFieldMessage(
+        loc,
+        'field_must_be_positive',
+        AppStrings.t('multiplier', loc),
+      );
     }
-    return null;
+    return errors;
   }
 
   Map<String, dynamic> _payload() {
@@ -137,12 +149,14 @@ class _PurchaseUnitFormDialogState
   }
 
   Future<void> _submit() async {
-    final validation = _validate();
-    if (validation != null) {
-      setState(() => _error = validation);
-      AppToast.warning(context, validation);
+    final loc = ref.read(localeProvider).flutterLocale.languageCode;
+    final errors = _validateFields(loc);
+    if (errors.isNotEmpty) {
+      setState(() => _error = errors.values.first);
+      handleValidationFailure(context, loc, errors);
       return;
     }
+    clearAllFieldErrors();
     setState(() {
       _saving = true;
       _error = null;
@@ -204,9 +218,13 @@ class _PurchaseUnitFormDialogState
               TextField(
                 key: const Key('purchase-unit-name-field'),
                 controller: _name,
-                decoration: InputDecoration(
-                  labelText: AppStrings.t('purchase_unit_name', loc),
+                decoration: validatedInput(
+                  'name',
+                  InputDecoration(
+                    labelText: AppStrings.t('purchase_unit_name', loc),
+                  ),
                 ),
+                onChanged: (_) => clearFieldError('name'),
                 autofocus: true,
               ),
               const SizedBox(height: 12),
@@ -239,10 +257,14 @@ class _PurchaseUnitFormDialogState
                       controller: _multiplier,
                       keyboardType:
                           const TextInputType.numberWithOptions(decimal: true),
-                      decoration: InputDecoration(
-                        labelText: AppStrings.t('multiplier', loc),
-                        helperText: AppStrings.t('multiplier_hint', loc),
+                      decoration: validatedInput(
+                        'multiplier',
+                        InputDecoration(
+                          labelText: AppStrings.t('multiplier', loc),
+                          helperText: AppStrings.t('multiplier_hint', loc),
+                        ),
                       ),
+                      onChanged: (_) => clearFieldError('multiplier'),
                     ),
                   ),
                 ],

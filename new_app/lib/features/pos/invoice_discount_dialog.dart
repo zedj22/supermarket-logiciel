@@ -15,6 +15,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/number_format.dart';
 import '../../core/numeric_text.dart';
 import '../../core/strings.dart';
+import '../../core/validation/form_validation.dart';
 import '../../l10n/locale_provider.dart';
 import 'pos_providers.dart';
 import '../../core/responsive/responsive.dart';
@@ -39,7 +40,8 @@ class InvoiceDiscountDialog extends ConsumerStatefulWidget {
       _InvoiceDiscountDialogState();
 }
 
-class _InvoiceDiscountDialogState extends ConsumerState<InvoiceDiscountDialog> {
+class _InvoiceDiscountDialogState extends ConsumerState<InvoiceDiscountDialog>
+    with FormValidationMixin<InvoiceDiscountDialog> {
   late final TextEditingController _amount;
   _DiscountMode _mode = _DiscountMode.amount;
   String? _error;
@@ -78,21 +80,28 @@ class _InvoiceDiscountDialogState extends ConsumerState<InvoiceDiscountDialog> {
     final raw = _amount.text.trim();
     final value = double.tryParse(raw);
     final totals = ref.read(posCartProvider).totals;
+    String? problem;
     if (value == null || value < 0) {
-      setState(() => _error = AppStrings.t('invalid_amount', loc));
+      problem = AppStrings.t('invalid_amount', loc);
+    } else if (_mode == _DiscountMode.percent && value > 100) {
+      problem = AppStrings.t('discount_percent_too_high', loc);
+    } else {
+      final amount = _mode == _DiscountMode.percent
+          ? double.parse(_discountOf(totals.subtotal).toStringAsFixed(2))
+          : value;
+      if (amount > totals.subtotal + 1e-9) {
+        problem = AppStrings.t('invalid_amount', loc);
+      }
+    }
+    if (problem != null) {
+      setState(() => _error = problem);
+      handleValidationFailure(context, loc, {'amount': problem});
       return;
     }
-    if (_mode == _DiscountMode.percent && value > 100) {
-      setState(() => _error = AppStrings.t('discount_percent_too_high', loc));
-      return;
-    }
+    clearAllFieldErrors();
     final amount = _mode == _DiscountMode.percent
         ? double.parse(_discountOf(totals.subtotal).toStringAsFixed(2))
-        : value;
-    if (amount > totals.subtotal + 1e-9) {
-      setState(() => _error = AppStrings.t('invalid_amount', loc));
-      return;
-    }
+        : value!;
     ref.read(posCartProvider.notifier).setInvoiceDiscount('$amount');
     Navigator.pop(context, '$amount');
   }
@@ -144,10 +153,13 @@ class _InvoiceDiscountDialogState extends ConsumerState<InvoiceDiscountDialog> {
               ],
               selected: {_mode},
               showSelectedIcon: false,
-              onSelectionChanged: (selection) => setState(() {
-                _mode = selection.first;
-                _error = null;
-              }),
+              onSelectionChanged: (selection) {
+                clearFieldError('amount');
+                setState(() {
+                  _mode = selection.first;
+                  _error = null;
+                });
+              },
             ),
             const SizedBox(height: 12),
             TextField(
@@ -159,13 +171,19 @@ class _InvoiceDiscountDialogState extends ConsumerState<InvoiceDiscountDialog> {
               inputFormatters: [
                 FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
               ],
-              decoration: InputDecoration(
-                labelText: _mode == _DiscountMode.percent
-                    ? AppStrings.t('discount_type_percent', loc)
-                    : AppStrings.t('discount_type_amount', loc),
-                suffixText: _mode == _DiscountMode.percent ? '%' : null,
+              decoration: validatedInput(
+                'amount',
+                InputDecoration(
+                  labelText: _mode == _DiscountMode.percent
+                      ? AppStrings.t('discount_type_percent', loc)
+                      : AppStrings.t('discount_type_amount', loc),
+                  suffixText: _mode == _DiscountMode.percent ? '%' : null,
+                ),
               ),
-              onChanged: _onChanged,
+              onChanged: (value) {
+                clearFieldError('amount');
+                _onChanged(value);
+              },
               onSubmitted: (_) => _submit(),
             ),
             // Live effect: the money the discount takes off and the total

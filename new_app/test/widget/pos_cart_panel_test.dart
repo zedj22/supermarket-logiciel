@@ -1704,6 +1704,16 @@ void main() {
         AppStrings.t('loyalty_redeem_exceeds', 'en'),
         reason: 'an over-cap percent is REJECTED, never clamped to 20',
       );
+      // Shared feedback: red field border + one warning toast.
+      expect(
+        tester
+            .widget<TextField>(
+                find.byKey(const Key('pos-loyalty-reward-input')))
+            .decoration
+            ?.errorBorder,
+        isNotNull,
+      );
+      expect(find.byKey(const Key('app-toast-message')), findsOneWidget);
       expect(
         tester
             .widget<FilledButton>(
@@ -1729,6 +1739,15 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('pos-loyalty-reward-error')), findsNothing);
+      expect(
+        tester
+            .widget<TextField>(
+                find.byKey(const Key('pos-loyalty-reward-input')))
+            .decoration
+            ?.errorBorder,
+        isNull,
+      );
+      expect(find.byKey(const Key('app-toast-message')), findsNothing);
       expect(
         tester
             .widget<FilledButton>(

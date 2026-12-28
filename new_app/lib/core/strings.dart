@@ -2175,6 +2175,18 @@ class AppStrings {
     'unexpected_error': 'حدث خطأ غير متوقع',
     'item_not_found': 'العنصر غير موجود',
     'dismiss_notification': 'إغلاق الإشعار',
+    // Shared form validation feedback (application-wide).
+    'validation_fix_fields': 'يرجى تصحيح الحقول المحددة.',
+    'field_required_named': 'حقل {field} مطلوب.',
+    'field_select_required': 'يرجى اختيار {field}.',
+    'field_must_be_positive': 'يجب أن يكون {field} أكبر من صفر.',
+    'field_must_be_non_negative': 'يجب ألا تكون قيمة {field} سالبة.',
+    'field_must_be_valid_amount': 'أدخل مبلغًا صحيحًا في حقل {field}.',
+    'field_must_be_valid_number': 'أدخل رقمًا صحيحًا في حقل {field}.',
+    'field_must_be_valid_date': 'أدخل تاريخًا صحيحًا في حقل {field}.',
+    'field_date_end_after_start': 'يجب أن يكون تاريخ النهاية بعد تاريخ البداية.',
+    'field_too_long': 'قيمة {field} طويلة جدًا.',
+    'field_out_of_range': 'قيمة {field} خارج النطاق المسموح.',
     // Products table: column configuration, header sorting and the
     // multi-selection bulk toolbar.
     'products_columns_button': 'الأعمدة',
@@ -4440,6 +4452,18 @@ class AppStrings {
     'unexpected_error': 'Une erreur inattendue s\'est produite',
     'item_not_found': 'Élément introuvable',
     'dismiss_notification': 'Fermer la notification',
+    // Shared form validation feedback (application-wide).
+    'validation_fix_fields': 'Veuillez corriger les champs indiqués.',
+    'field_required_named': 'Le champ {field} est obligatoire.',
+    'field_select_required': 'Veuillez sélectionner {field}.',
+    'field_must_be_positive': '{field} doit être supérieur à zéro.',
+    'field_must_be_non_negative': '{field} ne doit pas être négatif.',
+    'field_must_be_valid_amount': 'Veuillez saisir un montant valide dans le champ {field}.',
+    'field_must_be_valid_number': 'Veuillez saisir un nombre valide dans le champ {field}.',
+    'field_must_be_valid_date': 'Veuillez saisir une date valide dans le champ {field}.',
+    'field_date_end_after_start': 'La date de fin doit être postérieure à la date de début.',
+    'field_too_long': 'La valeur de {field} est trop longue.',
+    'field_out_of_range': 'La valeur de {field} est hors de la plage autorisée.',
     // Products table: column configuration, header sorting and the
     // multi-selection bulk toolbar.
     'products_columns_button': 'Colonnes',
@@ -6680,6 +6704,18 @@ class AppStrings {
     'unexpected_error': 'An unexpected error occurred',
     'item_not_found': 'Item not found',
     'dismiss_notification': 'Dismiss notification',
+    // Shared form validation feedback (application-wide).
+    'validation_fix_fields': 'Please correct the highlighted fields.',
+    'field_required_named': '{field} is required.',
+    'field_select_required': 'Please select {field}.',
+    'field_must_be_positive': '{field} must be greater than zero.',
+    'field_must_be_non_negative': '{field} must not be negative.',
+    'field_must_be_valid_amount': 'Enter a valid amount for {field}.',
+    'field_must_be_valid_number': 'Enter a valid number for {field}.',
+    'field_must_be_valid_date': 'Enter a valid date for {field}.',
+    'field_date_end_after_start': 'End date must be after start date.',
+    'field_too_long': '{field} is too long.',
+    'field_out_of_range': '{field} is outside the allowed range.',
     // Products table: column configuration, header sorting and the
     // multi-selection bulk toolbar.
     'products_columns_button': 'Columns',
