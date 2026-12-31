@@ -89,7 +89,40 @@ on the second PC. The installer adds the Windows Firewall rules for
 8000/TCP and 8000/UDP when LAN mode is on.
 
 
-5. INFORMATION TO COLLECT FOR SUPPORT
+5. RESTORE HELPER (DISABLED BY DEFAULT)
+--------------------------------------
+The optional Restore Helper service is DISABLED by default. A fresh
+installation does not create the helper service, its service account
+permissions or its helper-specific configuration. Klick POS starts and
+works normally without it. Backup and restore actions that need the
+helper fail safely and explain that the helper is disabled; nothing is
+changed in the database.
+
+To enable the helper for a new installation, the owner must pass the
+explicit option /RESTOREHELPER=1 to the installer (for example
+KlickPOS-Setup.exe /RESTOREHELPER=1). The installer then writes
+RESTORE_HELPER_ENABLED=true and provisions the approved least-privilege
+helper service. Upgrade, repair and reinstall NEVER silently enable the
+helper: an existing nonblank RESTORE_HELPER_ENABLED value is preserved.
+
+
+6. UNINSTALL AND LICENSE PRESERVATION
+------------------------------------
+Ordinary uninstall removes only the Klick POS program files and this
+installation's own service registrations (including its helper service,
+if the helper was enabled). It PRESERVES the database, all business
+records, the whole data folder, the complete license folder (license.state,
+hmac.key, trial.state), the Lifetime activation and identity, backups
+and recovery evidence. Reinstalling over that kept data recognizes the
+existing Lifetime license and does not require reactivation.
+
+The shared PostgreSQL server and unrelated services are not removed.
+The uninstaller never deletes the database, backups or business data.
+Complete removal of the data folder, license state, backups or database
+is an explicit manual owner operation, not the default uninstall.
+
+
+7. INFORMATION TO COLLECT FOR SUPPORT
 -------------------------------------
    - C:\ProgramData\SupermarketPro\logs\backend.log
    - C:\ProgramData\SupermarketPro\logs\install_steps.log

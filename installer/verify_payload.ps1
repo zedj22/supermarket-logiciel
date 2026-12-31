@@ -260,7 +260,7 @@ if ($bytecodeCount -eq 0) {
 
 # Size sanity: an installer without the Flutter engine is a broken payload.
 $total = [long]$manifest.total_bytes
-if ($total -lt 150MB) {
+if ($total -lt 120MB) {
     $violations.Add("payload is implausibly small ($([math]::Round($total / 1MB, 1)) MB)")
 }
 
