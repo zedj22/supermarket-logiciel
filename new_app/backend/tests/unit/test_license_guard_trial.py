@@ -258,7 +258,14 @@ def test_expired_trial_allows_backup_list_and_download_only(
 
 
 def test_missing_trial_state_is_license_required(client, trial_state, trial_enforcement):
+    # A machine with no trial history at all: both the trial file and the
+    # machine-wide ledger are absent (a genuinely fresh PC).
     (trial_state / f"{STATE_NAME}.state").unlink()
+    ledger_dir = Path(settings.MACHINE_LICENSE_LEDGER_DIR)
+    if ledger_dir.is_dir():
+        for child in ledger_dir.iterdir():
+            if child.is_file():
+                child.unlink()
 
     resp = client.get("/api/v1/products")
     assert resp.status_code == 403

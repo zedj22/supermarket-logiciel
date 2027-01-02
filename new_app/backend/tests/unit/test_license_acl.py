@@ -244,25 +244,38 @@ def test_selfcheck_logs_the_license_acl_command():
     assert "backups_dir_spec" in source
 
 
-def test_rehearsal_branch_resets_the_licence_acl_after_the_health_gate():
-    """Measured 2026-12-12, non-elevated rehearsal: the health-gate backend
-    starts BEFORE ``CommitIdentity``, so ``_install_mode`` cannot prove
-    REHEARSAL from ``install.txt`` and applies the Production contract to
-    ``license\\``.  The rehearsal user then cannot write ``trial.state``.  The
-    installer must put the isolated tree back to inherited ACLs, and only in
-    the REHEARSAL branch.
+def test_rehearsal_branch_resets_the_licence_acl_before_any_backend_starts():
+    """The REHEARSAL branch owns its isolated ACLs.
+
+    Measured 2026-12-12, non-elevated rehearsal: the health-gate backend used
+    to start BEFORE ``CommitIdentity``, so ``_install_mode`` could not prove
+    REHEARSAL from ``install.txt`` and applied the Production contract to
+    ``license\\``; the rehearsal user then could not write ``trial.state``.
+    Audit correction 2026-12-29 fixed the cause instead of the symptom: the
+    REHEARSAL identity marker (``install_mode.txt`` + ``install.txt``) is now
+    persisted BEFORE the first backend process starts, and the ACL reset runs
+    at the same point (before ``run_production.py --check``, the service and
+    the health gate).  ``HardenConfigAcls`` is compiled out of REHEARSAL, and
+    the backend startup path never hardens ACLs, so no ACL change can happen
+    after this reset.  A post-gate reset is therefore not required.
     """
     source = SETUP_ISS.read_text(encoding="utf-8")
 
     assert "rehearsal-license-acl-reset" in source
     assert "rehearsal-backups-acl-reset" in source
 
-    gate = source.index("  RehearsalHealthGate(VenvPy, BackendDir);")
-    after_gate = source[gate:]
-    reset_call = after_gate.index("  RehearsalResetConfigAcls;")
-    branch_end = after_gate.index("#endif")
-    assert reset_call < branch_end, (
-        "the ACL reset must run inside the REHEARSAL branch, after the gate"
+    reset_call = source.index("  RehearsalResetConfigAcls;")
+    service_register = source.index("  RehearsalServiceRegister;")
+    health_gate = source.index("  RehearsalHealthGate(VenvPy, BackendDir);")
+    assert reset_call < service_register < health_gate, (
+        "the REHEARSAL ACL reset and identity marker must run before any "
+        "backend process (check, service, health gate) starts"
     )
-    # Production keeps its own, unconditional hardening of the same paths.
-    assert source.index("  HardenConfigAcls(VenvPy, BackendDir);") < gate
+    # The marker written by the reset is what proves REHEARSAL to the backend.
+    reset_body = source[source.index("procedure RehearsalResetConfigAcls;"):]
+    reset_body = reset_body[: reset_body.index("procedure RehearsalServiceRegister;")]
+    assert "install_mode.txt" in reset_body
+    assert "rehearsal-license-acl-reset" in reset_body
+    assert "DataRoot + '\\license\"" in reset_body
+    # Production keeps its own, separate hardening of the same paths.
+    assert source.index("  HardenConfigAcls(VenvPy, BackendDir);") < health_gate

@@ -54,7 +54,8 @@
 param(
     [string]$DataDir = (Join-Path $env:ProgramData 'SupermarketPro'),
     [string]$InstallDir = (Join-Path ${env:ProgramFiles} 'Supermarket Pro'),
-    [string]$Account = 'NT AUTHORITY\NetworkService'
+    [string]$Account = 'NT AUTHORITY\NetworkService',
+    [string]$MachineLedgerDir = (Join-Path $env:ProgramData 'KlickPOS\Licensing')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -179,6 +180,22 @@ foreach ($name in $InheritanceRepairDirs) {
     else {
         Write-Host "Re-attached inherited grants : $dir"
     }
+}
+
+# Machine-wide Free Trial ledger: fixed path outside the data root and the
+# installation tree.  Protected DACL (inheritance removed): SYSTEM and
+# Administrators Full, service account Modify, no ordinary users.  Ordinary
+# uninstall never deletes this directory, so reinstall keeps the trial
+# history.
+if ($MachineLedgerDir) {
+    if (-not (Test-Path -LiteralPath $MachineLedgerDir)) {
+        New-Item -ItemType Directory -Path $MachineLedgerDir -Force | Out-Null
+    }
+    Invoke-Icacls @($MachineLedgerDir, '/inheritance:r')
+    Invoke-Icacls @($MachineLedgerDir, '/grant', "${SID_SYSTEM}:(OI)(CI)F")
+    Invoke-Icacls @($MachineLedgerDir, '/grant', "${SID_ADMINISTRATORS}:(OI)(CI)F")
+    Invoke-Icacls @($MachineLedgerDir, '/grant', "${accountSid}:(OI)(CI)M")
+    Write-Host "Machine trial ledger : $MachineLedgerDir (protected DACL)"
 }
 
 # Installation tree: read + execute only, never write.  This one IS

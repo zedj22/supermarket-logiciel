@@ -116,10 +116,18 @@ hmac.key, trial.state), the Lifetime activation and identity, backups
 and recovery evidence. Reinstalling over that kept data recognizes the
 existing Lifetime license and does not require reactivation.
 
+The free trial is granted only ONCE per PC. A second, protected trial
+record is kept outside the data folder at
+C:\ProgramData\KlickPOS\Licensing (file trial-ledger.state). Ordinary
+uninstall, reinstall, repair, upgrade, reboot, a restored database or a
+deleted license folder cannot start a new 10-day trial. An expired trial
+stays expired after reinstall.
+
 The shared PostgreSQL server and unrelated services are not removed.
-The uninstaller never deletes the database, backups or business data.
-Complete removal of the data folder, license state, backups or database
-is an explicit manual owner operation, not the default uninstall.
+The uninstaller never deletes the database, backups, business data or
+C:\ProgramData\KlickPOS\Licensing. Complete removal of the data folder,
+machine trial history, backups or database is an explicit manual owner
+operation, not the default uninstall.
 
 
 7. INFORMATION TO COLLECT FOR SUPPORT

@@ -356,7 +356,7 @@ void main() {
       // The application-wide form validation feedback pass added the shared
       // validation sentences (summary toast, named required/selection and
       // numeric/date/format field errors) in ar/fr/en — 11 keys.
-      expect(_map('en').keys.length, 1997);
+      expect(_map('en').keys.length, 2056);
       expect(_map('ar').keys.length, _map('en').keys.length);
       expect(_map('fr').keys.length, _map('en').keys.length);
     });

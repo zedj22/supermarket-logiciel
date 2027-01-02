@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Klick POS restore helper Windows service definition (WinSW v2).
+
+  The helper exposes one local named pipe and performs exactly one
+  privileged PostgreSQL operation: CREATE DATABASE kpos_restore_<token>
+  OWNER app_user.  It runs under its own low-privilege account
+  (LocalService by default), separate from the backend service account,
+  and its configuration is ACL-protected for that account only.
+
+  Paths are rendered by render_helper_service_xml.ps1 at install time.
+-->
+<service>
+  <id>KlickPOSRestoreHelper</id>
+  <name>Klick POS Restore Helper</name>
+  <description>Least-privilege local restore helper for Klick POS. Exposes only a local named pipe and creates isolated kpos_restore_&lt;token&gt; databases owned by the application role. No business data access.</description>
+
+  <executable>C:\Program Files\Supermarket Pro\backend\.venv\Scripts\python.exe</executable>
+  <arguments>-m app.business_backup.helper_server --config "C:\ProgramData\SupermarketPro\config\restore_helper_server.json"</arguments>
+  <workingdirectory>C:\Program Files\Supermarket Pro\backend</workingdirectory>
+
+  <env name="DATA_DIR" value="C:\ProgramData\SupermarketPro"/>
+  <env name="PYTHONDONTWRITEBYTECODE" value="1"/>
+  <env name="PYTHONUTF8" value="1"/>
+
+  <startmode>Automatic</startmode>
+  <stoptimeout>15 sec</stoptimeout>
+  <stopparentprocessfirst>false</stopparentprocessfirst>
+
+  <!-- Helper failure must never take the POS down: bounded restarts. -->
+  <onfailure action="restart" delay="30 sec"/>
+  <onfailure action="restart" delay="60 sec"/>
+  <resetfailure>1 hour</resetfailure>
+
+  <logpath>C:\ProgramData\SupermarketPro\helper_logs</logpath>
+  <log mode="roll-by-size">
+    <sizeThreshold>10240</sizeThreshold>
+    <keepFiles>5</keepFiles>
+  </log>
+
+  <serviceaccount>
+    <domain>NT AUTHORITY</domain>
+    <user>LocalService</user>
+  </serviceaccount>
+</service>

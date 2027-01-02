@@ -168,9 +168,32 @@ class SettingsScreen extends ConsumerWidget {
             if (canBackup) ...[
               SizedBox(height: gap),
               const _BackupSection(),
+              SizedBox(height: gap),
+              const _CompleteBackupLink(),
             ],
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Additive entry point to the complete business backup (.kposbackup)
+/// screen. Does not change the legacy backup section above it.
+class _CompleteBackupLink extends ConsumerWidget {
+  const _CompleteBackupLink();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final loc = ref.watch(localeProvider).flutterLocale.languageCode;
+    return Card(
+      key: const Key('settings-complete-backup-card'),
+      child: ListTile(
+        leading: const Icon(Icons.inventory_2_outlined),
+        title: Text(AppStrings.t('business_backup_title', loc)),
+        subtitle: Text(AppStrings.t('business_backup_subtitle', loc)),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => context.go('/business-backup'),
       ),
     );
   }

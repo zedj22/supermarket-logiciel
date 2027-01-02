@@ -25,6 +25,15 @@ class FakeJsonAdapter implements HttpClientAdapter {
   ) async {
     requests.add(options);
     final response = await handler(options);
+    if (response.body is List<int>) {
+      return ResponseBody.fromBytes(
+        Uint8List.fromList(response.body as List<int>),
+        response.statusCode,
+        headers: <String, List<String>>{
+          Headers.contentTypeHeader: <String>['application/octet-stream'],
+        },
+      );
+    }
     return ResponseBody.fromString(
       jsonEncode(response.body),
       response.statusCode,

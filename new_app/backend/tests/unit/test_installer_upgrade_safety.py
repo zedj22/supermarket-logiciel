@@ -94,9 +94,17 @@ class TestPayloadPreservation:
         text = _setup()
         body = text[_index(text, "procedure PrepareRollbackPayload;"):]
         body = body[: body.index("procedure RestorePreviousPayload;")]
-        # both abort paths (app move, backend move) restore the start type
-        assert body.count("RaiseException") == 2
+        # Both move-abort paths (app move, backend move) restore the start
+        # type.  A third RaiseException precedes any move: the guarded
+        # RehearsalStopBackend('reinstall-prep') refusal aborts before
+        # anything is mutated, so it must NOT touch the start type (the
+        # service was never changed).
+        assert body.count("RaiseException") == 3
         assert body.count("SetServiceStartType('auto');") == 2
+        assert "RehearsalStopBackend('reinstall-prep')" in body
+        assert body.index("RehearsalStopBackend('reinstall-prep')") < body.index(
+            "SetServiceStartType('demand');"
+        )
 
     def test_previous_payload_is_reused_not_overwritten(self):
         text = _setup()
@@ -239,7 +247,10 @@ class TestServiceIdentity:
         text = _setup()
         rehearsal = text[_index(text, "#if Defined(REHEARSAL)"):]
         rehearsal = rehearsal[: rehearsal.index("#else")]
-        assert '#define ServiceName "SupermarketProBackendRehearsal"' in rehearsal
+        # The rehearsal service has its own unique name; the current script
+        # uses the HelperRehearsal name so it can never collide with the
+        # production backend or the restore-helper rehearsal service.
+        assert '#define ServiceName "SupermarketProBackendHelperRehearsal"' in rehearsal
         production = text[_index(text, "#define ModeTag \"PRODUCTION\""):]
         production = production[: production.index("#endif")]
         assert '#define ServiceName "SupermarketProBackend"' in production
@@ -305,10 +316,11 @@ class TestServiceIdentity:
         # a supervised process must not outlive the setup (it holds
         # <app>\backend open and the next upgrade's move fails)
         assert "if not ServiceBelongsToThisInstall then" in ok
-        assert "RehearsalStopBackend;" in ok
+        # the guarded stop takes a Context argument (rehearsal_process_guard.iss)
+        assert "RehearsalStopBackend('reinstall-cleanup')" in ok
         # the failure path still demotes and stops
         assert "SetServiceStartType('demand');" in gate
-        assert "RehearsalStopBackend;" in gate
+        assert "RehearsalStopBackend('health-failure')" in gate
 
     def test_rehearsal_runs_the_same_health_gate(self):
         text = _setup()
@@ -320,7 +332,8 @@ class TestServiceIdentity:
         assert "--phase post-service" in gate
         # a failed gate stops the backend and leaves it on demand start
         assert "SetServiceStartType('demand');" in gate
-        assert "RehearsalStopBackend;" in gate
+        assert "RehearsalStopBackend('health-failure')" in gate
+
 
     def test_health_fail_hook_is_rehearsal_only(self):
         text = _setup()

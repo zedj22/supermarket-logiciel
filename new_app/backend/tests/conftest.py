@@ -46,6 +46,12 @@ os.environ.setdefault(
     "LICENSE_STATE_DIR", os.path.join(_LICENSE_STATE_TMP, "data", "license")
 )
 
+# Machine-wide trial ledger: tests must NEVER touch the real
+# C:\ProgramData\KlickPOS\Licensing directory of the developer machine.
+os.environ.setdefault(
+    "MACHINE_LICENSE_LEDGER_DIR", os.path.join(_LICENSE_STATE_TMP, "machine-licensing")
+)
+
 # SQLite for unit tests (default)
 os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
 
@@ -55,6 +61,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.core.config import settings
 from app.db.base import Base
 from app.db.session import get_db
 from app.main import app
@@ -105,6 +112,14 @@ PG_IS_AVAILABLE = _pg_available()
 
 
 # Phase 17 17.7 - reset process-global limiter/pairing state around every test
+
+@pytest.fixture(autouse=True)
+def _isolated_machine_ledger(tmp_path, monkeypatch):
+    """Give every test its own throwaway machine trial ledger directory."""
+    monkeypatch.setattr(
+        settings, "MACHINE_LICENSE_LEDGER_DIR", str(tmp_path / "machine-licensing")
+    )
+
 
 @pytest.fixture(autouse=True)
 def _reset_process_state():

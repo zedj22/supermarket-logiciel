@@ -8,6 +8,26 @@ PostgreSQL** (§4.2) — and holds exactly the four fields of §4.2 / §5 T1::
 
     {"install_id", "first_launch_at", "last_seen_at", "max_seen_at"}
 
+Durable trial history (reinstall protection)
+--------------------------------------------
+Deleting ``trial.state`` (old uninstallers, a cleaned data folder, a user
+deleting the folder) used to let the next backend start create a brand-new
+trial forever.  When the manager is built through :meth:`from_settings`
+(the application path) it also keeps a **machine-wide ledger**
+(`app.licensing.machine_ledger.MachineTrialLedger`) outside the data root
+and outside the installation tree, protected by DPAPI + HMAC + ACLs and
+bound to the Windows ``MachineGuid``.  Rules with a ledger present:
+
+* ``trial.state`` missing but ledger present → the original trial is
+  restored (same ``install_id``, same ``first_launch_at``); an expired
+  trial stays expired.  Never a new trial.
+* ledger missing but ``trial.state`` present → the existing trial is
+  adopted into the ledger (upgrade path from the previous build).
+* the earliest ``first_launch_at`` and the highest ``max_seen_at`` always
+  win, so neither file can be used to extend or restart a trial.
+* a corrupt/unreadable ledger or trial state fails closed; a replaced or
+  missing ``hmac.key`` never silently creates a fresh trial.
+
 Lifecycle (§5):
 
 * **Start (D5/T1)** — the first backend start that finds no state file
@@ -41,12 +61,12 @@ without sleeping (§13.3).  Timestamps are stored at second precision in UTC
 Honest limitations (§4.4 / §9)
 ------------------------------
 This is an offline trial: no server, no internet, no trusted timestamp.  A
-local Windows administrator can delete ``trial.state`` (allowed by policy
-R3 — that is what reinstalling means), edit and re-seal files with DPAPI,
-or patch the backend.  DPAPI + HMAC + the monotonic ``max_seen_at`` guard
-raise the cost above casual editing; they do **not** make the trial
-tamper-proof, and no claim is made to the contrary.  A clock that is
-*ahead* of reality shortens the trial (fail-closed) and is recorded
+local Windows administrator can delete the state files (allowed by policy —
+that is the accepted boundary), edit and re-seal files with DPAPI, or patch
+the backend.  DPAPI + HMAC + the monotonic ``max_seen_at`` guard + the
+machine-wide ledger raise the cost above casual editing; they do **not**
+make the trial tamper-proof, and no claim is made to the contrary.  A clock
+that is *ahead* of reality shortens the trial (fail-closed) and is recorded
 permanently — an unverifiable timestamp never extends a trial.
 """
 
@@ -59,6 +79,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from app.core.config import settings
+from app.licensing.machine_ledger import MachineTrialLedger, ledger_record
 from app.licensing.state_store import StateFileCorruptedError, StateStore
 
 __all__ = [
@@ -105,6 +126,17 @@ def _parse_stamp(value: object, field: str) -> datetime:
     if parsed.tzinfo is None:
         raise StateFileCorruptedError(f"{STATE_NAME}: {field} is timezone-naive")
     return parsed.astimezone(UTC)
+
+
+@dataclass(frozen=True, slots=True)
+class _LedgerView:
+    """Internal: validated machine ledger record."""
+
+    install_id: str
+    first_launch_at: datetime
+    last_seen_at: datetime
+    max_seen_at: datetime
+    trial_days: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,6 +190,9 @@ class TrialManager:
         with the platform default protection.
     clock:
         Injectable "now" (defaults to the real UTC clock).
+    ledger:
+        Machine-wide trial history.  `from_settings()` attaches it; direct
+        construction keeps the plain single-file behaviour (tests).
 
     Every method can raise the L0 :class:`StateStoreError` family; callers
     must treat those as *fail-closed*, never as an active trial.
@@ -170,6 +205,7 @@ class TrialManager:
         trial_days: int | None = None,
         store: StateStore | None = None,
         clock: Clock | None = None,
+        ledger: MachineTrialLedger | None = None,
     ) -> None:
         if store is None:
             root = Path(state_dir if state_dir is not None else settings.LICENSE_STATE_DIR)
@@ -183,14 +219,16 @@ class TrialManager:
             raise ValueError("TRIAL_DAYS must be at least 1 day")
         self.trial_days = int(trial_days)
         self._clock: Clock = clock or _utc_now
+        self._ledger = ledger
 
     @classmethod
     def from_settings(cls, *, clock: Clock | None = None) -> TrialManager:
-        """Manager bound to the configured state dir and trial length."""
+        """Manager bound to the configured state dir, trial length and ledger."""
         return cls(
             state_dir=settings.LICENSE_STATE_DIR,
             trial_days=settings.TRIAL_DAYS,
             clock=clock,
+            ledger=MachineTrialLedger.from_settings(),
         )
 
     # ------------------------------------------------------------------
@@ -205,9 +243,53 @@ class TrialManager:
     def state_dir(self) -> Path:
         return self._store.root
 
+    @property
+    def ledger(self) -> MachineTrialLedger | None:
+        return self._ledger
+
     def now(self) -> datetime:
         """Current wall clock, normalised to second-precision UTC."""
         return _as_utc(self._clock()).replace(microsecond=0)
+
+    # ------------------------------------------------------------------
+    # ledger helpers
+    # ------------------------------------------------------------------
+    def _read_ledger(self) -> _LedgerView | None:
+        """Validated machine ledger record, ``None`` if no ledger / no record."""
+        if self._ledger is None:
+            return None
+        record = self._ledger.load()
+        if record is None:
+            return None
+        return _LedgerView(
+            install_id=record["install_id"],
+            first_launch_at=_parse_stamp(record["first_launch_at"], "first_launch_at"),
+            last_seen_at=_parse_stamp(record["last_seen_at"], "last_seen_at"),
+            max_seen_at=_parse_stamp(record["max_seen_at"], "max_seen_at"),
+            trial_days=int(record["trial_days"]),
+        )
+
+    def _write_ledger(
+        self,
+        *,
+        install_id: str,
+        first_launch_at: datetime,
+        last_seen_at: datetime,
+        max_seen_at: datetime,
+        trial_days: int,
+    ) -> None:
+        if self._ledger is None:
+            return
+        self._ledger.save(
+            ledger_record(
+                install_id=install_id,
+                first_launch_at=first_launch_at,
+                last_seen_at=last_seen_at,
+                max_seen_at=max_seen_at,
+                trial_days=trial_days,
+                machine_id=self._ledger.machine_id,
+            )
+        )
 
     # ------------------------------------------------------------------
     # lifecycle (§5)
@@ -220,6 +302,10 @@ class TrialManager:
         """
         payload = self._store.read(STATE_NAME)
         if payload is None:
+            # Missing trial.state is "no usable trial" for requests (fail
+            # closed at the guard).  A reinstall is restored from the
+            # machine ledger by `ensure_started` at the next backend start,
+            # so this never becomes a fresh trial.
             return None
         return self._observe(payload)
 
@@ -227,10 +313,16 @@ class TrialManager:
         """Start the trial once, on the first backend start (D5/T1).
 
         Idempotent: an existing trial is never re-created, shortened or
-        shifted, whatever the clock says now.
+        shifted, whatever the clock says now.  With a machine ledger the
+        trial of this PC is restored from the ledger when ``trial.state``
+        is missing, and a fresh trial is created only when neither file
+        exists.
         """
         payload = self._store.read(STATE_NAME)
         if payload is None:
+            ledger = self._read_ledger()
+            if ledger is not None:
+                return self._restore_from_ledger(ledger)
             return self._create()
         return self._observe(payload)
 
@@ -240,16 +332,27 @@ class TrialManager:
     def _create(self) -> TrialStatus:
         wall = self.now()
         stamp = _stamp(wall)
+        install_id = str(uuid.uuid4())
         payload = {
-            "install_id": str(uuid.uuid4()),
+            "install_id": install_id,
             "first_launch_at": stamp,
             "last_seen_at": stamp,
             "max_seen_at": stamp,
         }
+        # Ledger first: if the trial.state write then fails, the next start
+        # restores this exact trial from the ledger instead of creating a
+        # new one.
+        self._write_ledger(
+            install_id=install_id,
+            first_launch_at=wall,
+            last_seen_at=wall,
+            max_seen_at=wall,
+            trial_days=self.trial_days,
+        )
         self._store.write(STATE_NAME, payload)
         expires_at = wall + timedelta(days=self.trial_days)
         return TrialStatus(
-            install_id=payload["install_id"],
+            install_id=install_id,
             first_launch_at=wall,
             expires_at=expires_at,
             observed_at=wall,
@@ -258,38 +361,151 @@ class TrialManager:
             trial_days=self.trial_days,
         )
 
-    def _observe(self, payload: object) -> TrialStatus:
-        install_id, first, last_seen, max_seen = self._validate(payload)
-
+    def _restore_from_ledger(self, ledger: _LedgerView) -> TrialStatus:
+        """Rebuild ``trial.state`` from the machine ledger (never a new trial)."""
         wall = self.now()
-        # §5 T4: the clock can never move time backwards for licensing.
-        rollback_detected = wall < last_seen
-        observed_at = max(wall, max_seen)
+        rollback_detected = wall < ledger.last_seen_at
+        observed_at = max(wall, ledger.max_seen_at)
+        last_seen = wall if observed_at > ledger.max_seen_at else ledger.last_seen_at
 
-        if observed_at > max_seen:
-            # The monotonic mark advanced → persist it. Timestamps are
-            # second-precision, so this is at most one atomic write/second
-            # and never happens while the clock is rolled back.
-            self._store.write(
-                STATE_NAME,
-                {
-                    "install_id": install_id,
-                    "first_launch_at": _stamp(first),
-                    "last_seen_at": _stamp(wall),
-                    "max_seen_at": _stamp(observed_at),
-                },
+        payload = {
+            "install_id": ledger.install_id,
+            "first_launch_at": _stamp(ledger.first_launch_at),
+            "last_seen_at": _stamp(last_seen),
+            "max_seen_at": _stamp(observed_at),
+        }
+        self._store.write(STATE_NAME, payload)
+        if (
+            last_seen != ledger.last_seen_at
+            or observed_at != ledger.max_seen_at
+        ):
+            self._write_ledger(
+                install_id=ledger.install_id,
+                first_launch_at=ledger.first_launch_at,
+                last_seen_at=last_seen,
+                max_seen_at=observed_at,
+                trial_days=ledger.trial_days,
             )
-            last_seen = wall
-            max_seen = observed_at
-
         return TrialStatus(
-            install_id=install_id,
-            first_launch_at=first,
-            expires_at=first + timedelta(days=self.trial_days),
+            install_id=ledger.install_id,
+            first_launch_at=ledger.first_launch_at,
+            expires_at=ledger.first_launch_at + timedelta(days=ledger.trial_days),
             observed_at=observed_at,
             last_seen_at=last_seen,
-            max_seen_at=max_seen,
-            trial_days=self.trial_days,
+            max_seen_at=observed_at,
+            trial_days=ledger.trial_days,
+            rollback_detected=rollback_detected,
+        )
+
+    def _observe(self, payload: object) -> TrialStatus:
+        install_id, first, last_seen, max_seen = self._validate(payload)
+        ledger = self._read_ledger()
+
+        wall = self.now()
+
+        if ledger is None:
+            # Plain single-file behaviour (no ledger configured or not yet
+            # adopted).
+            rollback_detected = wall < last_seen
+            observed_at = max(wall, max_seen)
+
+            if observed_at > max_seen:
+                self._store.write(
+                    STATE_NAME,
+                    {
+                        "install_id": install_id,
+                        "first_launch_at": _stamp(first),
+                        "last_seen_at": _stamp(wall),
+                        "max_seen_at": _stamp(observed_at),
+                    },
+                )
+                last_seen = wall
+                max_seen = observed_at
+
+            if self._ledger is not None:
+                # Upgrade path: adopt the existing installation into the
+                # machine ledger with its original dates.
+                self._write_ledger(
+                    install_id=install_id,
+                    first_launch_at=first,
+                    last_seen_at=last_seen,
+                    max_seen_at=max_seen,
+                    trial_days=self.trial_days,
+                )
+
+            return TrialStatus(
+                install_id=install_id,
+                first_launch_at=first,
+                expires_at=first + timedelta(days=self.trial_days),
+                observed_at=observed_at,
+                last_seen_at=last_seen,
+                max_seen_at=max_seen,
+                trial_days=self.trial_days,
+                rollback_detected=rollback_detected,
+            )
+
+        # Both records exist: the earliest first_launch and highest
+        # max_seen always win (never extend, never restart).
+        if ledger.first_launch_at <= first:
+            eff_id = ledger.install_id
+            eff_first = ledger.first_launch_at
+            eff_days = ledger.trial_days
+        else:
+            eff_id = install_id
+            eff_first = first
+            eff_days = self.trial_days
+
+        effective_last = max(last_seen, ledger.last_seen_at)
+        effective_max = max(max_seen, ledger.max_seen_at)
+        rollback_detected = wall < effective_last
+        observed_at = max(wall, effective_max)
+        new_last = wall if observed_at > effective_max else effective_last
+
+        desired_trial = {
+            "install_id": eff_id,
+            "first_launch_at": _stamp(eff_first),
+            "last_seen_at": _stamp(max(last_seen, new_last)),
+            "max_seen_at": _stamp(observed_at),
+        }
+        current_trial = {
+            "install_id": install_id,
+            "first_launch_at": _stamp(first),
+            "last_seen_at": _stamp(last_seen),
+            "max_seen_at": _stamp(max_seen),
+        }
+        if desired_trial != current_trial:
+            self._store.write(STATE_NAME, desired_trial)
+
+        desired_ledger = {
+            "install_id": eff_id,
+            "first_launch_at": eff_first,
+            "last_seen_at": max(ledger.last_seen_at, new_last),
+            "max_seen_at": observed_at,
+            "trial_days": eff_days,
+        }
+        if (
+            desired_ledger["install_id"] != ledger.install_id
+            or desired_ledger["first_launch_at"] != ledger.first_launch_at
+            or desired_ledger["last_seen_at"] != ledger.last_seen_at
+            or desired_ledger["max_seen_at"] != ledger.max_seen_at
+            or desired_ledger["trial_days"] != ledger.trial_days
+        ):
+            self._write_ledger(
+                install_id=eff_id,
+                first_launch_at=eff_first,
+                last_seen_at=desired_ledger["last_seen_at"],
+                max_seen_at=observed_at,
+                trial_days=eff_days,
+            )
+
+        return TrialStatus(
+            install_id=eff_id,
+            first_launch_at=eff_first,
+            expires_at=eff_first + timedelta(days=eff_days),
+            observed_at=observed_at,
+            last_seen_at=max(last_seen, new_last),
+            max_seen_at=observed_at,
+            trial_days=eff_days,
             rollback_detected=rollback_detected,
         )
 

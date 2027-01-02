@@ -41,6 +41,8 @@ and once it expires the same server-side check blocks them too.
 
 from __future__ import annotations
 
+import re
+
 from fastapi import Request
 
 from app.core.config import settings
@@ -59,7 +61,13 @@ from app.licensing.errors import (
 )
 from app.licensing.trial import TrialStatus
 
-__all__ = ["ALLOW_PATHS", "is_allowlisted", "license_guard"]
+__all__ = [
+    "ALLOW_PATHS",
+    "DATA_PROTECTION_PREFIX",
+    "is_allowlisted",
+    "is_data_protection_route",
+    "license_guard",
+]
 
 #: The surface that must stay reachable before any license state exists.
 #: Mirrors the device-guard allowlist plus `/license` — an unlicensed
@@ -78,6 +86,32 @@ def is_allowlisted(path: str) -> bool:
     for prefix in ALLOW_PATHS:
         if path == prefix or path.startswith(prefix + "/"):
             return True
+    return False
+
+
+#: Narrow data-protection allowlist for the complete business backup
+#: subsystem only.  These routes stay reachable (after the normal
+#: authentication + ``backup_restore`` admin permission checks) when the
+#: trial is expired or no activation exists, because exporting and
+#: restoring the shop's own data is data protection, not licensed POS
+#: operation.  No ordinary business route is in this list.
+DATA_PROTECTION_PREFIX = "/api/v1/business-backups"
+_DATA_PROTECTION_DOWNLOAD_RE = re.compile(
+    rf"{re.escape(DATA_PROTECTION_PREFIX)}/[1-9][0-9]*/download"
+)
+
+
+def is_data_protection_route(method: str, path: str) -> bool:
+    """True only for the exact documented business-backup routes."""
+    verb = method.upper()
+    if path == DATA_PROTECTION_PREFIX:
+        return verb in ("GET", "POST")
+    if path == DATA_PROTECTION_PREFIX + "/inspect":
+        return verb == "POST"
+    if path == DATA_PROTECTION_PREFIX + "/restore":
+        return verb == "POST"
+    if verb == "GET" and _DATA_PROTECTION_DOWNLOAD_RE.fullmatch(path):
+        return True
     return False
 
 
@@ -161,6 +195,11 @@ async def license_guard(request: Request) -> None:
         # Phase L0/L1 default: untouched request, no state read, no error.
         return
     if is_allowlisted(request.url.path):
+        return
+    if is_data_protection_route(request.method, request.url.path):
+        # Complete business backup/restore is data protection: allowed
+        # regardless of trial/license state, still behind normal auth and
+        # the admin ``backup_restore`` permission on every route.
         return
     if enforcement == "trial":
         _enforce_trial(request)

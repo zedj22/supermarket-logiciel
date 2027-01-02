@@ -883,7 +883,8 @@ Invoke-Step -Name 'M5-uninstall' -Tag 'REAL EXECUTED' -Body {
     # Program files gone (incl. runtime-created install.txt/.venv).
     Assert-Ev (-not (Test-Path -LiteralPath $appRoot)) 'install tree removed'
 
-    # Data root preserved (M5 default), except licence state (M4/T8).
+    # Data root preserved (M5 default), including the complete licence
+    # state: uninstall must never reset the trial (one trial per PC).
     $seqFile = Join-Path $dataRoot 'install_seq.txt'
     Assert-Ev (Test-Path -LiteralPath $seqFile) 'install_seq.txt preserved'
     Assert-Ev ([IO.File]::ReadAllText($seqFile).Trim() -eq '1') 'install_seq.txt still 1'
@@ -892,7 +893,8 @@ Invoke-Step -Name 'M5-uninstall' -Tag 'REAL EXECUTED' -Body {
     $bak = @(Get-ChildItem -LiteralPath $backupDir -File -ErrorAction SilentlyContinue)
     Assert-Ev ($bak.Count -ge 1) 'backups preserved'
     Write-Ev ('  preserved backups: ' + (($bak | ForEach-Object { $_.Name + '(' + $_.Length + ')' }) -join ', '))
-    Assert-Ev (-not (Test-Path -LiteralPath (Join-Path $dataRoot 'license'))) 'licence state removed on uninstall (fresh trial on reinstall)'
+    Assert-Ev (Test-Path -LiteralPath (Join-Path $dataRoot 'license\trial.state')) 'trial state preserved on uninstall (no fresh trial on reinstall)'
+    Assert-Ev (Test-Path -LiteralPath (Join-Path $dataRoot 'license\hmac.key')) 'licence HMAC key preserved on uninstall'
 
     # Database preserved.
     Assert-Ev ((Get-DbCount 'supermarket_pro') -eq 1) 'database supermarket_pro still exists after uninstall'

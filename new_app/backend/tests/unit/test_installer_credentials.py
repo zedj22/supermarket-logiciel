@@ -180,9 +180,14 @@ class TestStoredCredentials:
 
 
 class TestUninstallReinstall:
-    def test_uninstall_deletes_only_the_licence_state(self):
+    def test_uninstall_preserves_the_licence_state_and_machine_ledger(self):
         body = _function_body(_iss(), "procedure CurUninstallStepChanged")
-        assert "\\license" in body
+        # One trial per PC: ordinary uninstall never deletes the complete
+        # data root, the license folder or the machine-wide trial ledger.
+        assert "machine-wide trial ledger preserved" in body
+        assert "license, database, backups and business data preserved" in body
+        assert "DelTree(" not in body
+        assert "DeleteFile(" not in body
         # The credentials and the data root survive (M5).
         for kept in ("pg_admin.env", "database.env", "secrets.env"):
             assert kept not in body

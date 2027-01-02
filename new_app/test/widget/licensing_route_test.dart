@@ -115,7 +115,7 @@ void main() {
             'roles': [
               {'name': 'admin'},
             ],
-            'permissions': ['user_manage'],
+            'permissions': ['user_manage', 'backup_restore'],
           },
         },
         statusCode: 200,
@@ -371,6 +371,29 @@ void main() {
       expect(find.byType(DashboardScreen), findsNothing);
       expect(find.byKey(const Key('license-logout-button')), findsOneWidget);
       expect(find.byKey(const Key('license-back-button')), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('expired trial keeps complete backup reachable for an admin',
+        (tester) async {
+      await pumpApp(tester);
+      await loginAsAdmin(tester);
+
+      await setLicense(tester, _expiredLicense());
+      expect(location(), '/licensing');
+      final backupAction =
+          find.byKey(const Key('license-business-backup-button'));
+      expect(backupAction, findsOneWidget);
+
+      await tester.tap(backupAction);
+      await tester.pumpAndSettle();
+
+      expect(location(), '/business-backup');
+      expect(find.byKey(const Key('business-backup-screen')), findsOneWidget);
+      // Ordinary destinations stay parked.
+      container.read(routerProvider).go('/products');
+      await tester.pumpAndSettle();
+      expect(location(), '/licensing');
       await tester.pumpWidget(const SizedBox());
     });
 

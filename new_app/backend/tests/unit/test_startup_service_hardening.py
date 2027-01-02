@@ -435,11 +435,17 @@ def test_grant_script_only_recurses_where_it_is_measured_safe():
         "the ordinary-user ACEs"
     )
 
-    # Re-attach inheritance, and only that: no executed line may strip it.
+    # Re-attach inheritance, and only that: no executed line may strip it
+    # from the data root.  The one exception is the dedicated machine-wide
+    # trial ledger directory (ProgramData\KlickPOS\Licensing), which must
+    # carry its own protected DACL (SYSTEM/Administrators/service account)
+    # and is never inside the data root's inherited tree.
     assert "icacls $dir /T /C /Q /inheritance:e" in source
+    assert "Invoke-Icacls @($MachineLedgerDir, '/inheritance:r')" in source
     for line in source.splitlines():
         if line.strip().startswith(("&", "Invoke-")):
-            assert "/inheritance:r" not in line, line
+            if "/inheritance:r" in line:
+                assert "$MachineLedgerDir" in line, line
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="PowerShell is Windows-only")

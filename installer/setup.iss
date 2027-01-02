@@ -40,6 +40,9 @@
   #define AppIdGuid "{{7C4E9B2A-5D1F-4A63-9E88-2B6D1F7A4C21}"
   #define HttpPort "18000"
   #define PgPort "15432"
+  ; Isolated PostgreSQL service used only by the Rehearsal environment.
+  ; The Rehearsal backend depends on it when that service exists.
+  #define RehearsalPgServiceName "KlickPOSRehearsalPostgres"
   ; Optional build-time test variant: install the REHEARSAL build into the
   ; older R5Isolation rehearsal tree (used only for the actual 1.0.5 package
   ; upgrade test). Production builds ignore this define completely.
@@ -87,9 +90,12 @@ AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 DefaultDirName={#InstallDir}
-#if Defined(REHEARSAL_ISO_ROOT)
-  ; Test-only R5Isolation tree: never inherit the InstallLocation of the
-  ; normal Rehearsal install from the registry (would mix two trees).
+#if Defined(REHEARSAL)
+  ; Rehearsal trees must never inherit an InstallLocation from the registry:
+  ; another Rehearsal tree (R5Isolation test package, or an earlier tree)
+  ; shares the Rehearsal AppId and would redirect this install into the wrong
+  ; tree (observed 2027-01-01: D:\R5HelperRehearsal build went to
+  ; D:\R5Isolation\app).  Always use the compiled isolated DefaultDirName.
   UsePreviousAppDir=no
 #endif
 DefaultGroupName={#MyAppName}
@@ -848,6 +854,12 @@ procedure CreateDataDirs;
 begin
   ForceDirectories(DataRoot + '\config');
   ForceDirectories(DataRoot + '\license');
+#if Defined(PRODUCTION)
+  { Machine-wide Free Trial ledger: fixed path outside the data root and
+    outside the installation tree, so ordinary uninstall, reinstall,
+    repair and upgrade can never reset the 10-day trial. }
+  ForceDirectories(ExpandConstant('{commonappdata}\KlickPOS\Licensing'));
+#endif
   ForceDirectories(DataRoot + '\data');
   ForceDirectories(DataRoot + '\backups');
   ForceDirectories(DataRoot + '\logs');
@@ -910,6 +922,14 @@ begin
     'LICENSE_ENFORCEMENT=on' + #13#10 +
     'TRIAL_DAYS=10' + #13#10 +
     'LICENSE_STATE_DIR=' + #13#10 +
+    { Machine-wide trial history (one trial per PC, preserved by
+      uninstall).  REHEARSAL pins it inside the isolated rehearsal root so
+      no rehearsal install can ever read or write the live machine ledger. }
+#if Defined(REHEARSAL)
+    'MACHINE_LICENSE_LEDGER_DIR=' + DataRoot + '\machine-licensing' + #13#10 +
+#else
+    'MACHINE_LICENSE_LEDGER_DIR=' + #13#10 +
+#endif
     'LICENSE_VERIFICATION_KEYS_FILE=' + #13#10 +
     'LOG_DIR=' + #13#10 +
     'LOG_FILE_ENABLED=' + #13#10 +
@@ -965,6 +985,18 @@ begin
         ': ' + ErrorMsg);
     if Changed and (StatusText <> '') then
       LogStep(StatusText);
+#if Defined(REHEARSAL)
+    { REHEARSAL only: an older isolated .env has no MACHINE_LICENSE_LEDGER_DIR
+      and would fall back to the live ProgramData ledger.  Pin it inside the
+      rehearsal root (existing nonblank values are preserved).  Production
+      keeps the OS default ProgramData path untouched. }
+    if not UpdateEnvFileSetting(EnvFile, 'MACHINE_LICENSE_LEDGER_DIR',
+        DataRoot + '\machine-licensing', Changed, StatusText, ErrorMsg) then
+      RaiseException('failed to pin MACHINE_LICENSE_LEDGER_DIR in ' + EnvFile +
+        ': ' + ErrorMsg);
+    if Changed and (StatusText <> '') then
+      LogStep(StatusText);
+#endif
     LogStep('.env preserved: ' + EnvFile);
     exit;
   end;
@@ -2154,14 +2186,32 @@ begin
   LogStep('REHEARSAL: licence ACLs reset to inherited (exit ' + IntToStr(Rc) + ')');
 end;
 
+function RehearsalPgServiceExists: Boolean;
+var
+  Rc: Integer;
+begin
+  Result := False;
+  if Exec(ExpandConstant('{cmd}'),
+      '/C sc query "{#RehearsalPgServiceName}" >NUL 2>NUL', '', SW_HIDE,
+      ewWaitUntilTerminated, Rc) then
+    Result := (Rc = 0);
+end;
+
 procedure RehearsalServiceRegister;
 var
   Rc: Integer;
+  PgArg: string;
 begin
   if not IsElevatedSession then begin
     LogStep('REHEARSAL: not elevated; the service could not be registered. ' +
       'The health gate runs against a supervised backend process instead.');
     exit;
+  end;
+  PgArg := '';
+  if RehearsalPgServiceExists then begin
+    PgArg := ' -PgService "' + '{#RehearsalPgServiceName}' + '"';
+    LogStep('REHEARSAL: isolated PostgreSQL service dependency: ' +
+      '{#RehearsalPgServiceName}');
   end;
   Rc := RunExe('rehearsal-xml', 'powershell.exe',
     '-NoProfile -ExecutionPolicy Bypass -File "' +
@@ -2169,7 +2219,7 @@ begin
     AppRoot + '\SupermarketProBackend.xml" -InstallDir "' + AppRoot +
     '" -DataDir "' + DataRoot + '" -ServiceAccount ' +
     '{#ServiceAccountForInstall} -ServiceName "{#ServiceName}"' +
-    ' -ServiceDisplayName "Klick POS Backend (REHEARSAL)"', AppRoot);
+    ' -ServiceDisplayName "Klick POS Backend (REHEARSAL)"' + PgArg, AppRoot);
   if Rc <> 0 then begin
     SelfCheckFailed := True;
     SelfCheckReason := 'the rehearsal service XML could not be rendered ' +
@@ -2601,12 +2651,17 @@ begin
 
   { Owner policy B: ordinary uninstall preserves the complete data root:
     the Production database, all business records, license.state, hmac.key,
-    trial.state, activation identity, backups and recovery evidence.  Only
-    program files and this installation's own service registrations are
-    removed.  A complete removal is an explicit manual owner operation and
-    is never performed by the ordinary uninstaller. }
+    trial.state, activation identity, backups and recovery evidence.  The
+    machine-wide trial ledger (commonappdata\KlickPOS\Licensing) is
+    outside the data root and is never touched either, so a reinstall
+    cannot start a second 10-day trial.  Only program files and this
+    installation's own service registrations are removed.  A complete
+    removal is an explicit manual owner operation and is never performed
+    by the ordinary uninstaller. }
   Log('license, database, backups and business data preserved by policy: ' +
     DataRoot);
+  Log('machine-wide trial ledger preserved by policy: ' +
+    ExpandConstant('{commonappdata}\KlickPOS\Licensing'));
 
   { Remove the restore helper service only when it was provisioned from
     this install tree (its wrapper exists there).  Helper config, role and

@@ -256,7 +256,10 @@ def test_empty_payload_is_provisional_never_a_due_amount(client, admin_headers):
 
 
 def test_hawl_start_after_zakat_date_is_rejected(client, admin_headers):
-    payload = dict(COMPLETE_PAYLOAD, hawl_start_date="2027-01-01")
+    payload = dict(
+        COMPLETE_PAYLOAD,
+        hawl_start_date=(TODAY + timedelta(days=1)).isoformat(),
+    )
     resp = client.post("/api/v1/zakat/calculate", json=payload, headers=admin_headers)
     assert resp.status_code == 422, resp.text
     assert resp.json()["error"]["code"] == "VALIDATION_ERROR"

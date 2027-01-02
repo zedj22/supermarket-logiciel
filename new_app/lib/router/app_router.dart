@@ -43,6 +43,7 @@ import '../features/facturation/facturation_screen.dart';
 import '../features/invoice_clients/invoice_clients_screen.dart';
 import '../features/data_transfer/data_transfer_screen.dart';
 import '../features/backup_restore/backup_restore_screen.dart';
+import '../features/business_backup/business_backup_screen.dart';
 import '../features/hardware/connected_devices_screen.dart';
 import '../features/devices/device_identity.dart';
 import '../features/devices/connection_provider.dart';
@@ -143,7 +144,11 @@ final routerProvider = Provider<GoRouter>((ref) {
           path != '/licensing' &&
           path != '/splash' &&
           path != '/setup' &&
-          path != '/setup-network') {
+          path != '/setup-network' &&
+          // Data protection stays reachable for an authorized local admin
+          // while the trial is expired; the screen and API still require
+          // authentication + backup_restore, and licensing rules are unchanged.
+          path != '/business-backup') {
         return '/licensing';
       }
 
@@ -312,6 +317,11 @@ final routerProvider = Provider<GoRouter>((ref) {
             path: '/backup-restore',
             name: 'backup-restore',
             builder: (context, state) => const BackupRestoreScreen(),
+          ),
+          GoRoute(
+            path: '/business-backup',
+            name: 'business-backup',
+            builder: (context, state) => const BusinessBackupScreen(),
           ),
           GoRoute(
             path: '/connected-devices',

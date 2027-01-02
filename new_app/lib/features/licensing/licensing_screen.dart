@@ -5,6 +5,8 @@ import 'package:go_router/go_router.dart';
 import '../../core/strings.dart';
 import '../../l10n/locale_provider.dart';
 import '../auth/auth_provider.dart';
+import '../auth/permission_helpers.dart';
+import '../settings/backup_provider.dart';
 import 'activation_panel.dart';
 import 'license_info.dart';
 import 'license_providers.dart';
@@ -32,6 +34,7 @@ class LicensingScreen extends ConsumerWidget {
     final expired = license.effectiveStatusAt(DateTime.now()) ==
         LicenseStatus.expired;
     final authenticated = auth.status == AuthStatus.authenticated;
+    final canBackup = ref.watch(hasPermissionProvider(backupRestoreScope));
 
     return Scaffold(
       appBar: AppBar(
@@ -87,13 +90,26 @@ class LicensingScreen extends ConsumerWidget {
                         ),
                       ),
                     )
-                  else if (authenticated)
+                  else if (authenticated) ...[
+                    // Data protection stays available for an authorized
+                    // local admin while the trial is expired. Navigation
+                    // only: the screen and API enforce backup_restore.
+                    if (canBackup)
+                      TextButton.icon(
+                        key: const Key('license-business-backup-button'),
+                        onPressed: () => context.go('/business-backup'),
+                        icon: const Icon(Icons.inventory_2_outlined),
+                        label: Text(
+                          AppStrings.t('business_backup_title', loc),
+                        ),
+                      ),
                     TextButton(
                       key: const Key('license-logout-button'),
                       onPressed: () =>
                           ref.read(authProvider.notifier).logout(),
                       child: Text(AppStrings.t('logout', loc)),
                     ),
+                  ],
                 ],
               ),
             ),

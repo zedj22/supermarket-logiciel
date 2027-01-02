@@ -11,6 +11,7 @@ resolves every configuration file through a deterministic absolute path
 from __future__ import annotations
 
 import os
+import sys
 import warnings
 from pathlib import Path
 from typing import Literal
@@ -108,7 +109,7 @@ class Settings(BaseSettings):
     # Application
     APP_ENV: Literal["development", "testing", "production"] = "development"
     APP_SECRET_KEY: str = "change-me-in-production"
-    VERSION: str = "1.0.3"
+    VERSION: str = "1.0.6"
 
     # Database
     DATABASE_URL: str
@@ -259,6 +260,14 @@ class Settings(BaseSettings):
     PG_DUMP_PATH: str = ""
     PSQL_PATH: str = ""
 
+    # Least-privilege local restore helper (named pipe).  Disabled by
+    # default: without it an application role that lacks CREATEDB keeps
+    # the existing RESTORE_PRIVILEGE_REQUIRED behaviour.  When enabled,
+    # the configuration/key files are protected by ACLs and a failure to
+    # reach or verify the helper fails the restore before any change.
+    RESTORE_HELPER_ENABLED: bool = False
+    RESTORE_HELPER_CLIENT_CONFIG: str = ""
+
     # ── R3 — PostgreSQL discovery / provisioning ─────────────────────
     #
     # Discovery (app/core/postgres_discovery.py) is strictly READ-ONLY and
@@ -319,6 +328,14 @@ class Settings(BaseSettings):
     TRIAL_DAYS: int = 10
     LICENSE_VERIFICATION_KEYS_FILE: str = ""
 
+    # MACHINE_LICENSE_LEDGER_DIR is the machine-wide Free Trial history:
+    # one trial per PC, independent of DATA_DIR and never deleted by an
+    # ordinary uninstall.  Empty resolves to
+    # <ProgramData>\KlickPOS\Licensing on Windows (production) and
+    # <backend>\data\machine-licensing elsewhere (development/tests).
+    # The REHEARSAL installer pins it inside the isolated rehearsal root.
+    MACHINE_LICENSE_LEDGER_DIR: str = ""
+
     # LICENSE_TRUST_PROFILE selects WHICH packaged public-key registry is
     # trusted when LICENSE_VERIFICATION_KEYS_FILE is left empty:
     #
@@ -366,6 +383,26 @@ class Settings(BaseSettings):
             self.LICENSE_STATE_DIR = str(BACKEND_ROOT / "data" / "license")
         if self.TRIAL_DAYS < 1:
             raise ValueError("TRIAL_DAYS must be at least 1 day")
+        return self
+
+    @model_validator(mode="after")
+    def _resolve_machine_ledger_dir(self) -> Settings:
+        raw = (self.MACHINE_LICENSE_LEDGER_DIR or "").strip()
+        if raw:
+            path = Path(raw)
+            if not path.is_absolute():
+                root = Path(self.DATA_DIR) if self.DATA_DIR else BACKEND_ROOT
+                path = root / path
+            self.MACHINE_LICENSE_LEDGER_DIR = str(path)
+        elif sys.platform == "win32":
+            program_data = (os.environ.get("ProgramData") or r"C:\ProgramData").strip()
+            self.MACHINE_LICENSE_LEDGER_DIR = str(
+                Path(program_data) / "KlickPOS" / "Licensing"
+            )
+        else:
+            self.MACHINE_LICENSE_LEDGER_DIR = str(
+                BACKEND_ROOT / "data" / "machine-licensing"
+            )
         return self
 
     @model_validator(mode="after")

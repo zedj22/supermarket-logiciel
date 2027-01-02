@@ -311,10 +311,18 @@ def test_active_trial_allows_list_and_download(service, state_dir, trial_enforce
 
 
 def test_active_trial_rejects_upload_before_any_bytes_are_persisted(
-    service, state_dir, trial_enforcement, backup_dir
+    service, state_dir, trial_enforcement, backup_dir, monkeypatch
 ):
-    """D6: the refusal precedes validation *and* every write."""
-    _seed_trial(state_dir)
+    """D6: the refusal precedes validation *and* every write.
+
+    The licensing read persists the monotonic max_seen_at heartbeat once per
+    second while the real clock runs (same timing dependency documented on
+    the restore test below).  Pin the clock so the byte comparison measures
+    the refused upload, not a due heartbeat.
+    """
+    frozen = datetime.now(UTC)
+    monkeypatch.setattr("app.licensing.trial._utc_now", lambda: frozen)
+    _seed_trial(state_dir, clock=lambda: frozen)
     before = _state_files(state_dir)
 
     with pytest.raises(TrialUploadForbiddenError) as excinfo:
@@ -693,6 +701,12 @@ def test_backup_is_independent_of_the_install_that_created_it(
     No fingerprint, install id or licence is compared — the archive is
     portable by construction (§7.5 / approved restore policy).
     """
+    # Each simulated PC has its own data root AND its own machine ledger.
+    monkeypatch.setattr(
+        settings,
+        "MACHINE_LICENSE_LEDGER_DIR",
+        str(tmp_path / "pc1" / "machine-licensing"),
+    )
     # --- PC1: backup taken during its own active trial -------------------
     _seed_trial(state_dir, age=timedelta(days=2))
     pc1_id = TrialManager(state_dir=state_dir).status().install_id
@@ -704,6 +718,11 @@ def test_backup_is_independent_of_the_install_that_created_it(
     # --- the archive travels (download → copy → restore elsewhere) -------
     pc2_state = tmp_path / "pc2" / "data" / "license"
     monkeypatch.setattr(settings, "LICENSE_STATE_DIR", str(pc2_state))
+    monkeypatch.setattr(
+        settings,
+        "MACHINE_LICENSE_LEDGER_DIR",
+        str(tmp_path / "pc2" / "machine-licensing"),
+    )
     _seed_trial(pc2_state, age=timedelta(days=1))
     pc2_id = TrialManager(state_dir=pc2_state).status().install_id
     assert pc2_id != pc1_id, "the two installs must have their own state"

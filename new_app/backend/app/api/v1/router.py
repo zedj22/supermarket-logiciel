@@ -31,6 +31,7 @@ from app.api.device_guard import device_guard
 from app.api.v1.audit import router as audit_router
 from app.api.v1.auth import router as auth_router
 from app.api.v1.backups import router as backups_router
+from app.api.v1.business_backups import router as business_backups_router
 from app.api.v1.categories import router as categories_router
 from app.api.v1.customers import router as customers_router
 from app.api.v1.dashboard import dashboard_router
@@ -113,5 +114,12 @@ api_router.include_router(hardware_router, prefix="/hardware", tags=["hardware"]
 api_router.include_router(audit_router, prefix="/audit", tags=["audit"])
 api_router.include_router(settings_router, prefix="/settings", tags=["settings"])
 api_router.include_router(backups_router, prefix="/backups", tags=["backups"])
+# Complete business backup / cross-PC restore (.kposbackup) — isolated
+# additive surface; the existing /backups routes above are unchanged.
+api_router.include_router(
+    business_backups_router,
+    prefix="/business-backups",
+    tags=["business-backups"],
+)
 api_router.include_router(storage_router, prefix="/storage", tags=["storage"])
 api_router.include_router(zakat_router, prefix="/zakat", tags=["zakat"])

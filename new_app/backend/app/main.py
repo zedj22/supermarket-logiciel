@@ -7,6 +7,8 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1.router import api_router
+from app.business_backup.maintenance import GATE, MaintenanceMiddleware
+from app.business_backup.service import recover_pending_restore_on_startup
 from app.core.config import (
     DataDirectoryError,
     ensure_data_dirs,
@@ -142,6 +144,30 @@ async def lifespan(app: FastAPI):
             data_dir=settings.DATA_DIR,
             hint="copy manually to the DATA_DIR layout (docs/R1_DATA_PATHS.md)",
         )
+    # Crash-safe restore recovery must finish before normal business
+    # requests are accepted.  On an ambiguous state the gate stays closed
+    # with a clear diagnostic instead of deleting or guessing anything.
+    try:
+        restore_recovery = recover_pending_restore_on_startup()
+        if restore_recovery.get("status") == "blocked":
+            logger.critical(
+                "restore_recovery_blocked_at_startup",
+                state=restore_recovery.get("state"),
+                diagnostic=restore_recovery.get("diagnostic"),
+            )
+        elif restore_recovery.get("status") not in (None, "none", "completed"):
+            logger.warning(
+                "restore_recovery_at_startup",
+                status=restore_recovery.get("status"),
+                diagnostic=restore_recovery.get("diagnostic"),
+            )
+    except Exception as exc:  # never guess: block instead of serving blindly
+        diagnostic = f"restore recovery check failed: {str(exc)[:300]}"
+        GATE.block(diagnostic, state="rollback_required")
+        logger.critical(
+            "restore_recovery_startup_failed",
+            diagnostic=diagnostic,
+        )
     start_trial()
     _warn_if_license_keys_unusable()
     _warn_if_production_enforcement_is_off()
@@ -200,6 +226,8 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
     app.add_middleware(RequestIDMiddleware)
+    # Backup/restore maintenance gate: inert unless a restore holds it.
+    app.add_middleware(MaintenanceMiddleware)
 
     # Exception handlers
     register_exception_handlers(app)

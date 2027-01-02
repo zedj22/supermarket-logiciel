@@ -48,6 +48,7 @@ final licenseIngestorProvider = Provider<void>((ref) {
       final snapshot = LicenseSnapshot.tryParse(response.data);
       if (snapshot != null) {
         ref.read(licenseSnapshotProvider.notifier).state = snapshot;
+        _applySnapshotTrial(ref, snapshot);
       }
     } catch (_) {
       // Best-effort only: the backend `license_guard` remains the
@@ -55,6 +56,20 @@ final licenseIngestorProvider = Provider<void>((ref) {
     }
   });
 });
+
+/// Sync the shell trial state from an authoritative license snapshot.
+///
+/// Expired -> active is never applied (a trial cannot be resurrected by a
+/// stale snapshot); active -> expired and lifetime updates are applied so
+/// the banner and gate never keep stale trial text.
+void _applySnapshotTrial(Ref ref, LicenseSnapshot? snapshot) {
+  if (snapshot == null || snapshot.trial.mode == LicenseMode.unknown) return;
+  final current = ref.read(licenseStatusProvider);
+  final currentExpired = current != null &&
+      current.effectiveStatusAt(DateTime.now()) == LicenseStatus.expired;
+  if (currentExpired && snapshot.trial.mode == LicenseMode.trial) return;
+  ref.read(licenseStatusProvider.notifier).state = snapshot.trial;
+}
 
 /// What one activation attempt concluded (Phase L2-C).
 enum ActivationPhase {
@@ -276,8 +291,12 @@ final activationControllerProvider =
   final api = ref.watch(apiClientProvider);
   return ActivationController(
     api: api,
-    setSnapshot: (snapshot) =>
-        ref.read(licenseSnapshotProvider.notifier).state = snapshot,
+    setSnapshot: (snapshot) {
+      ref.read(licenseSnapshotProvider.notifier).state = snapshot;
+      // Keep the shell trial banner/gate in sync with the authoritative
+      // licensing snapshot so a status change never leaves stale trial text.
+      _applySnapshotTrial(ref, snapshot);
+    },
     currentSnapshot: () => ref.read(licenseSnapshotProvider),
   );
 });
